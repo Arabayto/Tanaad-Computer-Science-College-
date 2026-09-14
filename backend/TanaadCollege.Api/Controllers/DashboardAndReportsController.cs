@@ -1,3 +1,4 @@
+﻿using Microsoft.AspNetCore.Authorization;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using TanaadCollege.Api.Data;
 
 namespace TanaadCollege.Api.Controllers
 {
+    [Authorize]
     [ApiController]
     [Route("api/[controller]")]
     public class DashboardController : ControllerBase
@@ -132,6 +134,7 @@ namespace TanaadCollege.Api.Controllers
         }
     }
 
+    [Authorize]
     [ApiController]
     [Route("api/[controller]")]
     public class ReportsController : ControllerBase
@@ -247,3 +250,4 @@ namespace TanaadCollege.Api.Controllers
         }
     }
 }
+

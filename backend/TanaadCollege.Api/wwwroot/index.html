@@ -62,7 +62,7 @@
 </head>
 <body class="h-full font-sans antialiased text-slate-800 bg-slate-100 flex flex-col">
 
-  <div id="app" class="flex h-screen overflow-hidden">
+  <div id="app-shell" class="flex h-screen overflow-hidden">
     <!-- SIDEBAR -->
     <aside id="sidebar" class="w-64 bg-slate-900 text-slate-300 flex flex-col flex-shrink-0 transition-all duration-300 z-30 shadow-xl">
       <!-- Sidebar Brand Header -->
@@ -170,13 +170,18 @@
 
           <!-- User Menu -->
           <div class="flex items-center gap-2 pl-3 border-l border-slate-200">
-            <div class="w-8 h-8 rounded-full bg-slate-900 text-emerald-400 font-bold flex items-center justify-center text-xs shadow">
-              TC
+            <div class="w-8 h-8 rounded-full bg-slate-900 text-emerald-400 font-bold flex items-center justify-center text-xs shadow select-none">
+              <i class="fa-solid fa-user-shield text-xs"></i>
             </div>
             <div class="hidden md:block text-left">
-              <span class="block text-xs font-bold text-slate-800">Administrator</span>
-              <span class="block text-[10px] text-slate-500">Admin</span>
+              <span id="user-display-name" class="block text-xs font-bold text-slate-800">Admin</span>
+              <span id="user-display-role" class="block text-[10px] text-slate-500">Staff</span>
             </div>
+            <button onclick="logout()" title="Sign Out"
+              class="ml-1 flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2 py-1.5 rounded-lg transition">
+              <i class="fa-solid fa-right-from-bracket"></i>
+              <span class="hidden sm:inline">Logout</span>
+            </button>
           </div>
         </div>
       </header>

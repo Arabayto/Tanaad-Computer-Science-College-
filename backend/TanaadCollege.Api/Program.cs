@@ -90,23 +90,18 @@ builder.Services.AddOpenApi();
 var app = builder.Build();
 
 // ─── 7. Database Init & Seeding ────────────────────────────────────────────
+// NOTE: Skip CanConnect() — it fails synchronously under Aiven SSL.
+// Attempt EnsureCreated directly; catch and log any failure without crashing.
 try
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<TanaadDbContext>();
-    if (db.Database.CanConnect())
-    {
-        DbInitializer.Initialize(db);
-        app.Logger.LogInformation("✅ Database connected and initialized.");
-    }
-    else
-    {
-        app.Logger.LogWarning("⚠️  Database not reachable at startup. Will retry on first request.");
-    }
+    DbInitializer.Initialize(db);
+    app.Logger.LogInformation("✅ Database connected and initialized successfully.");
 }
 catch (Exception ex)
 {
-    app.Logger.LogWarning("⚠️  DB startup error: {Message}", ex.Message);
+    app.Logger.LogWarning("⚠️  DB init deferred: {Message}", ex.Message);
 }
 
 // ─── 8. HTTP Pipeline ──────────────────────────────────────────────────────

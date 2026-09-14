@@ -1,9 +1,162 @@
-/**
+﻿/**
  * Tanaad College Management System - Core Frontend Application
  * Center of Leading IT & Technology
+ * Production-ready: Login gate + JWT auth on every API call
  */
 
-// Global State
+// =============================================================================
+// AUTH â€” Login Gate (blocks entire app until authenticated)
+// =============================================================================
+const AUTH_KEY = 'tanaad_auth_v1';
+
+function getSession() {
+  try { return JSON.parse(localStorage.getItem(AUTH_KEY)) || null; }
+  catch { return null; }
+}
+function saveSession(data) { localStorage.setItem(AUTH_KEY, JSON.stringify(data)); }
+function clearSession() { localStorage.removeItem(AUTH_KEY); }
+
+function getToken() { return getSession()?.token || null; }
+function getCurrentUser() { return getSession() || {}; }
+
+// Central authenticated fetch â€” injects Bearer token, auto-logs out on 401
+async function authFetch(url, options = {}) {
+  const token = getToken();
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401) {
+    clearSession();
+    showLoginPage('Session expired. Please log in again.');
+    throw new Error('Unauthorized');
+  }
+  return res;
+}
+
+// Show the full-screen login overlay
+function showLoginPage(errorMsg = '') {
+  // Hide the main app shell
+  const shell = document.getElementById('app-shell');
+  if (shell) shell.style.display = 'none';
+
+  let overlay = document.getElementById('login-overlay');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'login-overlay';
+    overlay.className = 'fixed inset-0 z-[9999] bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 flex items-center justify-center p-4';
+    document.body.appendChild(overlay);
+  }
+  overlay.style.display = 'flex';
+  overlay.innerHTML = `
+    <div class="w-full max-w-md">
+      <div class="text-center mb-8">
+        <img src="/images/tanaad-logo.jpg" alt="Tanaad College" class="w-24 h-24 rounded-full border-4 border-emerald-400 shadow-2xl object-cover mx-auto mb-4">
+        <h1 class="text-3xl font-black text-white tracking-tight">TANAAD COLLEGE</h1>
+        <p class="text-emerald-400 text-sm font-medium mt-1">Center of Leading IT & Technology</p>
+        <p class="text-slate-400 text-xs mt-1">Administration Management System</p>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-700 rounded-2xl p-8 shadow-2xl backdrop-blur-sm">
+        <h2 class="text-white font-bold text-lg mb-6 text-center">Sign In to Continue</h2>
+        ${errorMsg ? `<div id="login-error" class="mb-4 px-4 py-3 bg-rose-900/50 border border-rose-500 text-rose-300 text-sm rounded-xl flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation"></i><span>${errorMsg}</span></div>` : '<div id="login-error" class="hidden mb-4 px-4 py-3 bg-rose-900/50 border border-rose-500 text-rose-300 text-sm rounded-xl flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation"></i><span id="login-error-msg"></span></div>'}
+        <form id="login-form" onsubmit="handleLogin(event)" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">Username</label>
+            <div class="relative">
+              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"><i class="fa-solid fa-user text-sm"></i></span>
+              <input id="login-username" type="text" placeholder="Enter your username" autocomplete="username"
+                class="w-full bg-slate-800 border border-slate-600 text-white rounded-xl px-4 py-3 pl-10 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent placeholder-slate-600 transition">
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">Password</label>
+            <div class="relative">
+              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"><i class="fa-solid fa-lock text-sm"></i></span>
+              <input id="login-password" type="password" placeholder="Enter your password" autocomplete="current-password"
+                class="w-full bg-slate-800 border border-slate-600 text-white rounded-xl px-4 py-3 pl-10 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent placeholder-slate-600 transition">
+              <button type="button" onclick="togglePasswordVisibility()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300">
+                <i id="pw-eye" class="fa-solid fa-eye text-sm"></i>
+              </button>
+            </div>
+          </div>
+          <button type="submit" id="login-btn"
+            class="w-full bg-emerald-500 hover:bg-emerald-600 active:bg-emerald-700 text-slate-950 font-bold py-3 rounded-xl text-sm transition-all shadow-lg flex items-center justify-center gap-2 mt-2">
+            <i class="fa-solid fa-right-to-bracket"></i>
+            Sign In
+          </button>
+        </form>
+        <p class="text-center text-slate-600 text-xs mt-6">Tanaad College &copy; ${new Date().getFullYear()} &bull; Restricted Access</p>
+      </div>
+    </div>
+  `;
+  // Focus username field
+  setTimeout(() => { document.getElementById('login-username')?.focus(); }, 100);
+}
+
+function togglePasswordVisibility() {
+  const pw = document.getElementById('login-password');
+  const eye = document.getElementById('pw-eye');
+  if (pw.type === 'password') { pw.type = 'text'; eye.className = 'fa-solid fa-eye-slash text-sm'; }
+  else { pw.type = 'password'; eye.className = 'fa-solid fa-eye text-sm'; }
+}
+
+async function handleLogin(event) {
+  event.preventDefault();
+  const username = document.getElementById('login-username').value.trim();
+  const password = document.getElementById('login-password').value;
+  const btn = document.getElementById('login-btn');
+  const errBox = document.getElementById('login-error');
+  const errMsg = document.getElementById('login-error-msg');
+
+  if (!username || !password) {
+    if (errBox) { errBox.classList.remove('hidden'); if (errMsg) errMsg.textContent = 'Username and password are required.'; }
+    return;
+  }
+
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Signing inâ€¦';
+
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      saveSession({ token: data.token, userId: data.userId, username: data.username, fullName: data.fullName, role: data.role });
+      hideLLoginPage();
+      await initApp();
+    } else {
+      const err = await res.json().catch(() => ({ message: 'Invalid username or password.' }));
+      if (errBox) { errBox.classList.remove('hidden'); if (errMsg) errMsg.textContent = err.message || 'Invalid username or password.'; }
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Sign In';
+    }
+  } catch (e) {
+    if (errBox) { errBox.classList.remove('hidden'); if (errMsg) errMsg.textContent = 'Cannot reach server. Check your connection.'; }
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Sign In';
+  }
+}
+
+function hideLLoginPage() {
+  const overlay = document.getElementById('login-overlay');
+  if (overlay) overlay.style.display = 'none';
+  const shell = document.getElementById('app-shell');
+  if (shell) shell.style.display = '';
+}
+
+function logout() {
+  clearSession();
+  clearLocalState();
+  showLoginPage();
+  showToast('You have been signed out.', 'info');
+}
+
+// =============================================================================
+// GLOBAL STATE
+// =============================================================================
 const state = {
   activeView: 'dashboard',
   dbConnected: false,
@@ -47,239 +200,41 @@ const initialSeed = {
     { id: 3, name: "Teacher Hassan Warsame", phone: "+252 61 5003344", email: "hassan.warsame@tanaad.edu.so", specialization: "Multimedia & Graphic Design", status: "Active" },
     { id: 4, name: "Teacher Fatima Farah", phone: "+252 61 5004455", email: "fatima.farah@tanaad.edu.so", specialization: "Database & Basic Computer Application", status: "Active" }
   ],
-  intakes: [
-    { id: 1, code: "INTAKE-2027-01", name: "January 2027 Intake", startDate: "2027-01-01", endDate: "2027-03-31", registrationOpen: true, notes: "First quarter intake for 2027" },
-    { id: 2, code: "INTAKE-2027-04", name: "April 2027 Intake", startDate: "2027-04-01", endDate: "2027-06-30", registrationOpen: false, notes: "Second quarter intake for 2027" },
-    { id: 3, code: "INTAKE-2027-07", name: "July 2027 Intake", startDate: "2027-07-01", endDate: "2027-09-30", registrationOpen: false, notes: "Third quarter intake for 2027" },
-    { id: 4, code: "INTAKE-2027-10", name: "October 2027 Intake", startDate: "2027-10-01", endDate: "2027-12-31", registrationOpen: false, notes: "Fourth quarter intake for 2027" }
-  ],
-  courses: [
-    {
-      id: 1,
-      name: "Diploma in ICT",
-      code: "DIP-ICT",
-      categoryName: "Diploma in ICT",
-      durationMonths: 9,
-      defaultFee: 180,
-      hasExams: true,
-      defaultScheduleType: "Normal",
-      description: "9-Month Professional IT Diploma with modular exams. Supports Normal (Sat-Wed) and Weekend (Thu-Fri).",
-      modules: [
-        { id: 1, name: "Hardware (A+)", durationMonths: 2, sequenceOrder: 1, examRequired: true },
-        { id: 2, name: "Multimedia", durationMonths: 1, sequenceOrder: 2, examRequired: true },
-        { id: 3, name: "Web Design", durationMonths: 2, sequenceOrder: 3, examRequired: true },
-        { id: 4, name: "Networking", durationMonths: 1, sequenceOrder: 4, examRequired: true },
-        { id: 5, name: "Database", durationMonths: 1, sequenceOrder: 5, examRequired: true },
-        { id: 6, name: "Programming", durationMonths: 1, sequenceOrder: 6, examRequired: true }
-      ]
-    },
-    {
-      id: 2,
-      name: "Basic Computer Application",
-      code: "BCA-01",
-      categoryName: "Basic Computer Application",
-      durationMonths: 3,
-      defaultFee: 42,
-      hasExams: true,
-      defaultScheduleType: "Normal",
-      description: "3-Month foundational program. Monthly fee: Month 1 = $10, Month 2 = $7, Month 3 = $25. Total tuition = $42.",
-      modules: [
-        { id: 7, name: "Windows 11", durationMonths: 1, sequenceOrder: 1, examRequired: true },
-        { id: 8, name: "MS Word", durationMonths: 1, sequenceOrder: 2, examRequired: true },
-        { id: 9, name: "MS Excel", durationMonths: 1, sequenceOrder: 3, examRequired: true },
-        { id: 10, name: "MS Access", durationMonths: 1, sequenceOrder: 4, examRequired: true },
-        { id: 11, name: "MS PowerPoint", durationMonths: 1, sequenceOrder: 5, examRequired: true },
-        { id: 12, name: "MS Publisher", durationMonths: 1, sequenceOrder: 6, examRequired: true },
-        { id: 13, name: "MS Outlook", durationMonths: 1, sequenceOrder: 7, examRequired: true },
-        { id: 14, name: "Computer Ethics", durationMonths: 1, sequenceOrder: 8, examRequired: true },
-        { id: 15, name: "Internet Training", durationMonths: 1, sequenceOrder: 9, examRequired: true }
-      ]
-    },
-    {
-      id: 3,
-      name: "Graphic Design",
-      code: "ADV-GD",
-      categoryName: "Advanced Courses",
-      durationMonths: 2,
-      defaultFee: 15,
-      hasExams: false,
-      defaultScheduleType: "Weekend",
-      description: "2-Month professional design course. Runs Thursday & Friday. No exams.",
-      modules: []
-    },
-    {
-      id: 4,
-      name: "Data Analysis",
-      code: "ADV-DA",
-      categoryName: "Advanced Courses",
-      durationMonths: 2,
-      defaultFee: 15,
-      hasExams: false,
-      defaultScheduleType: "Weekend",
-      description: "2-Month professional data analytics with Power BI & Python. Runs Thursday & Friday. No exams.",
-      modules: []
-    },
-    {
-      id: 5,
-      name: "Odoo ERP System",
-      code: "ADV-ODOO",
-      categoryName: "Advanced Courses",
-      durationMonths: 2,
-      defaultFee: 15,
-      hasExams: false,
-      defaultScheduleType: "Weekend",
-      description: "2-Month enterprise resource planning implementation. Runs Thursday & Friday. No exams.",
-      modules: []
-    },
-    {
-      id: 6,
-      name: "CCTV Camera",
-      code: "ADV-CCTV",
-      categoryName: "Advanced Courses",
-      durationMonths: 2,
-      defaultFee: 15,
-      hasExams: false,
-      defaultScheduleType: "Weekend",
-      description: "2-Month surveillance engineering and IP security. Runs Thursday & Friday. No exams.",
-      modules: []
-    }
-  ],
-  classSections: [
-    { id: 1, sectionName: "Hardware (A+) - Section A", courseId: 1, courseName: "Diploma in ICT", intakeId: 1, intakeName: "January 2027 Intake", roomId: 1, roomName: "Room 1", instructorId: 1, instructorName: "Teacher Ahmed Ali", maxCapacity: 30, enrolledCount: 20 },
-    { id: 2, sectionName: "Hardware (A+) - Section B", courseId: 1, courseName: "Diploma in ICT", intakeId: 1, intakeName: "January 2027 Intake", roomId: 2, roomName: "Room 2", instructorId: 2, instructorName: "Teacher Mohamed Jama", maxCapacity: 30, enrolledCount: 20 },
-    { id: 3, sectionName: "Multimedia - Section A", courseId: 1, courseName: "Diploma in ICT", intakeId: 1, intakeName: "January 2027 Intake", roomId: 3, roomName: "Room 3", instructorId: 3, instructorName: "Teacher Hassan Warsame", maxCapacity: 30, enrolledCount: 15 },
-    { id: 4, sectionName: "Basic Computer - Morning Batch", courseId: 2, courseName: "Basic Computer Application", intakeId: 1, intakeName: "January 2027 Intake", roomId: 4, roomName: "Lab 1", instructorId: 4, instructorName: "Teacher Fatima Farah", maxCapacity: 25, enrolledCount: 18 }
-  ],
-  schedules: [
-    // PARALLEL CLASSES RUNNING AT 08:00 AM - 09:00 AM ON SATURDAY
-    { id: 1, classSectionId: 1, sectionName: "Hardware (A+) - Section A", courseName: "Diploma in ICT", dayOfWeek: "Saturday", timeSlotId: 1, timeSlotName: "08:00 AM - 09:00 AM", roomId: 1, roomName: "Room 1", instructorId: 1, instructorName: "Teacher Ahmed Ali" },
-    { id: 2, classSectionId: 2, sectionName: "Hardware (A+) - Section B", courseName: "Diploma in ICT", dayOfWeek: "Saturday", timeSlotId: 1, timeSlotName: "08:00 AM - 09:00 AM", roomId: 2, roomName: "Room 2", instructorId: 2, instructorName: "Teacher Mohamed Jama" },
-    { id: 3, classSectionId: 3, sectionName: "Multimedia - Section A", courseName: "Diploma in ICT", dayOfWeek: "Saturday", timeSlotId: 1, timeSlotName: "08:00 AM - 09:00 AM", roomId: 3, roomName: "Room 3", instructorId: 3, instructorName: "Teacher Hassan Warsame" },
-    // Subsequent Slots
-    { id: 4, classSectionId: 4, sectionName: "Basic Computer - Morning Batch", courseName: "Basic Computer Application", dayOfWeek: "Saturday", timeSlotId: 2, timeSlotName: "09:00 AM - 10:00 AM", roomId: 4, roomName: "Lab 1", instructorId: 4, instructorName: "Teacher Fatima Farah" }
-  ],
-  students: [
-    {
-      id: 1,
-      studentId: "TC-000101",
-      fullName: "Ahmed Ali Barre",
-      gender: "Male",
-      phone: "+252 61 5111111",
-      email: "ahmed.barre@tanaad.edu.so",
-      address: "Waberi District",
-      city: "Mogadishu",
-      status: "Active",
-      registrationDate: "2027-01-05",
-      enrollments: [
-        {
-          id: 1,
-          courseName: "Diploma in ICT",
-          intakeName: "January 2027 Intake",
-          sectionName: "Hardware (A+) - Section A",
-          tuitionFee: 180,
-          certificateFee: 20,
-          discount: 0,
-          totalExpectedAmount: 200,
-          totalPaid: 200,
-          remainingBalance: 0,
-          status: "Active"
-        }
-      ]
-    },
-    {
-      id: 2,
-      studentId: "TC-000102",
-      fullName: "Fatima Omar Hassan",
-      gender: "Female",
-      phone: "+252 61 5222222",
-      email: "fatima.omar@tanaad.edu.so",
-      address: "Hodan District",
-      city: "Mogadishu",
-      status: "Active",
-      registrationDate: "2027-01-08",
-      enrollments: [
-        {
-          id: 2,
-          courseName: "Basic Computer Application",
-          intakeName: "January 2027 Intake",
-          sectionName: "Basic Computer - Morning Batch",
-          tuitionFee: 42,
-          certificateFee: 10,
-          discount: 0,
-          totalExpectedAmount: 52,
-          totalPaid: 10,
-          remainingBalance: 42,
-          status: "Active"
-        }
-      ]
-    }
-  ],
-  payments: [
-    {
-      id: 1,
-      receiptNumber: "REC-2027-00001",
-      studentId: 2,
-      studentCode: "TC-000102",
-      studentName: "Fatima Omar Hassan",
-      courseName: "Basic Computer Application",
-      intakeName: "January 2027 Intake",
-      amount: 5,
-      previousBalance: 52,
-      remainingBalance: 47,
-      paymentDate: "2027-01-10",
-      paymentMethod: "Cash",
-      recordedBy: "Admin",
-      notes: "Month 1 partial payment"
-    },
-    {
-      id: 2,
-      receiptNumber: "REC-2027-00002",
-      studentId: 2,
-      studentCode: "TC-000102",
-      studentName: "Fatima Omar Hassan",
-      courseName: "Basic Computer Application",
-      intakeName: "January 2027 Intake",
-      amount: 5,
-      previousBalance: 47,
-      remainingBalance: 42,
-      paymentDate: "2027-01-15",
-      paymentMethod: "Zaad",
-      recordedBy: "Admin",
-      notes: "Month 1 balance completed ($10 total for Month 1)"
-    },
-    {
-      id: 3,
-      receiptNumber: "REC-2027-00003",
-      studentId: 1,
-      studentCode: "TC-000101",
-      studentName: "Ahmed Ali Barre",
-      courseName: "Diploma in ICT",
-      intakeName: "January 2027 Intake",
-      amount: 200,
-      previousBalance: 200,
-      remainingBalance: 0,
-      paymentDate: "2027-01-06",
-      paymentMethod: "Bank Transfer",
-      recordedBy: "Admin",
-      notes: "Full payment for Diploma in ICT + Certificate"
-    }
-  ],
-  exams: [
-    { id: 1, title: "Hardware (A+) Midterm Exam", courseId: 1, courseName: "Diploma in ICT", moduleName: "Hardware (A+)", intakeName: "January 2027 Intake", examDate: "2027-02-28", maxMarks: 100, passMarks: 50, candidateCount: 20, passedCount: 19 },
-    { id: 2, title: "Windows 11 Module Test", courseId: 2, courseName: "Basic Computer Application", moduleName: "Windows 11", intakeName: "January 2027 Intake", examDate: "2027-01-30", maxMarks: 50, passMarks: 25, candidateCount: 18, passedCount: 18 }
-  ],
-  certificates: [
-    { id: 1, certificateNumber: "TC-CERT-2027-00001", studentId: 1, studentCode: "TC-000101", studentName: "Ahmed Ali Barre", courseName: "Diploma in ICT", intakeName: "January 2027 Intake", issueDate: "2027-03-01", classification: "Distinction", certificateFeePaid: true }
-  ]
+  intakes: [],
+  courses: [],
+  classSections: [],
+  schedules: [],
+  students: [],
+  payments: [],
+  exams: [],
+  certificates: []
 };
 
-// Initialize Application
+// =============================================================================
+// BOOTSTRAP â€” runs on page load
+// =============================================================================
 document.addEventListener('DOMContentLoaded', async () => {
+  const session = getSession();
+  if (!session || !session.token) {
+    showLoginPage();
+    return;
+  }
+  await initApp();
+});
+
+async function initApp() {
+  // Show user info in header
+  const user = getCurrentUser();
+  const userNameEl = document.getElementById('user-display-name');
+  const userRoleEl = document.getElementById('user-display-role');
+  if (userNameEl) userNameEl.textContent = user.fullName || user.username || 'Admin';
+  if (userRoleEl) userRoleEl.textContent = user.role || 'Staff';
+
   loadLocalState();
   await checkDatabaseConnection();
   handleHashNavigation();
   window.addEventListener('hashchange', handleHashNavigation);
-});
+}
 
 function loadLocalState() {
   const cached = localStorage.getItem('tanaad_state_v1');
@@ -312,10 +267,15 @@ function saveLocalState() {
   }));
 }
 
+function clearLocalState() {
+  localStorage.removeItem('tanaad_state_v1');
+  Object.assign(state, { students: [], courses: [], intakes: [], classSections: [], timeSlots: [], rooms: [], instructors: [], schedules: [], payments: [], exams: [], certificates: [], dashboardStats: {} });
+}
+
 async function checkDatabaseConnection() {
   const statusLabel = document.getElementById('db-status-label');
   try {
-    const res = await fetch('/api/dashboard', { signal: AbortSignal.timeout(1500) });
+    const res = await authFetch('/api/dashboard', { signal: AbortSignal.timeout(4000) });
     if (res.ok) {
       state.dbConnected = true;
       if (statusLabel) statusLabel.textContent = "PostgreSQL Connected";
@@ -323,11 +283,13 @@ async function checkDatabaseConnection() {
       state.dashboardStats = data;
     } else {
       state.dbConnected = false;
-      if (statusLabel) statusLabel.textContent = "PostgreSQL Ready (Local Sync)";
+      if (statusLabel) statusLabel.textContent = "Offline Mode";
     }
   } catch (err) {
-    state.dbConnected = false;
-    if (statusLabel) statusLabel.textContent = "PostgreSQL Ready (Local Sync)";
+    if (err.message !== 'Unauthorized') {
+      state.dbConnected = false;
+      if (statusLabel) statusLabel.textContent = "Offline Mode";
+    }
   }
 }
 
