@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Tanaad College Management System - Core Frontend Application
  * Center of Leading IT & Technology
  * Production-ready: Login gate + JWT auth on every API call
@@ -89,7 +89,10 @@ function showLoginPage(errorMsg = '') {
     </div>
   `;
   // Focus username field
-  setTimeout(() => { document.getElementById('login-username')?.focus(); }, 100);
+  setTimeout(() => { 
+    document.getElementById('login-username')?.focus();
+    if (window.lucide) lucide.createIcons();
+  }, 100);
 }
 
 function togglePasswordVisibility() {
@@ -223,17 +226,69 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 async function initApp() {
-  // Show user info in header
+  // Show user info in sidebar & header
   const user = getCurrentUser();
   const userNameEl = document.getElementById('user-display-name');
   const userRoleEl = document.getElementById('user-display-role');
-  if (userNameEl) userNameEl.textContent = user.fullName || user.username || 'Admin';
-  if (userRoleEl) userRoleEl.textContent = user.role || 'Staff';
+  const sbNameEl = document.getElementById('sidebar-user-name');
+  const sbRoleEl = document.getElementById('sidebar-user-role');
+  
+  const displayName = user.fullName || user.username || 'Administrator';
+  const displayRole = user.role || 'Staff';
+  
+  if (userNameEl) userNameEl.textContent = displayName;
+  if (userRoleEl) userRoleEl.textContent = displayRole;
+  if (sbNameEl) sbNameEl.textContent = displayName;
+  if (sbRoleEl) sbRoleEl.textContent = displayRole;
+
+  // Restore sidebar collapsed state
+  if (localStorage.getItem('tanaad_sidebar_collapsed') === 'true') {
+    setSidebarCollapsed(true);
+  }
 
   loadLocalState();
   await checkDatabaseConnection();
   handleHashNavigation();
   window.addEventListener('hashchange', handleHashNavigation);
+
+  if (window.lucide) lucide.createIcons();
+}
+
+// Sidebar Collapse / Expand (Picture 1 style)
+function toggleSidebarCollapse() {
+  const sidebar = document.getElementById('sidebar');
+  if (!sidebar) return;
+  const isCollapsed = sidebar.classList.contains('sidebar-collapsed');
+  setSidebarCollapsed(!isCollapsed);
+}
+
+function setSidebarCollapsed(collapsed) {
+  const sidebar = document.getElementById('sidebar');
+  if (!sidebar) return;
+  if (collapsed) {
+    sidebar.classList.add('sidebar-collapsed');
+    localStorage.setItem('tanaad_sidebar_collapsed', 'true');
+  } else {
+    sidebar.classList.remove('sidebar-collapsed');
+    localStorage.setItem('tanaad_sidebar_collapsed', 'false');
+  }
+  if (window.lucide) lucide.createIcons();
+}
+
+function toggleMobileSidebar() {
+  const sidebar = document.getElementById('sidebar');
+  const backdrop = document.getElementById('sidebar-backdrop');
+  if (!sidebar) return;
+  const isHidden = sidebar.classList.contains('hidden');
+  if (isHidden) {
+    sidebar.classList.remove('hidden');
+    sidebar.classList.add('fixed', 'inset-y-0', 'left-0', 'm-3', 'shadow-2xl');
+    if (backdrop) backdrop.classList.remove('hidden');
+  } else {
+    sidebar.classList.add('hidden');
+    sidebar.classList.remove('fixed', 'inset-y-0', 'left-0', 'm-3', 'shadow-2xl');
+    if (backdrop) backdrop.classList.add('hidden');
+  }
 }
 
 function loadLocalState() {
@@ -298,19 +353,34 @@ function handleHashNavigation() {
   navigate(hash);
 }
 
+function updateNavStyles(viewName) {
+  document.querySelectorAll('.nav-link').forEach(el => {
+    const isCurrent = el.id === `nav-${viewName}`;
+    const icon = el.querySelector('svg, i');
+    if (isCurrent) {
+      el.classList.add('bg-slate-100', 'text-slate-950', 'font-bold', 'shadow-xs');
+      el.classList.remove('text-slate-500', 'font-medium');
+      if (icon) {
+        icon.classList.add('text-slate-900');
+        icon.classList.remove('text-slate-400');
+      }
+    } else {
+      el.classList.remove('bg-slate-100', 'text-slate-950', 'font-bold', 'shadow-xs');
+      el.classList.add('text-slate-500', 'font-medium');
+      if (icon) {
+        icon.classList.remove('text-slate-900');
+        icon.classList.add('text-slate-400');
+      }
+    }
+  });
+  if (window.lucide) lucide.createIcons();
+}
+
 function navigate(viewName) {
   state.activeView = viewName;
 
-  // Update Nav Links
-  document.querySelectorAll('.nav-link').forEach(el => {
-    el.classList.remove('bg-emerald-600', 'text-white', 'shadow-md');
-    el.classList.add('hover:bg-slate-800', 'hover:text-white');
-  });
-  const activeNav = document.getElementById(`nav-${viewName}`);
-  if (activeNav) {
-    activeNav.classList.remove('hover:bg-slate-800');
-    activeNav.classList.add('bg-emerald-600', 'text-white', 'shadow-md');
-  }
+  // Update Nav Links in Picture 1 modern style
+  updateNavStyles(viewName);
 
   // Update Header Titles
   const titles = {
@@ -333,6 +403,7 @@ function navigate(viewName) {
   document.getElementById('page-subtitle').textContent = meta.sub;
 
   renderCurrentView();
+  if (window.lucide) lucide.createIcons();
 }
 
 function renderCurrentView() {
@@ -377,6 +448,7 @@ function renderCurrentView() {
     default:
       container.innerHTML = renderDashboard();
   }
+  if (window.lucide) lucide.createIcons();
 }
 
 // =============================================================================
@@ -1375,6 +1447,7 @@ function openModal(modalType) {
   }
 
   document.getElementById('modal-backdrop').classList.remove('hidden');
+  if (window.lucide) lucide.createIcons();
 }
 
 function closeModal() {
