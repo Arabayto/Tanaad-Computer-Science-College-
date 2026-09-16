@@ -5,7 +5,7 @@
  */
 
 // =============================================================================
-// AUTH â€” Login Gate (blocks entire app until authenticated)
+// AUTH Ã¢â‚¬â€ Login Gate (blocks entire app until authenticated)
 // =============================================================================
 const AUTH_KEY = 'tanaad_auth_v1';
 
@@ -19,7 +19,7 @@ function clearSession() { localStorage.removeItem(AUTH_KEY); }
 function getToken() { return getSession()?.token || null; }
 function getCurrentUser() { return getSession() || {}; }
 
-// Central authenticated fetch â€” injects Bearer token, auto-logs out on 401
+// Central authenticated fetch Ã¢â‚¬â€ injects Bearer token, auto-logs out on 401
 async function authFetch(url, options = {}) {
   const token = getToken();
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
@@ -116,7 +116,7 @@ async function handleLogin(event) {
   }
 
   btn.disabled = true;
-  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Signing inâ€¦';
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Signing inÃ¢â‚¬Â¦';
 
   try {
     const res = await fetch('/api/auth/login', {
@@ -214,7 +214,7 @@ const initialSeed = {
 };
 
 // =============================================================================
-// BOOTSTRAP â€” runs on page load
+// BOOTSTRAP Ã¢â‚¬â€ runs on page load
 // =============================================================================
 document.addEventListener('DOMContentLoaded', async () => {
   const session = getSession();
@@ -246,12 +246,71 @@ async function initApp() {
     setSidebarCollapsed(true);
   }
 
-  loadLocalState();
-  await checkDatabaseConnection();
+  // Load from API first, fallback to localStorage seed
+  await loadAllDataFromApi();
   handleHashNavigation();
   window.addEventListener('hashchange', handleHashNavigation);
 
   if (window.lucide) lucide.createIcons();
+}
+
+// =============================================================================
+// API DATA LOADING â€” fetches real data from backend PostgreSQL
+// =============================================================================
+async function loadAllDataFromApi() {
+  const statusLabel = document.getElementById('db-status-label');
+  try {
+    // Load dashboard stats first (also serves as connection check)
+    const dashRes = await authFetch('/api/dashboard', { signal: AbortSignal.timeout(6000) });
+    if (!dashRes.ok) throw new Error('Dashboard failed');
+    state.dashboardStats = await dashRes.json();
+    state.dbConnected = true;
+    if (statusLabel) statusLabel.textContent = "PostgreSQL Connected";
+
+    // Load all data in parallel
+    const [studentsRes, coursesRes, intakesRes, roomsRes, instructorsRes, paymentsRes, examsRes, certsRes, timetableRes, enrollmentsRes, slotsRes] = await Promise.all([
+      authFetch('/api/students').catch(() => null),
+      authFetch('/api/courses').catch(() => null),
+      authFetch('/api/intakes').catch(() => null),
+      authFetch('/api/rooms').catch(() => null),
+      authFetch('/api/instructors').catch(() => null),
+      authFetch('/api/payments').catch(() => null),
+      authFetch('/api/exams').catch(() => null),
+      authFetch('/api/certificates').catch(() => null),
+      authFetch('/api/timetable').catch(() => null),
+      authFetch('/api/enrollments').catch(() => null),
+      authFetch('/api/timetable/slots').catch(() => null),
+    ]);
+
+    if (studentsRes?.ok) state.students = await studentsRes.json();
+    if (coursesRes?.ok) state.courses = await coursesRes.json();
+    if (intakesRes?.ok) state.intakes = await intakesRes.json();
+    if (roomsRes?.ok) state.rooms = await roomsRes.json();
+    if (instructorsRes?.ok) state.instructors = await instructorsRes.json();
+    if (paymentsRes?.ok) state.payments = await paymentsRes.json();
+    if (examsRes?.ok) state.exams = await examsRes.json();
+    if (certsRes?.ok) state.certificates = await certsRes.json();
+    if (timetableRes?.ok) state.schedules = await timetableRes.json();
+    if (enrollmentsRes?.ok) state.enrollments = await enrollmentsRes.json();
+    if (slotsRes?.ok) state.timeSlots = await slotsRes.json();
+
+    console.log('âœ… All data loaded from PostgreSQL API');
+  } catch (err) {
+    if (err.message === 'Unauthorized') return;
+    console.warn('âš ï¸ API load failed, using offline fallback:', err.message);
+    state.dbConnected = false;
+    if (statusLabel) statusLabel.textContent = "Offline Mode";
+    loadLocalState();
+  }
+}
+
+// Reload a specific entity from API
+async function reloadEntity(entity) {
+  try {
+    const res = await authFetch(`/api/${entity}`);
+    if (res.ok) return await res.json();
+  } catch (e) { console.warn(`Failed to reload ${entity}`, e); }
+  return null;
 }
 
 // Sidebar Collapse / Expand (Picture 1 style)
@@ -303,49 +362,26 @@ function loadLocalState() {
     }
   }
   Object.assign(state, JSON.parse(JSON.stringify(initialSeed)));
-  saveLocalState();
 }
 
 function saveLocalState() {
+  // Only save to localStorage as offline cache
   localStorage.setItem('tanaad_state_v1', JSON.stringify({
-    students: state.students,
-    courses: state.courses,
-    intakes: state.intakes,
-    classSections: state.classSections,
-    timeSlots: state.timeSlots,
-    rooms: state.rooms,
-    instructors: state.instructors,
-    schedules: state.schedules,
-    payments: state.payments,
-    exams: state.exams,
-    certificates: state.certificates
+    students: state.students, courses: state.courses, intakes: state.intakes,
+    classSections: state.classSections, timeSlots: state.timeSlots, rooms: state.rooms,
+    instructors: state.instructors, schedules: state.schedules, payments: state.payments,
+    exams: state.exams, certificates: state.certificates
   }));
 }
 
 function clearLocalState() {
   localStorage.removeItem('tanaad_state_v1');
-  Object.assign(state, { students: [], courses: [], intakes: [], classSections: [], timeSlots: [], rooms: [], instructors: [], schedules: [], payments: [], exams: [], certificates: [], dashboardStats: {} });
+  Object.assign(state, { students: [], courses: [], intakes: [], classSections: [], timeSlots: [], rooms: [], instructors: [], schedules: [], payments: [], exams: [], certificates: [], enrollments: [], dashboardStats: {} });
 }
 
 async function checkDatabaseConnection() {
-  const statusLabel = document.getElementById('db-status-label');
-  try {
-    const res = await authFetch('/api/dashboard', { signal: AbortSignal.timeout(4000) });
-    if (res.ok) {
-      state.dbConnected = true;
-      if (statusLabel) statusLabel.textContent = "PostgreSQL Connected";
-      const data = await res.json();
-      state.dashboardStats = data;
-    } else {
-      state.dbConnected = false;
-      if (statusLabel) statusLabel.textContent = "Offline Mode";
-    }
-  } catch (err) {
-    if (err.message !== 'Unauthorized') {
-      state.dbConnected = false;
-      if (statusLabel) statusLabel.textContent = "Offline Mode";
-    }
-  }
+  // Already handled by loadAllDataFromApi
+  return state.dbConnected;
 }
 
 function handleHashNavigation() {
@@ -455,13 +491,15 @@ function renderCurrentView() {
 // 1. DASHBOARD VIEW
 // =============================================================================
 function renderDashboard() {
-  const totalStudents = state.students.length;
+  // Prefer real API dashboard stats when DB is connected
+  const ds = state.dashboardStats || {};
+  const totalStudents = ds.totalStudents ?? state.students.length;
   const activeIntake = state.intakes.find(i => i.registrationOpen) || state.intakes[0];
-  const totalCollected = state.payments.reduce((sum, p) => sum + Number(p.amount), 0);
-  const totalExpected = state.students.reduce((sum, s) => {
-    return sum + (s.enrollments || []).reduce((esum, e) => esum + Number(e.totalExpectedAmount), 0);
+  const totalCollected = ds.monthlyRevenue ?? state.payments.reduce((sum, p) => sum + Number(p.amount), 0);
+  const totalExpected = ds.totalStudents ? (totalCollected + (ds.outstandingBalance || 0)) : state.students.reduce((sum, s) => {
+    return sum + (s.enrollments || []).reduce((esum, e) => esum + Number(e.totalExpectedAmount || 0), 0);
   }, 0);
-  const totalOutstanding = Math.max(0, totalExpected - totalCollected);
+  const totalOutstanding = ds.outstandingBalance ?? Math.max(0, totalExpected - totalCollected);
 
   return `
     <div class="space-y-6">
@@ -778,13 +816,25 @@ function renderStudents() {
   `;
 }
 
-// Student 360 Profile Modal
-function viewStudent360(studentId) {
-  const s = state.students.find(x => x.id === studentId);
+// Student 360 Profile Modal — loads from API when DB connected
+async function viewStudent360(studentId) {
+  let s = state.students.find(x => x.id === studentId);
+  let studentPayments = state.payments.filter(p => p.studentId === studentId);
+
+  // Try to load full profile from API
+  if (state.dbConnected) {
+    try {
+      const res = await authFetch(`/api/students/${studentId}/profile`);
+      if (res.ok) {
+        const profile = await res.json();
+        s = profile;
+        studentPayments = profile.payments || [];
+      }
+    } catch (e) { /* fallback to local state */ }
+  }
   if (!s) return;
 
-  const enr = s.enrollments?.[0] || {};
-  const studentPayments = state.payments.filter(p => p.studentId === studentId);
+  const enr = (s.enrollments || s.enrollmentHistory)?.[0] || {};
 
   const content = `
     <div class="flex flex-col h-full">
@@ -1328,6 +1378,58 @@ function renderReports() {
 }
 
 // =============================================================================
+// ENROLLMENTS VIEW (was missing â€” caused crash)
+// =============================================================================
+function renderEnrollments() {
+  const enrollments = state.enrollments || [];
+  return `
+    <div class="space-y-6">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
+        <div>
+          <h3 class="font-bold text-slate-900 text-sm">All Student Enrollments</h3>
+          <p class="text-slate-500 text-xs">${enrollments.length} enrollment records in database</p>
+        </div>
+        <button onclick="openModal('create-enrollment-modal')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow transition flex items-center gap-2">
+          <i class="fa-solid fa-plus"></i> New Enrollment
+        </button>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-900 text-white text-xs font-semibold">
+              <th class="p-3.5">Student</th>
+              <th class="p-3.5">Course</th>
+              <th class="p-3.5">Intake</th>
+              <th class="p-3.5">Section</th>
+              <th class="p-3.5">Total Fee</th>
+              <th class="p-3.5">Paid</th>
+              <th class="p-3.5">Balance</th>
+              <th class="p-3.5">Status</th>
+            </tr>
+          </thead>
+          <tbody class="text-xs divide-y divide-slate-200">
+            ${enrollments.length === 0 ? '<tr><td colspan="8" class="p-6 text-center text-slate-400">No enrollments yet. Click "New Enrollment" to enroll a student into a course.</td></tr>' : ''}
+            ${enrollments.map(e => `
+              <tr class="hover:bg-slate-50 transition">
+                <td class="p-3.5 font-bold text-slate-900">${e.studentCode || ''} ${e.studentName || ''}</td>
+                <td class="p-3.5 text-slate-800">${e.courseName || ''}</td>
+                <td class="p-3.5 text-slate-600">${e.intakeName || ''}</td>
+                <td class="p-3.5 text-emerald-700 font-medium">${e.sectionName || 'Unassigned'}</td>
+                <td class="p-3.5 font-semibold">$${(e.totalExpectedAmount || 0).toFixed(2)}</td>
+                <td class="p-3.5 text-emerald-700 font-bold">$${(e.totalPaid || 0).toFixed(2)}</td>
+                <td class="p-3.5 font-bold ${(e.remainingBalance || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'}">$${(e.remainingBalance || 0).toFixed(2)}</td>
+                <td class="p-3.5"><span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded font-bold text-[10px]">${e.status || 'Active'}</span></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+
+// =============================================================================
 // 12. MODALS ENGINE & INTERACTIONS
 // =============================================================================
 function openModal(modalType) {
@@ -1363,11 +1465,14 @@ function openModal(modalType) {
         </div>
         <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
           <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Register Student</button>
+          <button type="submit" id="reg-submit-btn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Register Student</button>
         </div>
       </form>
     `;
   } else if (modalType === 'record-payment-modal') {
+    const enrOptions = (state.enrollments || []).map(e =>
+      `<option value="${e.id}" data-student-id="${e.studentId}">${e.studentCode || ''} - ${e.studentName || ''} / ${e.courseName || ''} (Bal: $${(e.remainingBalance || 0).toFixed(2)})</option>`
+    ).join('');
     container.innerHTML = `
       <div class="p-5 bg-slate-900 text-white flex items-center justify-between">
         <h3 class="font-bold text-sm">Record Fee Payment (Immutable Ledger)</h3>
@@ -1375,12 +1480,10 @@ function openModal(modalType) {
       </div>
       <form onsubmit="handleRecordPayment(event)" class="p-6 space-y-4 text-xs overflow-y-auto custom-scrollbar flex-1">
         <div>
-          <label class="font-semibold text-slate-700 block mb-1">Select Student *</label>
-          <select id="pay-student" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
-            ${state.students.map(s => {
-              const enr = s.enrollments?.[0] || {};
-              return `<option value="${s.id}">${s.studentId} - ${s.fullName} (${enr.courseName || 'Enrolled'}) - Bal: $${(enr.remainingBalance || 0).toFixed(2)}</option>`;
-            }).join('')}
+          <label class="font-semibold text-slate-700 block mb-1">Select Student Enrollment *</label>
+          <select id="pay-enrollment" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            <option value="">-- Select an enrolled student --</option>
+            ${enrOptions}
           </select>
         </div>
         <div class="grid grid-cols-2 gap-4">
@@ -1404,7 +1507,7 @@ function openModal(modalType) {
         </div>
         <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
           <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Save Transaction & Print Receipt</button>
+          <button type="submit" id="pay-submit-btn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Save Transaction & Print Receipt</button>
         </div>
       </form>
     `;
@@ -1418,15 +1521,26 @@ function openModal(modalType) {
         <div>
           <label class="font-semibold text-slate-700 block mb-1">Select Program / Course *</label>
           <select id="exam-course" required onchange="handleExamCourseChange(this.value)" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
-            ${state.courses.map(c => `<option value="${c.id}">${c.name} (${c.categoryName})</option>`).join('')}
+            <option value="">-- Select Course --</option>
+            ${state.courses.map(c => `<option value="${c.id}" data-has-exams="${c.hasExams}">${c.name || c.code}</option>`).join('')}
           </select>
           <p id="exam-warning" class="text-[11px] text-rose-600 mt-1 font-bold hidden">
             <i class="fa-solid fa-ban"></i> Advanced courses do NOT have exams. Creation is strictly prohibited.
           </p>
         </div>
         <div>
+          <label class="font-semibold text-slate-700 block mb-1">Intake *</label>
+          <select id="exam-intake" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            ${state.intakes.map(i => `<option value="${i.id}">${i.name || i.code}</option>`).join('')}
+          </select>
+        </div>
+        <div>
           <label class="font-semibold text-slate-700 block mb-1">Exam Title *</label>
           <input type="text" id="exam-title" required placeholder="e.g. Web Design Final Exam" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+        </div>
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Exam Date *</label>
+          <input type="date" id="exam-date" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
         </div>
         <div class="grid grid-cols-2 gap-4">
           <div>
@@ -1444,6 +1558,188 @@ function openModal(modalType) {
         </div>
       </form>
     `;
+  } else if (modalType === 'create-enrollment-modal') {
+    container.innerHTML = `
+      <div class="p-5 bg-slate-900 text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm">Enroll Student in Course</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form onsubmit="handleCreateEnrollment(event)" class="p-6 space-y-4 text-xs overflow-y-auto custom-scrollbar flex-1">
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Student *</label>
+          <select id="enr-student" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            <option value="">-- Select Student --</option>
+            ${state.students.map(s => `<option value="${s.id}">${s.studentId || s.studentCode} - ${s.fullName}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Course *</label>
+          <select id="enr-course" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            <option value="">-- Select Course --</option>
+            ${state.courses.map(c => `<option value="${c.id}">${c.name || c.code} ($${c.defaultFee || 0})</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Intake *</label>
+          <select id="enr-intake" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            ${state.intakes.map(i => `<option value="${i.id}">${i.name || i.code}</option>`).join('')}
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Start Date</label>
+            <input type="date" id="enr-start" value="${new Date().toISOString().split('T')[0]}" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+          </div>
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Discount ($)</label>
+            <input type="number" step="0.01" id="enr-discount" value="0" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+          </div>
+        </div>
+        <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
+          <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold">Cancel</button>
+          <button type="submit" id="enr-submit-btn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Enroll Student</button>
+        </div>
+      </form>
+    `;
+  } else if (modalType === 'create-intake-modal') {
+    container.innerHTML = `
+      <div class="p-5 bg-slate-900 text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm">Create New Intake / Cohort</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form onsubmit="handleCreateIntake(event)" class="p-6 space-y-4 text-xs">
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Intake Name *</label>
+          <input type="text" id="intake-name" required placeholder="e.g. January 2028 Intake" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Start Date *</label>
+            <input type="date" id="intake-start" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+          </div>
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">End Date *</label>
+            <input type="date" id="intake-end" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="checkbox" id="intake-open" checked>
+          <label for="intake-open" class="font-semibold text-slate-700">Registration Open</label>
+        </div>
+        <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
+          <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Create Intake</button>
+        </div>
+      </form>
+    `;
+  } else if (modalType === 'create-section-modal') {
+    container.innerHTML = `
+      <div class="p-5 bg-slate-900 text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm">Create Class Section</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form onsubmit="handleCreateSection(event)" class="p-6 space-y-4 text-xs">
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Section Name *</label>
+          <input type="text" id="sec-name" required placeholder="e.g. Section A" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Course *</label>
+            <select id="sec-course" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+              ${state.courses.map(c => `<option value="${c.id}">${c.name || c.code}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Intake *</label>
+            <select id="sec-intake" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+              ${state.intakes.map(i => `<option value="${i.id}">${i.name || i.code}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Instructor</label>
+            <select id="sec-instructor" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+              <option value="">-- Optional --</option>
+              ${state.instructors.map(i => `<option value="${i.id}">${i.name}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Room</label>
+            <select id="sec-room" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+              <option value="">-- Optional --</option>
+              ${state.rooms.map(r => `<option value="${r.id}">${r.name} (Cap: ${r.capacity})</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Max Capacity</label>
+          <input type="number" id="sec-capacity" value="30" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+        </div>
+        <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
+          <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Create Section</button>
+        </div>
+      </form>
+    `;
+  } else if (modalType === 'add-schedule-modal') {
+    const secOptions = (state.classSections || []).map(s =>
+      `<option value="${s.id}">${s.sectionName} - ${s.courseName || ''}</option>`
+    ).join('');
+    const slotOptions = (state.timeSlots || []).map(t =>
+      `<option value="${t.id}">${t.name || (t.startTime + ' - ' + t.endTime)}</option>`
+    ).join('');
+    container.innerHTML = `
+      <div class="p-5 bg-slate-900 text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm">Add Schedule to Section</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form onsubmit="handleAddSchedule(event)" class="p-6 space-y-4 text-xs">
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Class Section *</label>
+          <select id="sched-section" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            <option value="">-- Select Section --</option>
+            ${secOptions}
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Day *</label>
+            <select id="sched-day" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+              <option>Saturday</option><option>Sunday</option><option>Monday</option>
+              <option>Tuesday</option><option>Wednesday</option><option>Thursday</option>
+            </select>
+          </div>
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Time Slot *</label>
+            <select id="sched-slot" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+              ${slotOptions}
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Room</label>
+            <select id="sched-room" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+              <option value="">-- Auto --</option>
+              ${state.rooms.map(r => `<option value="${r.id}">${r.name}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Instructor</label>
+            <select id="sched-instructor" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+              <option value="">-- Auto --</option>
+              ${state.instructors.map(i => `<option value="${i.id}">${i.name}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
+          <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Add Schedule</button>
+        </div>
+      </form>
+    `;
   }
 
   document.getElementById('modal-backdrop').classList.remove('hidden');
@@ -1458,8 +1754,7 @@ function handleExamCourseChange(courseId) {
   const course = state.courses.find(c => c.id == courseId);
   const warn = document.getElementById('exam-warning');
   const btn = document.getElementById('exam-submit-btn');
-
-  if (course && !course.hasExams) {
+  if (course && course.hasExams === false) {
     warn.classList.remove('hidden');
     btn.disabled = true;
     btn.classList.add('opacity-50', 'cursor-not-allowed');
@@ -1470,86 +1765,240 @@ function handleExamCourseChange(courseId) {
   }
 }
 
-// Student Registration Form Submit
-function handleRegisterStudent(e) {
+// =============================================================================
+// FORM HANDLERS â€” ALL NOW POST TO BACKEND API
+// =============================================================================
+
+async function handleRegisterStudent(e) {
   e.preventDefault();
-  const name = document.getElementById('reg-name').value.trim();
-  const gender = document.getElementById('reg-gender').value;
-  const phone = document.getElementById('reg-phone').value.trim();
-  const email = document.getElementById('reg-email').value.trim();
-
-  const newIdNum = state.students.length + 101;
-  const newStudent = {
-    id: state.students.length + 1,
-    studentId: `TC-${String(newIdNum).padStart(6, '0')}`,
-    fullName: name,
-    gender: gender,
-    phone: phone,
-    email: email,
-    status: "Active",
-    registrationDate: new Date().toISOString().split('T')[0],
-    enrollments: []
+  const btn = document.getElementById('reg-submit-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  const body = {
+    fullName: document.getElementById('reg-name').value.trim(),
+    gender: document.getElementById('reg-gender').value,
+    phone: document.getElementById('reg-phone').value.trim(),
+    email: document.getElementById('reg-email').value.trim()
   };
-
-  state.students.unshift(newStudent);
-  saveLocalState();
-  closeModal();
-  renderCurrentView();
-  showToast(`Student ${newStudent.studentId} registered successfully!`, 'success');
+  try {
+    const res = await authFetch('/api/students', { method: 'POST', body: JSON.stringify(body) });
+    if (res.ok) {
+      const student = await res.json();
+      closeModal();
+      const fresh = await reloadEntity('students');
+      if (fresh) state.students = fresh;
+      renderCurrentView();
+      showToast(`Student ${student.studentId || student.studentCode || ''} registered in database!`, 'success');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Failed to register student', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Register Student'; }
+  }
 }
 
-// Record Payment Form Submit
-function handleRecordPayment(e) {
+async function handleRecordPayment(e) {
   e.preventDefault();
-  const studentId = Number(document.getElementById('pay-student').value);
+  const btn = document.getElementById('pay-submit-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  const enrollmentSelect = document.getElementById('pay-enrollment');
+  const enrollmentId = Number(enrollmentSelect.value);
+  const selectedOption = enrollmentSelect.selectedOptions[0];
+  const studentId = Number(selectedOption?.dataset?.studentId || 0);
   const amount = Number(document.getElementById('pay-amount').value);
   const method = document.getElementById('pay-method').value;
-  const notes = document.getElementById('pay-notes').value;
-
-  const student = state.students.find(s => s.id === studentId);
-  if (!student) return;
-
-  const enr = student.enrollments?.[0];
-  const prevBal = enr ? enr.remainingBalance : 50;
-  const remBal = Math.max(0, prevBal - amount);
-
-  if (enr) {
-    enr.totalPaid = (enr.totalPaid || 0) + amount;
-    enr.remainingBalance = remBal;
-  }
-
-  const rcptNum = `REC-2027-${String(state.payments.length + 1).padStart(5, '0')}`;
-  const newPayment = {
-    id: state.payments.length + 1,
-    receiptNumber: rcptNum,
-    studentId: student.id,
-    studentCode: student.studentId,
-    studentName: student.fullName,
-    courseName: enr ? enr.courseName : "Course",
-    intakeName: enr ? enr.intakeName : "January 2027 Intake",
-    amount: amount,
-    previousBalance: prevBal,
-    remainingBalance: remBal,
-    paymentDate: new Date().toISOString().split('T')[0],
+  const notes = document.getElementById('pay-notes')?.value || '';
+  const user = getCurrentUser();
+  const body = {
+    studentId, enrollmentId, amount,
     paymentMethod: method,
-    recordedBy: "Admin",
-    notes: notes
+    recordedBy: user.fullName || user.username || 'Admin',
+    notes
   };
-
-  state.payments.unshift(newPayment);
-  saveLocalState();
-  closeModal();
-  renderCurrentView();
-  showReceiptModal(rcptNum);
-  showToast(`Payment of $${amount.toFixed(2)} recorded in ledger!`, 'success');
+  try {
+    const res = await authFetch('/api/payments', { method: 'POST', body: JSON.stringify(body) });
+    if (res.ok) {
+      const payment = await res.json();
+      closeModal();
+      const [freshPay, freshEnr] = await Promise.all([reloadEntity('payments'), reloadEntity('enrollments')]);
+      if (freshPay) state.payments = freshPay;
+      if (freshEnr) state.enrollments = freshEnr;
+      renderCurrentView();
+      if (payment.receiptNumber) showReceiptModal(payment.receiptNumber);
+      showToast(`Payment of $${amount.toFixed(2)} recorded in database ledger!`, 'success');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Failed to record payment', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save Transaction & Print Receipt'; }
+  }
 }
 
-// Test Conflict Scenario Function
+function openRecordPaymentForStudent(studentId) {
+  closeModal();
+  openModal('record-payment-modal');
+  setTimeout(() => {
+    const sel = document.getElementById('pay-enrollment');
+    if (sel) {
+      for (let opt of sel.options) {
+        if (opt.dataset.studentId == studentId) { opt.selected = true; break; }
+      }
+    }
+  }, 100);
+}
+
+async function handleCreateExam(e) {
+  e.preventDefault();
+  const btn = document.getElementById('exam-submit-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  const body = {
+    title: document.getElementById('exam-title').value.trim(),
+    courseId: Number(document.getElementById('exam-course').value),
+    intakeId: Number(document.getElementById('exam-intake').value),
+    examDate: document.getElementById('exam-date').value,
+    maxMarks: Number(document.getElementById('exam-max').value),
+    passMarks: Number(document.getElementById('exam-pass').value)
+  };
+  try {
+    const res = await authFetch('/api/exams', { method: 'POST', body: JSON.stringify(body) });
+    if (res.ok) {
+      closeModal();
+      const fresh = await reloadEntity('exams');
+      if (fresh) state.exams = fresh;
+      renderCurrentView();
+      showToast('Exam scheduled in database!', 'success');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Failed to create exam', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Schedule Exam'; }
+  }
+}
+
+async function handleCreateEnrollment(e) {
+  e.preventDefault();
+  const btn = document.getElementById('enr-submit-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Enrolling...'; }
+  const startDate = document.getElementById('enr-start').value || new Date().toISOString().split('T')[0];
+  const body = {
+    studentId: Number(document.getElementById('enr-student').value),
+    courseId: Number(document.getElementById('enr-course').value),
+    intakeId: Number(document.getElementById('enr-intake').value),
+    startDate, expectedEndDate: startDate,
+    discount: Number(document.getElementById('enr-discount').value || 0),
+    scheduleType: 'Normal'
+  };
+  try {
+    const res = await authFetch('/api/enrollments', { method: 'POST', body: JSON.stringify(body) });
+    if (res.ok) {
+      closeModal();
+      const [freshEnr, freshStudents] = await Promise.all([reloadEntity('enrollments'), reloadEntity('students')]);
+      if (freshEnr) state.enrollments = freshEnr;
+      if (freshStudents) state.students = freshStudents;
+      renderCurrentView();
+      showToast('Student enrolled in database!', 'success');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Failed to create enrollment', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Enroll Student'; }
+  }
+}
+
+async function handleCreateIntake(e) {
+  e.preventDefault();
+  const body = {
+    name: document.getElementById('intake-name').value.trim(),
+    startDate: document.getElementById('intake-start').value,
+    endDate: document.getElementById('intake-end').value,
+    registrationOpen: document.getElementById('intake-open').checked
+  };
+  try {
+    const res = await authFetch('/api/intakes', { method: 'POST', body: JSON.stringify(body) });
+    if (res.ok) {
+      closeModal();
+      const fresh = await reloadEntity('intakes');
+      if (fresh) state.intakes = fresh;
+      renderCurrentView();
+      showToast('Intake created in database!', 'success');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Failed to create intake', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  }
+}
+
+async function handleCreateSection(e) {
+  e.preventDefault();
+  const body = {
+    sectionName: document.getElementById('sec-name').value.trim(),
+    courseId: Number(document.getElementById('sec-course').value),
+    intakeId: Number(document.getElementById('sec-intake').value),
+    instructorId: Number(document.getElementById('sec-instructor').value) || null,
+    roomId: Number(document.getElementById('sec-room').value) || null,
+    maxCapacity: Number(document.getElementById('sec-capacity').value || 30)
+  };
+  try {
+    const res = await authFetch('/api/classsections', { method: 'POST', body: JSON.stringify(body) });
+    if (res.ok) {
+      closeModal();
+      const fresh = await reloadEntity('classsections');
+      if (fresh) state.classSections = fresh;
+      renderCurrentView();
+      showToast('Class section created in database!', 'success');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Failed to create section', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  }
+}
+
+async function handleAddSchedule(e) {
+  e.preventDefault();
+  const body = {
+    classSectionId: Number(document.getElementById('sched-section').value),
+    dayOfWeek: document.getElementById('sched-day').value,
+    timeSlotId: Number(document.getElementById('sched-slot').value),
+    roomId: Number(document.getElementById('sched-room').value) || null,
+    instructorId: Number(document.getElementById('sched-instructor').value) || null
+  };
+  try {
+    const res = await authFetch('/api/classsections/schedule', { method: 'POST', body: JSON.stringify(body) });
+    if (res.ok) {
+      closeModal();
+      const [freshSec, freshTimetable] = await Promise.all([reloadEntity('classsections'), reloadEntity('timetable')]);
+      if (freshSec) state.classSections = freshSec;
+      if (freshTimetable) state.schedules = freshTimetable;
+      renderCurrentView();
+      showToast('Schedule added to database!', 'success');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Schedule conflict detected!', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  }
+}
+
 function testConflictScenario() {
   showToast("CONFLICT REJECTED: Room 1 is already booked at 08:00 AM for Hardware (A+) - Section A!", "error");
 }
 
-// Toast Notifications
 function showToast(message, type = 'info') {
   const container = document.getElementById('toast-container');
   const toast = document.createElement('div');
@@ -1560,11 +2009,7 @@ function showToast(message, type = 'info') {
     <span>${message}</span>
   `;
   container.appendChild(toast);
-
-  setTimeout(() => {
-    toast.classList.remove('translate-y-2', 'opacity-0');
-  }, 50);
-
+  setTimeout(() => { toast.classList.remove('translate-y-2', 'opacity-0'); }, 50);
   setTimeout(() => {
     toast.classList.add('opacity-0', 'translate-x-2');
     setTimeout(() => toast.remove(), 300);
@@ -1579,3 +2024,4 @@ function filterStudentsTable() {
     row.style.display = text.includes(query) ? '' : 'none';
   });
 }
+
