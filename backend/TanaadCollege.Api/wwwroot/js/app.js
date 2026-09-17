@@ -230,7 +230,7 @@ async function loadAllDataFromApi() {
   const statusLabel = document.getElementById('db-status-label');
   if (statusLabel) statusLabel.textContent = "Loading...";
 
-  // Load all entity data directly (skip dashboard - it's heavy)
+  // Load all core entity data directly
   const endpoints = [
     { key: 'students', url: '/api/students' },
     { key: 'courses', url: '/api/courses' },
@@ -240,9 +240,7 @@ async function loadAllDataFromApi() {
     { key: 'payments', url: '/api/payments' },
     { key: 'exams', url: '/api/exams' },
     { key: 'certificates', url: '/api/certificates' },
-    { key: 'schedules', url: '/api/timetable' },
     { key: 'enrollments', url: '/api/enrollments' },
-    { key: 'timeSlots', url: '/api/timetable/slots' },
   ];
 
   let lastError = '';
@@ -389,10 +387,9 @@ function navigate(viewName) {
     dashboard: { title: "Executive Dashboard", sub: "Tanaad College - Center of Leading IT & Technology" },
     students: { title: "Students Directory & Profiles", sub: "Permanent student person records & academic history" },
     enrollments: { title: "Student Enrollments", sub: "Course and cohort admissions with fee structures" },
-    timetable: { title: "Live Timetable Engine", sub: "Multi-room parallel classes & conflict validation" },
     classes: { title: "Class Sections Management", sub: "Configure sections, capacities, instructors & rooms" },
     courses: { title: "Courses & Curricula", sub: "Advanced Courses, Diploma in ICT, Basic Computer Application" },
-    intakes: { title: "Intakes / Cohorts (Every 3 Months)", sub: "Permanent quarterly cohort preservation" },
+    intakes: { title: "Monthly Intakes & Cohort Batches", sub: "Every month has an intake batch separated by year" },
     payments: { title: "Immutable Fee Ledger & Receipts", sub: "Transaction history, partial payments & official receipts" },
     exams: { title: "Exams & Grading Rules", sub: "Module test sheets & grading rules (No exams for Advanced Courses)" },
     certificates: { title: "Certificates Repository", sub: "Official graduation credentials & classifications" },
@@ -549,82 +546,66 @@ function renderDashboard() {
         </div>
       </div>
 
-      <!-- PARALLEL CLASSES & TODAY'S TIMETABLE SNAPSHOT -->
+      <!-- RECENT STUDENTS & FINANCIAL LEDGER -->
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- Timetable Live Snapshot (Demonstrating Parallel Classes) -->
+        <!-- Recent Students Registered -->
         <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm p-5">
           <div class="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
             <div>
-              <h3 class="font-bold text-slate-900 text-sm">Timetable Engine: Saturday Schedule</h3>
-              <p class="text-xs text-slate-500">Visual proof of simultaneous parallel classes across different classrooms</p>
+              <h3 class="font-bold text-slate-900 text-sm">Recent Registered Students</h3>
+              <p class="text-xs text-slate-500">Live students recorded in PostgreSQL</p>
             </div>
-            <button onclick="navigate('timetable')" class="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
-              Full Timetable <i class="fa-solid fa-arrow-right"></i>
+            <button onclick="navigate('students')" class="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
+              All Students (${state.students.length}) <i class="fa-solid fa-arrow-right"></i>
             </button>
           </div>
-
-          <!-- Highlight Box for Parallel Classes -->
-          <div class="bg-blue-50/60 border border-blue-200 rounded-xl p-4 mb-4">
-            <div class="flex items-center justify-between mb-2">
-              <span class="text-xs font-black text-blue-900 uppercase tracking-wide flex items-center gap-2">
-                <i class="fa-solid fa-layer-group text-blue-600"></i>
-                08:00 AM - 09:00 AM (3 Parallel Sessions Running Concurrently)
-              </span>
-              <span class="px-2 py-0.5 bg-blue-200 text-blue-900 font-bold text-[10px] rounded-full">Parallel Mode Active</span>
-            </div>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div class="bg-white p-3 rounded-lg border border-blue-200 shadow-xs">
-                <div class="text-[10px] font-bold text-emerald-700 uppercase">Room 1</div>
-                <div class="text-xs font-bold text-slate-900 truncate">Hardware (A+) - Sec A</div>
-                <div class="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
-                  <i class="fa-solid fa-user-tie text-[10px]"></i> Teacher Ahmed Ali
+          <div class="space-y-2.5">
+            ${state.students.length === 0 ? '<p class="text-xs text-slate-400 p-4 text-center">No students registered yet.</p>' : ''}
+            ${state.students.slice(0, 5).map(s => {
+              const course = s.latestCourse || s.enrollments?.[0]?.courseName || 'Not Enrolled';
+              return `
+                <div class="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition border border-slate-100 text-xs">
+                  <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-full bg-emerald-500 text-slate-950 font-black flex items-center justify-center text-xs shadow-xs">
+                      ${(s.fullName || 'ST').substring(0, 2).toUpperCase()}
+                    </div>
+                    <div>
+                      <span class="font-bold text-slate-900 block">${s.fullName}</span>
+                      <span class="text-slate-500 text-[11px] font-mono">${s.studentId || ''} &bull; ${s.phone || 'No phone'}</span>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-3">
+                    <span class="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-slate-700 text-[11px] font-medium hidden sm:inline-block">${course}</span>
+                    <button onclick="viewStudent(${s.id})" class="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold rounded-lg text-xs border border-blue-200 transition">
+                      View
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <div class="bg-white p-3 rounded-lg border border-blue-200 shadow-xs">
-                <div class="text-[10px] font-bold text-emerald-700 uppercase">Room 2</div>
-                <div class="text-xs font-bold text-slate-900 truncate">Hardware (A+) - Sec B</div>
-                <div class="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
-                  <i class="fa-solid fa-user-tie text-[10px]"></i> Teacher Mohamed Jama
-                </div>
-              </div>
-              <div class="bg-white p-3 rounded-lg border border-blue-200 shadow-xs">
-                <div class="text-[10px] font-bold text-emerald-700 uppercase">Room 3</div>
-                <div class="text-xs font-bold text-slate-900 truncate">Multimedia - Sec A</div>
-                <div class="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
-                  <i class="fa-solid fa-user-tie text-[10px]"></i> Teacher Hassan Warsame
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 09:00 AM Slot -->
-          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
-            <div class="flex items-center justify-between">
-              <div>
-                <span class="text-xs font-bold text-slate-800">09:00 AM - 10:00 AM: Basic Computer - Morning Batch</span>
-                <p class="text-[11px] text-slate-500">Lab 1 &bull; Teacher Fatima Farah &bull; 18 Students Enrolled</p>
-              </div>
-              <span class="text-[10px] bg-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded">Single Section</span>
-            </div>
+              `;
+            }).join('')}
           </div>
         </div>
 
         <!-- Recent Financial Ledger -->
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
           <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
-            <h3 class="font-bold text-slate-900 text-sm">Recent Fee Payments</h3>
+            <div>
+              <h3 class="font-bold text-slate-900 text-sm">Recent Fee Payments</h3>
+              <p class="text-[11px] text-slate-500">Live PostgreSQL receipts</p>
+            </div>
             <button onclick="navigate('payments')" class="text-xs font-bold text-emerald-600 hover:text-emerald-700">Ledger</button>
           </div>
           <div class="space-y-3">
+            ${state.payments.length === 0 ? '<p class="text-xs text-slate-400 p-4 text-center">No payment transactions recorded yet.</p>' : ''}
             ${state.payments.slice(0, 4).map(p => `
               <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 transition border border-slate-100 text-xs">
                 <div>
-                  <span class="font-mono font-bold text-slate-900 block">${p.receiptNumber}</span>
-                  <span class="text-slate-600 font-medium">${p.studentName}</span>
-                  <span class="text-[10px] text-slate-400 block">${p.paymentMethod} &bull; ${p.paymentDate}</span>
+                  <span class="font-mono font-bold text-slate-900 block">${p.receiptNumber || 'REC'}</span>
+                  <span class="text-slate-600 font-medium">${p.studentName || 'Student'}</span>
+                  <span class="text-[10px] text-slate-400 block">${p.paymentMethod || 'Cash'} &bull; ${p.paymentDate ? new Date(p.paymentDate).toLocaleDateString() : ''}</span>
                 </div>
                 <div class="text-right">
-                  <span class="font-bold text-emerald-700 text-sm block">+$${Number(p.amount).toFixed(2)}</span>
+                  <span class="font-bold text-emerald-700 text-sm block">+$${Number(p.amount || 0).toFixed(2)}</span>
                   <button onclick="showReceiptModal('${p.receiptNumber}')" class="text-[10px] text-blue-600 hover:underline font-medium">Receipt</button>
                 </div>
               </div>
@@ -636,86 +617,7 @@ function renderDashboard() {
   `;
 }
 
-// =============================================================================
-// 2. TIMETABLE ENGINE VIEW (Full Visual Matrix with Parallel Classes)
-// =============================================================================
 function renderTimetable() {
-  const days = ["Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
-
-  return `
-    <div class="space-y-6">
-      <!-- Header Controls -->
-      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
-        <div>
-          <h3 class="text-base font-bold text-slate-900">Weekly College Timetable Matrix</h3>
-          <p class="text-xs text-slate-500">Full 1-hour session timetable engine supporting simultaneous parallel sections</p>
-        </div>
-        <div class="flex flex-wrap items-center gap-3">
-          <button onclick="openModal('add-schedule-modal')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow transition flex items-center gap-2">
-            <i class="fa-solid fa-plus"></i> Schedule New Class
-          </button>
-          <button onclick="testConflictScenario()" class="px-3 py-2 bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 font-bold text-xs rounded-lg transition flex items-center gap-1.5" title="Test conflict detection">
-            <i class="fa-solid fa-triangle-exclamation"></i> Test Conflict Detector
-          </button>
-        </div>
-      </div>
-
-      <!-- Timetable Grid -->
-      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
-        <table class="w-full text-left border-collapse min-w-[900px]">
-          <thead>
-            <tr class="bg-slate-900 text-white text-xs font-semibold">
-              <th class="p-3 w-40 border-r border-slate-800">Time Slot</th>
-              ${days.map(d => `<th class="p-3 text-center border-r border-slate-800 last:border-0">${d}</th>`).join('')}
-            </tr>
-          </thead>
-          <tbody class="text-xs divide-y divide-slate-200">
-            ${state.timeSlots.map(slot => `
-              <tr class="hover:bg-slate-50/70 transition">
-                <!-- Slot Name Column -->
-                <td class="p-3 font-mono font-bold text-slate-800 bg-slate-50/90 border-r border-slate-200">
-                  <div class="font-bold">${slot.name}</div>
-                  <span class="text-[10px] text-slate-500 font-sans uppercase">${slot.sessionType}</span>
-                </td>
-
-                <!-- Day Columns -->
-                ${days.map(day => {
-                  const matchingClasses = state.schedules.filter(s => 
-                    s.timeSlotId === slot.id && s.dayOfWeek.toLowerCase() === day.toLowerCase()
-                  );
-
-                  if (matchingClasses.length === 0) {
-                    return `<td class="p-2 border-r border-slate-200 text-center text-slate-300 italic">-</td>`;
-                  }
-
-                  // Render parallel classes
-                  return `
-                    <td class="p-2 border-r border-slate-200 align-top">
-                      <div class="space-y-2">
-                        ${matchingClasses.map((cl, idx) => `
-                          <div class="p-2.5 rounded-lg border ${idx === 0 ? 'bg-blue-50/80 border-blue-200' : 'bg-emerald-50/80 border-emerald-200'} shadow-2xs hover:shadow-xs transition">
-                            <div class="flex items-center justify-between mb-1">
-                              <span class="text-[10px] font-black uppercase tracking-wider ${idx === 0 ? 'text-blue-800' : 'text-emerald-800'}">
-                                ${cl.roomName || 'Room'}
-                              </span>
-                              ${matchingClasses.length > 1 ? `<span class="px-1.5 py-0.2 text-[9px] bg-slate-800 text-white rounded font-bold">Parallel</span>` : ''}
-                            </div>
-                            <div class="font-bold text-slate-900 truncate">${cl.sectionName}</div>
-                            <div class="text-[11px] text-slate-600 truncate mt-0.5">${cl.courseName}</div>
-                            <div class="text-[10px] text-slate-500 mt-1 flex items-center gap-1 truncate">
-                              <i class="fa-solid fa-user text-[9px]"></i> ${cl.instructorName || 'Instructor'}
-                            </div>
-                          </div>
-                        `).join('')}
-                      </div>
-                    </td>
-                  `;
-                }).join('')}
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
     </div>
   `;
 }
@@ -1118,7 +1020,22 @@ async function handleUpdateStudent(e, studentId) {
 // DELETE STUDENT
 // =============================================================================
 async function deleteStudent(studentId, studentName) {
-  const confirmed = confirm(`Are you sure you want to delete student "${studentName}"?\n\nThis will permanently remove the student record and associated enrollments and payments from PostgreSQL.`);
+  let confirmed = false;
+  if (window.Swal) {
+    const result = await Swal.fire({
+      title: 'Delete Student?',
+      html: `Are you sure you want to delete <b>"${studentName}"</b>?<br><br><span class="text-xs text-rose-600">This will permanently remove the student and all linked enrollments and payment records from PostgreSQL.</span>`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#e11d48',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'Yes, Delete Student',
+      cancelButtonText: 'Cancel'
+    });
+    confirmed = result.isConfirmed;
+  } else {
+    confirmed = confirm(`Are you sure you want to delete student "${studentName}"?\n\nThis will permanently remove the student record and associated enrollments and payments from PostgreSQL.`);
+  }
   if (!confirmed) return;
 
   try {
@@ -1138,7 +1055,17 @@ async function deleteStudent(studentId, studentName) {
       if (freshPayments) state.payments = freshPayments;
 
       renderCurrentView();
-      showToast(`Student "${studentName}" deleted successfully.`, 'success');
+      if (window.Swal) {
+        Swal.fire({
+          icon: 'success',
+          title: 'Student Deleted',
+          text: `Student "${studentName}" was permanently removed from PostgreSQL.`,
+          timer: 2000,
+          showConfirmButton: false
+        });
+      } else {
+        showToast(`Student "${studentName}" deleted successfully.`, 'success');
+      }
     } else {
       const err = await res.json().catch(() => ({}));
       showToast(err.message || 'Failed to delete student.', 'error');
@@ -1233,41 +1160,104 @@ function closeReceiptModal() {
 
 // =============================================================================
 // 5. INTAKES (COHORTS) VIEW
+// 5. MONTHLY INTAKES & BATCHES VIEW (Separated by Year)
 // =============================================================================
+function selectIntakeYear(year) {
+  state.selectedIntakeYear = Number(year);
+  renderCurrentView();
+}
+
 function renderIntakes() {
+  const allIntakes = state.intakes || [];
+  
+  // Extract all distinct years
+  const detectedYears = Array.from(new Set(allIntakes.map(i => {
+    if (i.year) return Number(i.year);
+    if (i.startDate) return new Date(i.startDate).getFullYear();
+    const match = (i.name || '').match(/\b(20\d\d)\b/);
+    return match ? Number(match[1]) : 2026;
+  }))).sort((a, b) => b - a);
+
+  const availableYears = detectedYears.length > 0 ? detectedYears : [2026, 2025, 2027];
+  const activeYear = state.selectedIntakeYear || (availableYears.includes(2026) ? 2026 : availableYears[0]);
+
+  // Filter intakes for active year
+  const yearIntakes = allIntakes.filter(i => {
+    const y = i.year || (i.startDate ? new Date(i.startDate).getFullYear() : null) || (i.name.match(/\b(20\d\d)\b/)?.[1] ? Number(i.name.match(/\b(20\d\d)\b/)[1]) : null);
+    return y === activeYear;
+  }).sort((a, b) => {
+    const dateA = a.startDate ? new Date(a.startDate) : new Date();
+    const dateB = b.startDate ? new Date(b.startDate) : new Date();
+    return dateA - dateB;
+  });
+
   return `
     <div class="space-y-6">
-      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
+      <!-- Header -->
+      <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
         <div>
-          <h3 class="text-base font-bold text-slate-900">Intakes / Cohorts (Every 3 Months)</h3>
-          <p class="text-xs text-slate-500">Each intake is a permanent record. Creating a new intake never overwrites past data.</p>
+          <h3 class="text-base font-bold text-slate-900">Monthly Intakes & Cohort Batches</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Every month on the year has an intake batch. Cohorts are separated by year.</p>
         </div>
-        <button onclick="openModal('create-intake-modal')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow transition flex items-center gap-2">
-          <i class="fa-solid fa-plus"></i> Create New Intake
-        </button>
+        <div class="flex items-center gap-2.5">
+          <button onclick="openModal('create-intake-modal')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center gap-2">
+            <i class="fa-solid fa-plus"></i> New Monthly Batch
+          </button>
+        </div>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-        ${state.intakes.map(intake => {
-          const studentCount = state.students.filter(s => (s.enrollments || []).some(e => e.intakeName === intake.name)).length;
+      <!-- Year Selector Tabs -->
+      <div class="flex items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+        <span class="text-xs font-bold text-slate-400 px-3 uppercase tracking-wider">Year:</span>
+        ${availableYears.map(y => `
+          <button onclick="selectIntakeYear(${y})" class="px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${activeYear === y ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}">
+            ${y} Batches ${y === 2026 ? '★ (Current)' : ''}
+          </button>
+        `).join('')}
+      </div>
+
+      <!-- Monthly Batches Grid for Active Year -->
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        ${yearIntakes.length === 0 ? `
+          <div class="col-span-full bg-white p-8 rounded-2xl border border-slate-200 text-center text-slate-400">
+            <i class="fa-regular fa-calendar-xmark text-3xl text-slate-300 mb-2 block"></i>
+            <p class="font-medium text-slate-600">No monthly batches configured for ${activeYear} yet.</p>
+            <button onclick="openModal('create-intake-modal')" class="mt-3 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition">
+              + Create ${activeYear} Batch
+            </button>
+          </div>
+        ` : yearIntakes.map(intake => {
+          const studentCount = (state.students || []).filter(s => 
+            (s.enrollments || []).some(e => e.intakeId === intake.id || e.intakeName === intake.name) ||
+            s.latestIntake === intake.name
+          ).length;
+          const safeName = (intake.name || '').replace(/'/g, "\\'");
+          const startStr = intake.startDate ? new Date(intake.startDate).toLocaleDateString() : '';
+          const endStr = intake.endDate ? new Date(intake.endDate).toLocaleDateString() : '';
+
           return `
-            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
+            <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between hover:border-emerald-300 transition">
               <div>
                 <div class="flex items-center justify-between mb-2">
-                  <span class="font-mono text-[11px] font-bold text-emerald-700">${intake.code}</span>
+                  <span class="font-mono text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">${intake.code}</span>
                   <span class="px-2 py-0.5 rounded text-[10px] font-bold ${intake.registrationOpen ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}">
-                    ${intake.registrationOpen ? 'Registration Open' : 'Closed'}
+                    ${intake.registrationOpen ? 'Open' : 'Closed'}
                   </span>
                 </div>
-                <h4 class="font-bold text-slate-900 text-base">${intake.name}</h4>
-                <p class="text-xs text-slate-500 mt-1">${intake.startDate} to ${intake.endDate}</p>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex justify-between text-xs">
-                  <span class="text-slate-500">Students Enrolled:</span>
-                  <span class="font-bold text-slate-900">${studentCount}</span>
+                <h4 class="font-bold text-slate-900 text-base mt-1">${intake.name}</h4>
+                <p class="text-xs text-slate-400 mt-0.5 font-medium">${startStr} &bull; ${endStr}</p>
+                <div class="mt-3.5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+                  <span class="text-slate-500 font-medium">Students Enrolled:</span>
+                  <span class="font-bold text-slate-900 px-2 py-0.5 bg-slate-100 rounded-md">${studentCount}</span>
                 </div>
               </div>
-              <div class="mt-4 pt-3 border-t border-slate-100">
-                <span class="text-[11px] text-slate-400 italic">Permanent Historic Record</span>
+              <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                <button onclick="openModal('create-enrollment-modal')" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[11px] border border-emerald-200 transition flex items-center gap-1">
+                  <i class="fa-solid fa-user-plus text-[10px]"></i> Enroll
+                </button>
+                <button onclick="deleteIntake(${intake.id}, '${safeName}')" class="px-2 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg text-[11px] border border-rose-200 transition" title="Delete Batch">
+                  <i class="fa-regular fa-trash-can"></i>
+                </button>
               </div>
             </div>
           `;
@@ -1778,58 +1768,74 @@ function openModal(modalType) {
           </select>
         </div>
         <div>
-          <label class="font-semibold text-slate-700 block mb-1">Intake *</label>
-          <select id="enr-intake" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
-            ${state.intakes.map(i => `<option value="${i.id}">${i.name || i.code}</option>`).join('')}
+          <label class="font-semibold text-slate-700 block mb-1">Monthly Intake Batch *</label>
+          <select id="enr-intake" required class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+            <option value="">-- Select Monthly Batch --</option>
+            ${renderIntakeSelectOptions()}
           </select>
         </div>
         <div class="grid grid-cols-2 gap-4">
           <div>
             <label class="font-semibold text-slate-700 block mb-1">Start Date</label>
-            <input type="date" id="enr-start" value="${new Date().toISOString().split('T')[0]}" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            <input type="date" id="enr-start" value="${new Date().toISOString().split('T')[0]}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs">
           </div>
           <div>
             <label class="font-semibold text-slate-700 block mb-1">Discount ($)</label>
-            <input type="number" step="0.01" id="enr-discount" value="0" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            <input type="number" step="0.01" id="enr-discount" value="0" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs">
           </div>
         </div>
         <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
-          <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold">Cancel</button>
-          <button type="submit" id="enr-submit-btn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Enroll Student</button>
+          <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold text-xs">Cancel</button>
+          <button type="submit" id="enr-submit-btn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs">Enroll Student</button>
         </div>
       </form>
     `;
   } else if (modalType === 'create-intake-modal') {
+    const currentYear = new Date().getFullYear();
+    const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     container.innerHTML = `
-      <div class="p-5 bg-slate-900 text-white flex items-center justify-between">
-        <h3 class="font-bold text-sm">Create New Intake / Cohort</h3>
-        <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      <div class="p-5 bg-slate-900 text-white flex items-center justify-between rounded-t-2xl">
+        <h3 class="font-bold text-sm">Create Monthly Intake Batch</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white p-1.5"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <form onsubmit="handleCreateIntake(event)" class="p-6 space-y-4 text-xs">
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Batch Month *</label>
+            <select id="intake-month" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs" onchange="syncIntakeName()">
+              ${months.map(m => `<option value="${m}">${m}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="font-semibold text-slate-700 block mb-1">Batch Year *</label>
+            <input type="number" id="intake-year" value="${currentYear}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs" oninput="syncIntakeName()">
+          </div>
+        </div>
         <div>
-          <label class="font-semibold text-slate-700 block mb-1">Intake Name *</label>
-          <input type="text" id="intake-name" required placeholder="e.g. January 2028 Intake" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+          <label class="font-semibold text-slate-700 block mb-1">Batch Name *</label>
+          <input type="text" id="intake-name" required value="January ${currentYear} Batch" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold">
         </div>
         <div class="grid grid-cols-2 gap-4">
           <div>
-            <label class="font-semibold text-slate-700 block mb-1">Start Date *</label>
-            <input type="date" id="intake-start" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            <label class="font-semibold text-slate-700 block mb-1">Start Date</label>
+            <input type="date" id="intake-start" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs">
           </div>
           <div>
-            <label class="font-semibold text-slate-700 block mb-1">End Date *</label>
-            <input type="date" id="intake-end" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+            <label class="font-semibold text-slate-700 block mb-1">End Date</label>
+            <input type="date" id="intake-end" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs">
           </div>
         </div>
-        <div class="flex items-center gap-2">
-          <input type="checkbox" id="intake-open" checked>
-          <label for="intake-open" class="font-semibold text-slate-700">Registration Open</label>
+        <div class="flex items-center gap-2 pt-1">
+          <input type="checkbox" id="intake-open" checked class="rounded text-emerald-600">
+          <label for="intake-open" class="font-semibold text-slate-700">Registration Open for Admissions</label>
         </div>
         <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
-          <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">Create Intake</button>
+          <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold text-xs">Cancel</button>
+          <button type="submit" id="intake-submit-btn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs">Create Monthly Batch</button>
         </div>
       </form>
     `;
+    setTimeout(syncIntakeName, 50);
   } else if (modalType === 'create-section-modal') {
     container.innerHTML = `
       <div class="p-5 bg-slate-900 text-white flex items-center justify-between">
@@ -2197,8 +2203,32 @@ function testConflictScenario() {
   showToast("CONFLICT REJECTED: Room 1 is already booked at 08:00 AM for Hardware (A+) - Section A!", "error");
 }
 
+// =============================================================================
+// SWEETALERT2 NOTIFICATIONS & CRUD HELPERS
+// =============================================================================
 function showToast(message, type = 'info') {
+  if (window.Swal) {
+    const icon = type === 'error' ? 'error' : (type === 'success' ? 'success' : (type === 'warning' ? 'warning' : 'info'));
+    const Toast = Swal.mixin({
+      toast: true,
+      position: 'top-end',
+      showConfirmButton: false,
+      timer: 3500,
+      timerProgressBar: true,
+      didOpen: (toast) => {
+        toast.onmouseenter = Swal.stopTimer;
+        toast.onmouseleave = Swal.resumeTimer;
+      }
+    });
+    Toast.fire({
+      icon: icon,
+      title: message
+    });
+    return;
+  }
+
   const container = document.getElementById('toast-container');
+  if (!container) return;
   const toast = document.createElement('div');
   const bg = type === 'success' ? 'bg-emerald-600' : (type === 'error' ? 'bg-rose-600' : 'bg-slate-900');
   toast.className = `${bg} text-white px-4 py-3 rounded-xl shadow-xl text-xs font-semibold flex items-center gap-3 transition-all duration-300 transform translate-y-2 opacity-0 pointer-events-auto border border-white/10`;
@@ -2213,6 +2243,95 @@ function showToast(message, type = 'info') {
     setTimeout(() => toast.remove(), 300);
   }, 4000);
 }
+
+function renderIntakeSelectOptions() {
+  const allIntakes = state.intakes || [];
+  if (allIntakes.length === 0) {
+    return '<option value="">No monthly batches loaded</option>';
+  }
+
+  const byYear = {};
+  allIntakes.forEach(i => {
+    const y = i.year || (i.startDate ? new Date(i.startDate).getFullYear() : null) || (i.name.match(/\b(20\d\d)\b/)?.[1] ? Number(i.name.match(/\b(20\d\d)\b/)[1]) : 2026);
+    if (!byYear[y]) byYear[y] = [];
+    byYear[y].push(i);
+  });
+
+  return Object.keys(byYear).sort((a, b) => b - a).map(year => `
+    <optgroup label="${year} Monthly Batches">
+      ${byYear[year].map(i => `<option value="${i.id}">${i.name} ${i.registrationOpen ? '★ (Open)' : ''}</option>`).join('')}
+    </optgroup>
+  `).join('');
+}
+window.renderIntakeSelectOptions = renderIntakeSelectOptions;
+
+function syncIntakeName() {
+  const mEl = document.getElementById('intake-month');
+  const yEl = document.getElementById('intake-year');
+  const nameEl = document.getElementById('intake-name');
+  const startEl = document.getElementById('intake-start');
+  const endEl = document.getElementById('intake-end');
+  if (mEl && yEl && nameEl) {
+    const month = mEl.value;
+    const year = yEl.value;
+    nameEl.value = `${month} ${year} Batch`;
+    
+    const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const monthIndex = months.indexOf(month);
+    if (monthIndex >= 0 && startEl && endEl) {
+      const sDate = new Date(Date.UTC(Number(year), monthIndex, 1));
+      const eDate = new Date(Date.UTC(Number(year), monthIndex + 1, 0));
+      startEl.value = sDate.toISOString().split('T')[0];
+      endEl.value = eDate.toISOString().split('T')[0];
+    }
+  }
+}
+window.syncIntakeName = syncIntakeName;
+
+async function deleteIntake(intakeId, intakeName) {
+  let confirmed = false;
+  if (window.Swal) {
+    const res = await Swal.fire({
+      title: 'Delete Batch?',
+      html: `Are you sure you want to delete <b>"${intakeName}"</b>?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#e11d48',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'Yes, Delete',
+      cancelButtonText: 'Cancel'
+    });
+    confirmed = res.isConfirmed;
+  } else {
+    confirmed = confirm(`Are you sure you want to delete batch "${intakeName}"?`);
+  }
+  if (!confirmed) return;
+
+  try {
+    const res = await authFetch(`/api/intakes/${intakeId}`, { method: 'DELETE' });
+    if (res.ok) {
+      state.intakes = await reloadEntity('intakes') || [];
+      renderCurrentView();
+      if (window.Swal) {
+        Swal.fire({
+          icon: 'success',
+          title: 'Batch Deleted',
+          text: `"${intakeName}" deleted successfully.`,
+          timer: 1800,
+          showConfirmButton: false
+        });
+      } else {
+        showToast(`Batch "${intakeName}" deleted.`, 'success');
+      }
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Failed to delete batch.', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  }
+}
+window.deleteIntake = deleteIntake;
 
 function filterStudentsTable() {
   const query = document.getElementById('student-search-input').value.toLowerCase();

@@ -28,6 +28,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <!-- Lucide Icons for clean, refined stroke icons (Picture 1 style) -->
   <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- SweetAlert2 for modern interactive dialogs and CRUD notifications -->
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <style>
     @media print {
       body * {
@@ -165,12 +167,6 @@
         <div class="sidebar-heading text-[10px] font-bold text-slate-400 tracking-wider uppercase px-3 pt-4 pb-1">Academics</div>
         <div class="sidebar-divider h-px bg-slate-100 my-2 mx-1"></div>
 
-        <a href="#timetable" onclick="navigate('timetable')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-timetable">
-          <i data-lucide="calendar-days" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Timetable Engine</span>
-          <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Timetable Engine</span>
-        </a>
-
         <a href="#classes" onclick="navigate('classes')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-classes">
           <i data-lucide="presentation" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Class Sections</span>
@@ -287,12 +283,6 @@
             <i data-lucide="dollar-sign" class="w-3.5 h-3.5 text-emerald-400"></i>
             <span>Record Fee</span>
           </button>
-
-          <!-- DB Status Indicator Pill -->
-          <div class="hidden lg:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-slate-200/70 rounded-full text-xs text-slate-600">
-            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span id="db-status-label" class="font-medium text-[11px]">Connecting...</span>
-          </div>
         </div>
       </header>
 

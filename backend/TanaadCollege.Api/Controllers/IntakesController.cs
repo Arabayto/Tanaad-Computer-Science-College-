@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -25,6 +25,12 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet]
         public async Task<IActionResult> GetIntakes()
         {
+            // Ensure monthly batches exist for each year if not already seeded
+            if (!await _db.Intakes.AnyAsync(i => i.Code.StartsWith("BATCH-")))
+            {
+                await SeedMonthlyBatchesAsync(_db);
+            }
+
             var intakes = await _db.Intakes
                 .Include(i => i.Enrollments)
                     .ThenInclude(e => e.Payments)
@@ -37,6 +43,8 @@ namespace TanaadCollege.Api.Controllers
                 i.Id,
                 i.Code,
                 i.Name,
+                Year = i.StartDate.Year,
+                Month = i.StartDate.Month,
                 i.StartDate,
                 i.EndDate,
                 i.RegistrationOpen,
@@ -51,6 +59,48 @@ namespace TanaadCollege.Api.Controllers
             });
 
             return Ok(result);
+        }
+
+        private static async Task SeedMonthlyBatchesAsync(TanaadDbContext db)
+        {
+            var months = new[]
+            {
+                "January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December"
+            };
+
+            var years = new[] { 2025, 2026, 2027 };
+            var now = DateTime.UtcNow;
+
+            foreach (var year in years)
+            {
+                for (int m = 1; m <= 12; m++)
+                {
+                    string monthName = months[m - 1];
+                    string code = $"BATCH-{year}-{m:D2}";
+                    string name = $"{monthName} {year} Batch";
+
+                    if (!await db.Intakes.AnyAsync(i => i.Code == code))
+                    {
+                        var start = new DateTime(year, m, 1, 0, 0, 0, DateTimeKind.Utc);
+                        var end = new DateTime(year, m, DateTime.DaysInMonth(year, m), 23, 59, 59, DateTimeKind.Utc);
+                        bool isOpen = (year == now.Year && m == now.Month) || (year == now.Year && m == now.Month + 1);
+
+                        db.Intakes.Add(new Intake
+                        {
+                            Code = code,
+                            Name = name,
+                            StartDate = start,
+                            EndDate = end,
+                            RegistrationOpen = isOpen,
+                            Notes = $"Monthly intake batch for {monthName} {year}",
+                            CreatedAt = DateTime.UtcNow
+                        });
+                    }
+                }
+            }
+
+            await db.SaveChangesAsync();
         }
 
         [HttpGet("{id}")]
@@ -143,6 +193,22 @@ namespace TanaadCollege.Api.Controllers
 
             await _db.SaveChangesAsync();
             return Ok(intake);
+        }
+
+        [HttpDelete("{id}")]
+        public async Task<IActionResult> DeleteIntake(int id)
+        {
+            var intake = await _db.Intakes.Include(i => i.Enrollments).FirstOrDefaultAsync(i => i.Id == id);
+            if (intake == null) return NotFound(new { message = $"Intake #{id} not found." });
+
+            if (intake.Enrollments.Any())
+            {
+                return BadRequest(new { message = $"Cannot delete intake '{intake.Name}' because it has {intake.Enrollments.Count} enrolled student(s)." });
+            }
+
+            _db.Intakes.Remove(intake);
+            await _db.SaveChangesAsync();
+            return Ok(new { message = $"Intake '{intake.Name}' deleted successfully." });
         }
     }
 }
