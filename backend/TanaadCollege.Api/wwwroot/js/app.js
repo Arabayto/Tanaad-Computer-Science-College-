@@ -43,48 +43,54 @@ function showLoginPage(errorMsg = '') {
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.id = 'login-overlay';
-    overlay.className = 'fixed inset-0 z-[9999] bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 flex items-center justify-center p-4';
+    overlay.className = 'fixed inset-0 z-[9999] flex items-center justify-center p-4';
+    overlay.style.background = 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 25%, #f0f9ff 50%, #f8fafc 100%)';
     document.body.appendChild(overlay);
   }
   overlay.style.display = 'flex';
   overlay.innerHTML = `
-    <div class="w-full max-w-md">
-      <div class="text-center mb-8">
-        <img src="/images/tanaad-logo.jpg" alt="Tanaad College" class="w-24 h-24 rounded-full border-4 border-emerald-400 shadow-2xl object-cover mx-auto mb-4">
-        <h1 class="text-3xl font-black text-white tracking-tight">TANAAD COLLEGE</h1>
-        <p class="text-emerald-400 text-sm font-medium mt-1">Center of Leading IT & Technology</p>
-        <p class="text-slate-400 text-xs mt-1">Administration Management System</p>
-      </div>
-      <div class="bg-slate-900/80 border border-slate-700 rounded-2xl p-8 shadow-2xl backdrop-blur-sm">
-        <h2 class="text-white font-bold text-lg mb-6 text-center">Sign In to Continue</h2>
-        ${errorMsg ? `<div id="login-error" class="mb-4 px-4 py-3 bg-rose-900/50 border border-rose-500 text-rose-300 text-sm rounded-xl flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation"></i><span>${errorMsg}</span></div>` : '<div id="login-error" class="hidden mb-4 px-4 py-3 bg-rose-900/50 border border-rose-500 text-rose-300 text-sm rounded-xl flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation"></i><span id="login-error-msg"></span></div>'}
-        <form id="login-form" onsubmit="handleLogin(event)" class="space-y-4">
-          <div>
-            <label class="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">Username</label>
-            <div class="relative">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"><i class="fa-solid fa-user text-sm"></i></span>
-              <input id="login-username" type="text" placeholder="Enter your username" autocomplete="username"
-                class="w-full bg-slate-800 border border-slate-600 text-white rounded-xl px-4 py-3 pl-10 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent placeholder-slate-600 transition">
+    <div class="w-full max-w-[420px]">
+      <div class="bg-white rounded-3xl shadow-[0_8px_40px_rgba(0,0,0,0.08)] border border-slate-100 overflow-hidden">
+        <!-- Logo & Brand Header -->
+        <div class="pt-10 pb-6 text-center">
+          <img src="/images/tanaad-logo.jpg" alt="Tanaad College" class="w-20 h-20 rounded-full border-[3px] border-emerald-500 shadow-lg object-cover mx-auto mb-5">
+          <h1 class="text-2xl font-black text-slate-800 tracking-tight">Sign in to Tanaad</h1>
+          <p class="text-slate-400 text-sm font-medium mt-1.5">College Management System</p>
+        </div>
+
+        <!-- Login Form -->
+        <div class="px-8 pb-8">
+          ${errorMsg ? `<div id="login-error" class="mb-5 px-4 py-3 bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-xl flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation"></i><span>${errorMsg}</span></div>` : '<div id="login-error" class="hidden mb-5 px-4 py-3 bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-xl flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation"></i><span id="login-error-msg"></span></div>'}
+          <form id="login-form" onsubmit="handleLogin(event)" class="space-y-5">
+            <div>
+              <label class="block text-sm font-semibold text-slate-700 mb-2">Username</label>
+              <div class="relative">
+                <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"><i class="fa-regular fa-envelope text-sm"></i></span>
+                <input id="login-username" type="text" placeholder="Enter your username" autocomplete="username"
+                  class="w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-xl px-4 py-3.5 pl-11 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:bg-white placeholder-slate-400 transition">
+              </div>
             </div>
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">Password</label>
-            <div class="relative">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"><i class="fa-solid fa-lock text-sm"></i></span>
-              <input id="login-password" type="password" placeholder="Enter your password" autocomplete="current-password"
-                class="w-full bg-slate-800 border border-slate-600 text-white rounded-xl px-4 py-3 pl-10 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent placeholder-slate-600 transition">
-              <button type="button" onclick="togglePasswordVisibility()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300">
-                <i id="pw-eye" class="fa-solid fa-eye text-sm"></i>
-              </button>
+            <div>
+              <label class="block text-sm font-semibold text-slate-700 mb-2">Password</label>
+              <div class="relative">
+                <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"><i class="fa-solid fa-lock text-sm"></i></span>
+                <input id="login-password" type="password" placeholder="Enter your password" autocomplete="current-password"
+                  class="w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-xl px-4 py-3.5 pl-11 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:bg-white placeholder-slate-400 transition">
+                <button type="button" onclick="togglePasswordVisibility()" class="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                  <i id="pw-eye" class="fa-regular fa-eye text-sm"></i>
+                </button>
+              </div>
             </div>
+            <button type="submit" id="login-btn"
+              class="w-full bg-emerald-800 hover:bg-emerald-900 active:bg-emerald-950 text-white font-bold py-3.5 rounded-xl text-sm transition-all shadow-lg hover:shadow-xl flex items-center justify-center gap-2 mt-2">
+              Sign In <i class="fa-solid fa-arrow-right"></i>
+            </button>
+          </form>
+          <div class="flex items-center justify-center gap-2 mt-6 text-slate-400 text-xs">
+            <i class="fa-solid fa-shield-halved"></i>
+            <span>Secure Enterprise Connection</span>
           </div>
-          <button type="submit" id="login-btn"
-            class="w-full bg-emerald-500 hover:bg-emerald-600 active:bg-emerald-700 text-slate-950 font-bold py-3 rounded-xl text-sm transition-all shadow-lg flex items-center justify-center gap-2 mt-2">
-            <i class="fa-solid fa-right-to-bracket"></i>
-            Sign In
-          </button>
-        </form>
-        <p class="text-center text-slate-600 text-xs mt-6">Tanaad College &copy; ${new Date().getFullYear()} &bull; Restricted Access</p>
+        </div>
       </div>
     </div>
   `;
@@ -116,7 +122,7 @@ async function handleLogin(event) {
   }
 
   btn.disabled = true;
-  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Signing inÃ¢â‚¬Â¦';
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Signing in...';
 
   try {
     const res = await fetch('/api/auth/login', {
@@ -134,12 +140,12 @@ async function handleLogin(event) {
       const err = await res.json().catch(() => ({ message: 'Invalid username or password.' }));
       if (errBox) { errBox.classList.remove('hidden'); if (errMsg) errMsg.textContent = err.message || 'Invalid username or password.'; }
       btn.disabled = false;
-      btn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Sign In';
+      btn.innerHTML = 'Sign In <i class="fa-solid fa-arrow-right"></i>';
     }
   } catch (e) {
     if (errBox) { errBox.classList.remove('hidden'); if (errMsg) errMsg.textContent = 'Cannot reach server. Check your connection.'; }
     btn.disabled = false;
-    btn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Sign In';
+    btn.innerHTML = 'Sign In <i class="fa-solid fa-arrow-right"></i>';
   }
 }
 
@@ -255,53 +261,67 @@ async function initApp() {
 }
 
 // =============================================================================
-// API DATA LOADING â€” fetches real data from backend PostgreSQL
+// API DATA LOADING - fetches real data from backend PostgreSQL
 // =============================================================================
 async function loadAllDataFromApi() {
   const statusLabel = document.getElementById('db-status-label');
-  try {
-    // Load dashboard stats first (also serves as connection check)
-    const dashRes = await authFetch('/api/dashboard', { signal: AbortSignal.timeout(6000) });
-    if (!dashRes.ok) throw new Error('Dashboard failed');
-    state.dashboardStats = await dashRes.json();
-    state.dbConnected = true;
-    if (statusLabel) statusLabel.textContent = "PostgreSQL Connected";
+  if (statusLabel) statusLabel.textContent = "Connecting...";
 
-    // Load all data in parallel
-    const [studentsRes, coursesRes, intakesRes, roomsRes, instructorsRes, paymentsRes, examsRes, certsRes, timetableRes, enrollmentsRes, slotsRes] = await Promise.all([
-      authFetch('/api/students').catch(() => null),
-      authFetch('/api/courses').catch(() => null),
-      authFetch('/api/intakes').catch(() => null),
-      authFetch('/api/rooms').catch(() => null),
-      authFetch('/api/instructors').catch(() => null),
-      authFetch('/api/payments').catch(() => null),
-      authFetch('/api/exams').catch(() => null),
-      authFetch('/api/certificates').catch(() => null),
-      authFetch('/api/timetable').catch(() => null),
-      authFetch('/api/enrollments').catch(() => null),
-      authFetch('/api/timetable/slots').catch(() => null),
-    ]);
+  // Try loading data with generous timeout (Render free tier has cold starts)
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      // Dashboard first as connection check (30s timeout for cold starts)
+      const dashRes = await authFetch('/api/dashboard', { signal: AbortSignal.timeout(30000) });
+      if (!dashRes.ok) throw new Error('Dashboard returned ' + dashRes.status);
+      state.dashboardStats = await dashRes.json();
+      state.dbConnected = true;
+      if (statusLabel) statusLabel.textContent = "PostgreSQL Connected";
 
-    if (studentsRes?.ok) state.students = await studentsRes.json();
-    if (coursesRes?.ok) state.courses = await coursesRes.json();
-    if (intakesRes?.ok) state.intakes = await intakesRes.json();
-    if (roomsRes?.ok) state.rooms = await roomsRes.json();
-    if (instructorsRes?.ok) state.instructors = await instructorsRes.json();
-    if (paymentsRes?.ok) state.payments = await paymentsRes.json();
-    if (examsRes?.ok) state.exams = await examsRes.json();
-    if (certsRes?.ok) state.certificates = await certsRes.json();
-    if (timetableRes?.ok) state.schedules = await timetableRes.json();
-    if (enrollmentsRes?.ok) state.enrollments = await enrollmentsRes.json();
-    if (slotsRes?.ok) state.timeSlots = await slotsRes.json();
+      // Load all entity data in parallel (15s timeout each)
+      const endpoints = [
+        { key: 'students', url: '/api/students' },
+        { key: 'courses', url: '/api/courses' },
+        { key: 'intakes', url: '/api/intakes' },
+        { key: 'rooms', url: '/api/rooms' },
+        { key: 'instructors', url: '/api/instructors' },
+        { key: 'payments', url: '/api/payments' },
+        { key: 'exams', url: '/api/exams' },
+        { key: 'certificates', url: '/api/certificates' },
+        { key: 'schedules', url: '/api/timetable' },
+        { key: 'enrollments', url: '/api/enrollments' },
+        { key: 'timeSlots', url: '/api/timetable/slots' },
+      ];
 
-    console.log('âœ… All data loaded from PostgreSQL API');
-  } catch (err) {
-    if (err.message === 'Unauthorized') return;
-    console.warn('âš ï¸ API load failed, using offline fallback:', err.message);
-    state.dbConnected = false;
-    if (statusLabel) statusLabel.textContent = "Offline Mode";
-    loadLocalState();
+      const results = await Promise.allSettled(
+        endpoints.map(ep => authFetch(ep.url, { signal: AbortSignal.timeout(15000) })
+          .then(async res => ({ key: ep.key, data: res.ok ? await res.json() : null }))
+          .catch(() => ({ key: ep.key, data: null }))
+        )
+      );
+
+      for (const result of results) {
+        if (result.status === 'fulfilled' && result.value.data !== null) {
+          state[result.value.key] = result.value.data;
+        }
+      }
+
+      console.log('All data loaded from PostgreSQL API');
+      return; // Success - exit
+    } catch (err) {
+      if (err.message === 'Unauthorized') return;
+      console.warn('API load attempt ' + attempt + ' failed:', err.message);
+      if (attempt < 2) {
+        // Wait 2 seconds before retry (let Render wake up)
+        await new Promise(r => setTimeout(r, 2000));
+      }
+    }
   }
+
+  // Both attempts failed - go offline
+  console.warn('API load failed after retries, using offline fallback');
+  state.dbConnected = false;
+  if (statusLabel) statusLabel.textContent = "Offline Mode";
+  loadLocalState();
 }
 
 // Reload a specific entity from API

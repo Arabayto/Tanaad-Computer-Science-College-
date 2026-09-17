@@ -118,6 +118,38 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+
+// Health check endpoint - no auth required, tests DB connectivity
+app.MapGet("/api/health", async (TanaadDbContext db) =>
+{
+    try
+    {
+        var canConnect = await db.Database.CanConnectAsync();
+        var studentCount = canConnect ? await db.Students.CountAsync() : -1;
+        var userCount = canConnect ? await db.Users.CountAsync() : -1;
+        return Results.Ok(new
+        {
+            status = canConnect ? "healthy" : "unhealthy",
+            database = canConnect ? "connected" : "disconnected",
+            studentCount,
+            userCount,
+            hasDbUrl = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DATABASE_URL")),
+            environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "unknown"
+        });
+    }
+    catch (Exception ex)
+    {
+        return Results.Ok(new
+        {
+            status = "error",
+            database = "failed",
+            error = ex.Message,
+            hasDbUrl = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DATABASE_URL")),
+            environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "unknown"
+        });
+    }
+});
+
 app.MapFallbackToFile("index.html");
 
 // ─── Render / Railway injects PORT env variable ────────────────────────────
