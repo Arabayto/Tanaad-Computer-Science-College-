@@ -223,67 +223,85 @@ async function initApp() {
   if (window.lucide) lucide.createIcons();
 }
 
-// =============================================================================// =============================================================================
+// =============================================================================// =============================================================================// =============================================================================
 // API DATA LOADING - 100% online, all data from PostgreSQL
 // =============================================================================
 async function loadAllDataFromApi() {
   const statusLabel = document.getElementById('db-status-label');
-  if (statusLabel) statusLabel.textContent = "Connecting...";
+  if (statusLabel) statusLabel.textContent = "Loading...";
 
-  // Retry up to 3 times (Render free tier cold starts can take 15-30s)
+  // Load all entity data directly (skip dashboard - it's heavy)
+  const endpoints = [
+    { key: 'students', url: '/api/students' },
+    { key: 'courses', url: '/api/courses' },
+    { key: 'intakes', url: '/api/intakes' },
+    { key: 'rooms', url: '/api/rooms' },
+    { key: 'instructors', url: '/api/instructors' },
+    { key: 'payments', url: '/api/payments' },
+    { key: 'exams', url: '/api/exams' },
+    { key: 'certificates', url: '/api/certificates' },
+    { key: 'schedules', url: '/api/timetable' },
+    { key: 'enrollments', url: '/api/enrollments' },
+    { key: 'timeSlots', url: '/api/timetable/slots' },
+  ];
+
+  let lastError = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      if (statusLabel && attempt > 1) statusLabel.textContent = "Retrying... (" + attempt + "/3)";
-
-      // Dashboard first as connection check (45s timeout for cold starts)
-      const dashRes = await authFetch('/api/dashboard', { signal: AbortSignal.timeout(45000) });
-      if (!dashRes.ok) throw new Error('Dashboard returned ' + dashRes.status);
-      state.dashboardStats = await dashRes.json();
-      if (statusLabel) statusLabel.textContent = "Loading data...";
-
-      // Load all entity data in parallel (20s timeout each)
-      const endpoints = [
-        { key: 'students', url: '/api/students' },
-        { key: 'courses', url: '/api/courses' },
-        { key: 'intakes', url: '/api/intakes' },
-        { key: 'rooms', url: '/api/rooms' },
-        { key: 'instructors', url: '/api/instructors' },
-        { key: 'payments', url: '/api/payments' },
-        { key: 'exams', url: '/api/exams' },
-        { key: 'certificates', url: '/api/certificates' },
-        { key: 'schedules', url: '/api/timetable' },
-        { key: 'enrollments', url: '/api/enrollments' },
-        { key: 'timeSlots', url: '/api/timetable/slots' },
-      ];
+      if (statusLabel && attempt > 1) statusLabel.textContent = "Retry " + attempt + "/3...";
 
       const results = await Promise.allSettled(
-        endpoints.map(ep => authFetch(ep.url, { signal: AbortSignal.timeout(20000) })
-          .then(async res => ({ key: ep.key, data: res.ok ? await res.json() : null }))
-          .catch(() => ({ key: ep.key, data: null }))
+        endpoints.map(ep => authFetch(ep.url, { signal: AbortSignal.timeout(30000) })
+          .then(async res => {
+            if (!res.ok) {
+              const errText = await res.text().catch(() => '');
+              console.warn(ep.url, 'returned', res.status, errText);
+              return { key: ep.key, data: null };
+            }
+            return { key: ep.key, data: await res.json() };
+          })
+          .catch(e => {
+            console.warn(ep.url, 'failed:', e.message);
+            return { key: ep.key, data: null };
+          })
         )
       );
 
+      let loaded = 0;
       for (const result of results) {
         if (result.status === 'fulfilled' && result.value.data !== null) {
           state[result.value.key] = result.value.data;
+          loaded++;
         }
       }
 
-      if (statusLabel) statusLabel.textContent = "PostgreSQL Connected";
-      console.log('All data loaded from PostgreSQL API');
-      return; // Success
+      if (loaded > 0) {
+        // At least some data loaded - success
+        if (statusLabel) statusLabel.textContent = "PostgreSQL (" + loaded + "/" + endpoints.length + ")";
+        console.log(loaded + '/' + endpoints.length + ' entities loaded from API');
+
+        // Try dashboard stats separately (non-blocking)
+        try {
+          const dashRes = await authFetch('/api/dashboard', { signal: AbortSignal.timeout(15000) });
+          if (dashRes.ok) state.dashboardStats = await dashRes.json();
+          if (statusLabel) statusLabel.textContent = "PostgreSQL Connected";
+        } catch (e) { console.warn('Dashboard stats skipped:', e.message); }
+
+        return; // Success
+      }
+
+      throw new Error('No data loaded from any endpoint');
     } catch (err) {
       if (err.message === 'Unauthorized') return;
-      console.warn('API load attempt ' + attempt + ' failed:', err.message);
-      if (attempt < 3) {
-        await new Promise(r => setTimeout(r, 3000)); // Wait 3s before retry
-      }
+      lastError = err.message;
+      console.warn('Load attempt ' + attempt + ':', err.message);
+      if (attempt < 3) await new Promise(r => setTimeout(r, 3000));
     }
   }
 
-  // All 3 attempts failed - show error (NO offline fallback)
+  // All attempts failed
   if (statusLabel) statusLabel.textContent = "Connection Error";
-  showToast('Failed to load data from server. Please refresh the page.', 'error');
+  showToast('Server error: ' + lastError + '. Open browser console (F12) for details.', 'error');
 }
 
 // Reload a specific entity from API
