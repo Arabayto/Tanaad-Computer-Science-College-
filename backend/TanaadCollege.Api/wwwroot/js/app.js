@@ -158,17 +158,15 @@ function hideLLoginPage() {
 
 function logout() {
   clearSession();
-  clearLocalState();
   showLoginPage();
   showToast('You have been signed out.', 'info');
 }
 
-// =============================================================================
-// GLOBAL STATE
+// =============================================================================// =============================================================================
+// GLOBAL STATE - 100% online, all data from PostgreSQL API
 // =============================================================================
 const state = {
   activeView: 'dashboard',
-  dbConnected: false,
   students: [],
   courses: [],
   intakes: [],
@@ -184,43 +182,8 @@ const state = {
   dashboardStats: {}
 };
 
-// Initial Seed / Fallback Data (strictly matching Tanaad College rules)
-const initialSeed = {
-  timeSlots: [
-    { id: 1, name: "08:00 AM - 09:00 AM", startTime: "08:00", endTime: "09:00", sessionType: "Morning" },
-    { id: 2, name: "09:00 AM - 10:00 AM", startTime: "09:00", endTime: "10:00", sessionType: "Morning" },
-    { id: 3, name: "10:00 AM - 11:00 AM", startTime: "10:00", endTime: "11:00", sessionType: "Morning" },
-    { id: 4, name: "02:30 PM - 03:30 PM", startTime: "14:30", endTime: "15:30", sessionType: "Afternoon" },
-    { id: 5, name: "04:00 PM - 05:00 PM", startTime: "16:00", endTime: "17:00", sessionType: "Afternoon" },
-    { id: 6, name: "05:00 PM - 06:00 PM", startTime: "17:00", endTime: "18:00", sessionType: "Afternoon" },
-    { id: 7, name: "06:30 PM - 07:30 PM", startTime: "18:30", endTime: "19:30", sessionType: "Evening" },
-    { id: 8, name: "07:30 PM - 08:30 PM", startTime: "19:30", endTime: "20:30", sessionType: "Evening" }
-  ],
-  rooms: [
-    { id: 1, name: "Room 1", capacity: 35, status: "Available", notes: "Main Lecture Hall" },
-    { id: 2, name: "Room 2", capacity: 35, status: "Available", notes: "Secondary Lecture Hall" },
-    { id: 3, name: "Room 3", capacity: 30, status: "Available", notes: "Multimedia Hall" },
-    { id: 4, name: "Lab 1", capacity: 25, status: "Available", notes: "Hardware & Networking Lab" },
-    { id: 5, name: "Lab 2", capacity: 25, status: "Available", notes: "Software Development Lab" }
-  ],
-  instructors: [
-    { id: 1, name: "Teacher Ahmed Ali", phone: "+252 61 5001122", email: "ahmed.ali@tanaad.edu.so", specialization: "Hardware (A+) & Networking", status: "Active" },
-    { id: 2, name: "Teacher Mohamed Jama", phone: "+252 61 5002233", email: "mohamed.jama@tanaad.edu.so", specialization: "Web Design & Programming", status: "Active" },
-    { id: 3, name: "Teacher Hassan Warsame", phone: "+252 61 5003344", email: "hassan.warsame@tanaad.edu.so", specialization: "Multimedia & Graphic Design", status: "Active" },
-    { id: 4, name: "Teacher Fatima Farah", phone: "+252 61 5004455", email: "fatima.farah@tanaad.edu.so", specialization: "Database & Basic Computer Application", status: "Active" }
-  ],
-  intakes: [],
-  courses: [],
-  classSections: [],
-  schedules: [],
-  students: [],
-  payments: [],
-  exams: [],
-  certificates: []
-};
-
 // =============================================================================
-// BOOTSTRAP Ã¢â‚¬â€ runs on page load
+// BOOTSTRAP Ã¢â‚¬â€  runs on page load
 // =============================================================================
 document.addEventListener('DOMContentLoaded', async () => {
   const session = getSession();
@@ -252,7 +215,7 @@ async function initApp() {
     setSidebarCollapsed(true);
   }
 
-  // Load from API first, fallback to localStorage seed
+  // Load ALL data from PostgreSQL API
   await loadAllDataFromApi();
   handleHashNavigation();
   window.addEventListener('hashchange', handleHashNavigation);
@@ -260,24 +223,25 @@ async function initApp() {
   if (window.lucide) lucide.createIcons();
 }
 
-// =============================================================================
-// API DATA LOADING - fetches real data from backend PostgreSQL
+// =============================================================================// =============================================================================
+// API DATA LOADING - 100% online, all data from PostgreSQL
 // =============================================================================
 async function loadAllDataFromApi() {
   const statusLabel = document.getElementById('db-status-label');
   if (statusLabel) statusLabel.textContent = "Connecting...";
 
-  // Try loading data with generous timeout (Render free tier has cold starts)
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  // Retry up to 3 times (Render free tier cold starts can take 15-30s)
+  for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      // Dashboard first as connection check (30s timeout for cold starts)
-      const dashRes = await authFetch('/api/dashboard', { signal: AbortSignal.timeout(30000) });
+      if (statusLabel && attempt > 1) statusLabel.textContent = "Retrying... (" + attempt + "/3)";
+
+      // Dashboard first as connection check (45s timeout for cold starts)
+      const dashRes = await authFetch('/api/dashboard', { signal: AbortSignal.timeout(45000) });
       if (!dashRes.ok) throw new Error('Dashboard returned ' + dashRes.status);
       state.dashboardStats = await dashRes.json();
-      state.dbConnected = true;
-      if (statusLabel) statusLabel.textContent = "PostgreSQL Connected";
+      if (statusLabel) statusLabel.textContent = "Loading data...";
 
-      // Load all entity data in parallel (15s timeout each)
+      // Load all entity data in parallel (20s timeout each)
       const endpoints = [
         { key: 'students', url: '/api/students' },
         { key: 'courses', url: '/api/courses' },
@@ -293,7 +257,7 @@ async function loadAllDataFromApi() {
       ];
 
       const results = await Promise.allSettled(
-        endpoints.map(ep => authFetch(ep.url, { signal: AbortSignal.timeout(15000) })
+        endpoints.map(ep => authFetch(ep.url, { signal: AbortSignal.timeout(20000) })
           .then(async res => ({ key: ep.key, data: res.ok ? await res.json() : null }))
           .catch(() => ({ key: ep.key, data: null }))
         )
@@ -305,23 +269,21 @@ async function loadAllDataFromApi() {
         }
       }
 
+      if (statusLabel) statusLabel.textContent = "PostgreSQL Connected";
       console.log('All data loaded from PostgreSQL API');
-      return; // Success - exit
+      return; // Success
     } catch (err) {
       if (err.message === 'Unauthorized') return;
       console.warn('API load attempt ' + attempt + ' failed:', err.message);
-      if (attempt < 2) {
-        // Wait 2 seconds before retry (let Render wake up)
-        await new Promise(r => setTimeout(r, 2000));
+      if (attempt < 3) {
+        await new Promise(r => setTimeout(r, 3000)); // Wait 3s before retry
       }
     }
   }
 
-  // Both attempts failed - go offline
-  console.warn('API load failed after retries, using offline fallback');
-  state.dbConnected = false;
-  if (statusLabel) statusLabel.textContent = "Offline Mode";
-  loadLocalState();
+  // All 3 attempts failed - show error (NO offline fallback)
+  if (statusLabel) statusLabel.textContent = "Connection Error";
+  showToast('Failed to load data from server. Please refresh the page.', 'error');
 }
 
 // Reload a specific entity from API
@@ -368,40 +330,6 @@ function toggleMobileSidebar() {
     sidebar.classList.remove('fixed', 'inset-y-0', 'left-0', 'm-3', 'shadow-2xl');
     if (backdrop) backdrop.classList.add('hidden');
   }
-}
-
-function loadLocalState() {
-  const cached = localStorage.getItem('tanaad_state_v1');
-  if (cached) {
-    try {
-      const parsed = JSON.parse(cached);
-      Object.assign(state, parsed);
-      return;
-    } catch (e) {
-      console.warn("Could not parse cached state, loading seed.");
-    }
-  }
-  Object.assign(state, JSON.parse(JSON.stringify(initialSeed)));
-}
-
-function saveLocalState() {
-  // Only save to localStorage as offline cache
-  localStorage.setItem('tanaad_state_v1', JSON.stringify({
-    students: state.students, courses: state.courses, intakes: state.intakes,
-    classSections: state.classSections, timeSlots: state.timeSlots, rooms: state.rooms,
-    instructors: state.instructors, schedules: state.schedules, payments: state.payments,
-    exams: state.exams, certificates: state.certificates
-  }));
-}
-
-function clearLocalState() {
-  localStorage.removeItem('tanaad_state_v1');
-  Object.assign(state, { students: [], courses: [], intakes: [], classSections: [], timeSlots: [], rooms: [], instructors: [], schedules: [], payments: [], exams: [], certificates: [], enrollments: [], dashboardStats: {} });
-}
-
-async function checkDatabaseConnection() {
-  // Already handled by loadAllDataFromApi
-  return state.dbConnected;
 }
 
 function handleHashNavigation() {
@@ -841,17 +769,15 @@ async function viewStudent360(studentId) {
   let s = state.students.find(x => x.id === studentId);
   let studentPayments = state.payments.filter(p => p.studentId === studentId);
 
-  // Try to load full profile from API
-  if (state.dbConnected) {
-    try {
-      const res = await authFetch(`/api/students/${studentId}/profile`);
-      if (res.ok) {
-        const profile = await res.json();
-        s = profile;
-        studentPayments = profile.payments || [];
-      }
-    } catch (e) { /* fallback to local state */ }
-  }
+  // Load full profile from API
+  try {
+    const res = await authFetch(`/api/students/${studentId}/profile`);
+    if (res.ok) {
+      const profile = await res.json();
+      s = profile;
+      studentPayments = profile.payments || [];
+    }
+  } catch (e) { /* use state data */ }
   if (!s) return;
 
   const enr = (s.enrollments || s.enrollmentHistory)?.[0] || {};
