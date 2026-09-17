@@ -387,7 +387,7 @@ function navigate(viewName) {
   // Update Header Titles
   const titles = {
     dashboard: { title: "Executive Dashboard", sub: "Tanaad College - Center of Leading IT & Technology" },
-    students: { title: "Students Directory & Profiles", sub: "Permanent student person records & 360 histories" },
+    students: { title: "Students Directory & Profiles", sub: "Permanent student person records & academic history" },
     enrollments: { title: "Student Enrollments", sub: "Course and cohort admissions with fee structures" },
     timetable: { title: "Live Timetable Engine", sub: "Multi-room parallel classes & conflict validation" },
     classes: { title: "Class Sections Management", sub: "Configure sections, capacities, instructors & rooms" },
@@ -724,6 +724,7 @@ function renderTimetable() {
 // 3. STUDENTS VIEW & PROFILE
 // =============================================================================
 function renderStudents() {
+  const students = state.students || [];
   return `
     <div class="space-y-6">
       <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
@@ -753,24 +754,49 @@ function renderStudents() {
             </tr>
           </thead>
           <tbody class="text-xs divide-y divide-slate-200">
-            ${state.students.map(s => {
-              const latestEnr = s.enrollments?.[0] || {};
+            ${students.length === 0 ? `
+              <tr>
+                <td colspan="9" class="p-8 text-center text-slate-400">
+                  <div class="flex flex-col items-center justify-center gap-2">
+                    <i class="fa-solid fa-user-graduate text-3xl text-slate-300"></i>
+                    <p class="font-medium text-slate-500">No registered students found in database.</p>
+                    <button onclick="openModal('register-student-modal')" class="mt-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg transition">
+                      Register Student Now
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ` : students.map(s => {
+              const latestCourse = s.latestCourse || s.enrollments?.[0]?.courseName || 'Not Enrolled';
+              const latestIntake = s.latestIntake || s.enrollments?.[0]?.intakeName || '-';
+              const totalTuition = Number(s.totalFeesExpected ?? s.enrollments?.[0]?.totalExpectedAmount ?? 0);
+              const balance = Number(s.remainingBalance ?? s.enrollments?.[0]?.remainingBalance ?? 0);
+              const safeName = (s.fullName || '').replace(/'/g, "\\'");
+
               return `
                 <tr class="hover:bg-slate-50 transition">
-                  <td class="p-3.5 font-mono font-bold text-emerald-700">${s.studentId}</td>
-                  <td class="p-3.5 font-bold text-slate-900">${s.fullName}</td>
+                  <td class="p-3.5 font-mono font-bold text-emerald-700">${s.studentId || ''}</td>
+                  <td class="p-3.5 font-bold text-slate-900">${s.fullName || 'Unnamed'}</td>
                   <td class="p-3.5 text-slate-600">${s.gender || 'Male'}</td>
-                  <td class="p-3.5 text-slate-700">${s.phone}</td>
-                  <td class="p-3.5 font-medium text-slate-800">${latestEnr.courseName || 'Not Enrolled'}</td>
-                  <td class="p-3.5 text-slate-600">${latestEnr.intakeName || 'None'}</td>
-                  <td class="p-3.5 font-semibold text-slate-800">$${(latestEnr.totalExpectedAmount || 0).toFixed(2)}</td>
-                  <td class="p-3.5 font-bold ${latestEnr.remainingBalance > 0 ? 'text-rose-600' : 'text-emerald-600'}">
-                    $${(latestEnr.remainingBalance || 0).toFixed(2)}
+                  <td class="p-3.5 text-slate-700">${s.phone || '-'}</td>
+                  <td class="p-3.5 font-medium text-slate-800">${latestCourse}</td>
+                  <td class="p-3.5 text-slate-600">${latestIntake}</td>
+                  <td class="p-3.5 font-semibold text-slate-800">$${totalTuition.toFixed(2)}</td>
+                  <td class="p-3.5 font-bold ${balance > 0 ? 'text-rose-600' : 'text-emerald-600'}">
+                    $${balance.toFixed(2)}
                   </td>
-                  <td class="p-3.5 text-center">
-                    <button onclick="viewStudent360(${s.id})" class="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold rounded-md border border-blue-200 transition">
-                      View 360 Profile
-                    </button>
+                  <td class="p-3.5">
+                    <div class="flex items-center justify-center gap-1.5">
+                      <button onclick="viewStudent(${s.id})" title="View Student Profile" class="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold rounded text-[11px] border border-blue-200 transition flex items-center gap-1">
+                        <i class="fa-regular fa-eye"></i> View
+                      </button>
+                      <button onclick="openEditStudentModal(${s.id})" title="Edit Student" class="px-2.5 py-1 bg-amber-50 text-amber-700 hover:bg-amber-100 font-bold rounded text-[11px] border border-amber-200 transition flex items-center gap-1">
+                        <i class="fa-regular fa-pen-to-square"></i> Edit
+                      </button>
+                      <button onclick="deleteStudent(${s.id}, '${safeName}')" title="Delete Student" class="px-2.5 py-1 bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold rounded text-[11px] border border-rose-200 transition flex items-center gap-1">
+                        <i class="fa-regular fa-trash-can"></i> Delete
+                      </button>
+                    </div>
                   </td>
                 </tr>
               `;
@@ -782,80 +808,140 @@ function renderStudents() {
   `;
 }
 
-// Student 360 Profile Modal — loads from API when DB connected
-async function viewStudent360(studentId) {
-  let s = state.students.find(x => x.id === studentId);
-  let studentPayments = state.payments.filter(p => p.studentId === studentId);
+// =============================================================================
+// STUDENT PROFILE / VIEW DETAILS
+// =============================================================================
+async function viewStudent(studentId) {
+  let s = (state.students || []).find(x => x.id === studentId) || {};
+  let studentPayments = (state.payments || []).filter(p => p.studentId === studentId);
+  let studentEnrollments = s.enrollments || [];
+  let financial = null;
 
-  // Load full profile from API
+  // Load detailed student profile from backend
   try {
     const res = await authFetch(`/api/students/${studentId}/profile`);
     if (res.ok) {
-      const profile = await res.json();
-      s = profile;
-      studentPayments = profile.payments || [];
+      const data = await res.json();
+      if (data.student) s = { ...s, ...data.student };
+      else if (data.id) s = { ...s, ...data };
+      financial = data.financialSummary;
+      if (data.enrollments && Array.isArray(data.enrollments)) {
+        studentEnrollments = data.enrollments;
+        const profilePayments = studentEnrollments.flatMap(e => e.payments || []);
+        if (profilePayments.length > 0) studentPayments = profilePayments;
+      }
     }
-  } catch (e) { /* use state data */ }
-  if (!s) return;
+  } catch (e) {
+    console.warn('Using existing state for student profile:', e);
+  }
 
-  const enr = (s.enrollments || s.enrollmentHistory)?.[0] || {};
+  const fullName = s.fullName || s.studentId || 'Student';
+  const initials = (fullName.trim().split(/\s+/).map(n => n[0]).join('').substring(0, 2) || 'ST').toUpperCase();
+  const safeName = fullName.replace(/'/g, "\\'");
+
+  const totalExpected = Number(financial?.totalExpected ?? studentEnrollments.reduce((sum, e) => sum + Number(e.totalExpectedAmount || 0), 0));
+  const totalPaid = Number(financial?.totalPaid ?? studentPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0));
+  const remainingBalance = Number(financial?.remainingBalance ?? Math.max(0, totalExpected - totalPaid));
+  const regDate = s.registrationDate ? new Date(s.registrationDate).toLocaleDateString() : 'N/A';
 
   const content = `
-    <div class="flex flex-col h-full">
-      <!-- Modal Header -->
-      <div class="p-5 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
-        <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-full bg-emerald-500 text-slate-950 font-black flex items-center justify-center text-base shadow">
-            ${s.fullName.substring(0, 2).toUpperCase()}
+    <div class="flex flex-col h-full max-h-[85vh]">
+      <!-- Header -->
+      <div class="p-5 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 rounded-t-2xl">
+        <div class="flex items-center gap-3.5">
+          <div class="w-12 h-12 rounded-full bg-emerald-500 text-slate-950 font-black flex items-center justify-center text-base shadow-md">
+            ${initials}
           </div>
           <div>
-            <h3 class="text-base font-bold">${s.fullName}</h3>
-            <p class="text-xs text-emerald-400 font-mono">${s.studentId} &bull; Registered: ${s.registrationDate}</p>
+            <div class="flex items-center gap-2">
+              <h3 class="text-base font-bold">${fullName}</h3>
+              <span class="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded text-[10px] font-semibold">${s.status || 'Active'}</span>
+            </div>
+            <p class="text-xs text-slate-400 font-mono mt-0.5">${s.studentId || ''} &bull; Registered: ${regDate}</p>
           </div>
         </div>
-        <button onclick="closeModal()" class="text-slate-400 hover:text-white text-lg"><i class="fa-solid fa-xmark"></i></button>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white text-lg p-1.5 transition"><i class="fa-solid fa-xmark"></i></button>
       </div>
 
-      <!-- Modal Body -->
+      <!-- Body -->
       <div class="p-6 space-y-6 overflow-y-auto custom-scrollbar flex-1 text-xs">
-        <!-- Financial Ledger Summary -->
+        <!-- Financial Summary -->
         <div class="grid grid-cols-3 gap-4">
-          <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
-            <span class="text-slate-500 font-semibold block">Total Expected Fee</span>
-            <span class="text-lg font-black text-slate-900">$${(enr.totalExpectedAmount || 0).toFixed(2)}</span>
+          <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+            <span class="text-slate-500 font-semibold block text-[11px]">Total Tuition Fee</span>
+            <span class="text-lg font-black text-slate-900 mt-0.5 block">$${totalExpected.toFixed(2)}</span>
           </div>
-          <div class="bg-emerald-50 p-3 rounded-lg border border-emerald-200">
-            <span class="text-emerald-700 font-semibold block">Total Amount Paid</span>
-            <span class="text-lg font-black text-emerald-700">$${(enr.totalPaid || 0).toFixed(2)}</span>
+          <div class="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200">
+            <span class="text-emerald-700 font-semibold block text-[11px]">Total Paid</span>
+            <span class="text-lg font-black text-emerald-700 mt-0.5 block">$${totalPaid.toFixed(2)}</span>
           </div>
-          <div class="bg-rose-50 p-3 rounded-lg border border-rose-200">
-            <span class="text-rose-700 font-semibold block">Remaining Balance</span>
-            <span class="text-lg font-black text-rose-700">$${(enr.remainingBalance || 0).toFixed(2)}</span>
+          <div class="bg-rose-50 p-3.5 rounded-xl border border-rose-200">
+            <span class="text-rose-700 font-semibold block text-[11px]">Remaining Balance</span>
+            <span class="text-lg font-black text-rose-700 mt-0.5 block">$${remainingBalance.toFixed(2)}</span>
           </div>
         </div>
 
-        <!-- Lifetime Enrollments -->
+        <!-- Personal & Contact Details -->
+        <div class="bg-white p-4 rounded-xl border border-slate-200">
+          <h4 class="font-bold text-slate-900 text-xs uppercase tracking-wider mb-3 pb-2 border-b border-slate-100 flex items-center gap-2">
+            <i class="fa-solid fa-address-card text-emerald-600"></i> Student Information
+          </h4>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3.5 text-xs">
+            <div>
+              <span class="text-slate-400 block text-[11px]">Phone Number</span>
+              <span class="font-semibold text-slate-800">${s.phone || 'Not provided'}</span>
+            </div>
+            <div>
+              <span class="text-slate-400 block text-[11px]">Email Address</span>
+              <span class="font-semibold text-slate-800">${s.email || 'Not provided'}</span>
+            </div>
+            <div>
+              <span class="text-slate-400 block text-[11px]">Gender</span>
+              <span class="font-semibold text-slate-800">${s.gender || 'Male'}</span>
+            </div>
+            <div>
+              <span class="text-slate-400 block text-[11px]">City / Location</span>
+              <span class="font-semibold text-slate-800">${s.city || 'Mogadishu'}</span>
+            </div>
+            <div>
+              <span class="text-slate-400 block text-[11px]">Address</span>
+              <span class="font-semibold text-slate-800">${s.address || 'Standard'}</span>
+            </div>
+            <div>
+              <span class="text-slate-400 block text-[11px]">Notes</span>
+              <span class="font-semibold text-slate-800">${s.notes || '-'}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Enrolled Courses -->
         <div>
-          <h4 class="font-bold text-slate-900 text-sm mb-2">Lifetime Enrollments History</h4>
-          <div class="border border-slate-200 rounded-lg overflow-hidden">
+          <div class="flex items-center justify-between mb-2">
+            <h4 class="font-bold text-slate-900 text-xs uppercase tracking-wider">Course Enrollments</h4>
+            <button onclick="closeModal(); openModal('create-enrollment-modal')" class="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded text-[10px] transition">
+              + Enroll Course
+            </button>
+          </div>
+          <div class="border border-slate-200 rounded-xl overflow-hidden shadow-xs">
             <table class="w-full text-left">
-              <thead class="bg-slate-100 text-slate-700 font-semibold">
+              <thead class="bg-slate-100 text-slate-700 font-semibold text-[11px]">
                 <tr>
-                  <th class="p-2">Course</th>
-                  <th class="p-2">Intake</th>
-                  <th class="p-2">Section</th>
-                  <th class="p-2">Fee</th>
-                  <th class="p-2">Status</th>
+                  <th class="p-2.5">Course</th>
+                  <th class="p-2.5">Intake</th>
+                  <th class="p-2.5">Section</th>
+                  <th class="p-2.5">Expected Fee</th>
+                  <th class="p-2.5">Status</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-slate-100">
-                ${(s.enrollments || []).map(e => `
+              <tbody class="divide-y divide-slate-100 text-xs">
+                ${studentEnrollments.length === 0 ? '<tr><td colspan="5" class="p-3 text-center text-slate-400">No active course enrollments yet.</td></tr>' : ''}
+                ${studentEnrollments.map(e => `
                   <tr>
-                    <td class="p-2 font-bold">${e.courseName}</td>
-                    <td class="p-2">${e.intakeName}</td>
-                    <td class="p-2 text-emerald-700 font-medium">${e.sectionName || 'Assigned'}</td>
-                    <td class="p-2 font-semibold">$${e.totalExpectedAmount}</td>
-                    <td class="p-2"><span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded font-bold">${e.status}</span></td>
+                    <td class="p-2.5 font-bold text-slate-900">${e.courseName || 'Course'}</td>
+                    <td class="p-2.5 text-slate-600">${e.intakeName || '-'}</td>
+                    <td class="p-2.5 text-emerald-700 font-medium">${e.sectionName || e.primarySectionName || 'Assigned'}</td>
+                    <td class="p-2.5 font-semibold text-slate-800">$${Number(e.totalExpectedAmount || 0).toFixed(2)}</td>
+                    <td class="p-2.5"><span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded font-bold text-[10px]">${e.status || 'Active'}</span></td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -866,52 +952,200 @@ async function viewStudent360(studentId) {
         <!-- Payment Ledger Transactions -->
         <div>
           <div class="flex items-center justify-between mb-2">
-            <h4 class="font-bold text-slate-900 text-sm">Financial Payment Ledger</h4>
-            <button onclick="openRecordPaymentForStudent(${s.id})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded">
-              + Add Payment
+            <h4 class="font-bold text-slate-900 text-xs uppercase tracking-wider">Payment Ledger History</h4>
+            <button onclick="openRecordPaymentForStudent(${s.id})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded text-[10px] transition flex items-center gap-1">
+              <i class="fa-solid fa-plus"></i> Record Payment
             </button>
           </div>
-          <div class="border border-slate-200 rounded-lg overflow-hidden">
+          <div class="border border-slate-200 rounded-xl overflow-hidden shadow-xs">
             <table class="w-full text-left">
-              <thead class="bg-slate-100 text-slate-700 font-semibold">
+              <thead class="bg-slate-100 text-slate-700 font-semibold text-[11px]">
                 <tr>
-                  <th class="p-2">Receipt #</th>
-                  <th class="p-2">Date</th>
-                  <th class="p-2">Method</th>
-                  <th class="p-2">Amount</th>
-                  <th class="p-2">Balance Remaining</th>
-                  <th class="p-2 text-center">Receipt</th>
+                  <th class="p-2.5">Receipt #</th>
+                  <th class="p-2.5">Date</th>
+                  <th class="p-2.5">Method</th>
+                  <th class="p-2.5">Amount</th>
+                  <th class="p-2.5 text-center">Receipt</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-slate-100">
+              <tbody class="divide-y divide-slate-100 text-xs">
                 ${studentPayments.map(p => `
                   <tr>
-                    <td class="p-2 font-mono font-bold text-slate-900">${p.receiptNumber}</td>
-                    <td class="p-2">${p.paymentDate}</td>
-                    <td class="p-2">${p.paymentMethod}</td>
-                    <td class="p-2 font-bold text-emerald-700">+$${Number(p.amount).toFixed(2)}</td>
-                    <td class="p-2 font-semibold text-slate-700">$${Number(p.remainingBalance).toFixed(2)}</td>
-                    <td class="p-2 text-center">
-                      <button onclick="showReceiptModal('${p.receiptNumber}')" class="text-blue-600 hover:underline font-bold">Print</button>
+                    <td class="p-2.5 font-mono font-bold text-slate-900">${p.receiptNumber || 'REC'}</td>
+                    <td class="p-2.5 text-slate-600">${p.paymentDate ? new Date(p.paymentDate).toLocaleDateString() : '-'}</td>
+                    <td class="p-2.5 text-slate-700">${p.paymentMethod || 'Cash'}</td>
+                    <td class="p-2.5 font-bold text-emerald-700">+$${Number(p.amount || 0).toFixed(2)}</td>
+                    <td class="p-2.5 text-center">
+                      <button onclick="showReceiptModal('${p.receiptNumber}')" class="text-blue-600 hover:underline font-bold text-[11px]">
+                        <i class="fa-solid fa-print"></i> Print
+                      </button>
                     </td>
                   </tr>
                 `).join('')}
-                ${studentPayments.length === 0 ? '<tr><td colspan="6" class="p-3 text-center text-slate-400">No payment transactions recorded yet.</td></tr>' : ''}
+                ${studentPayments.length === 0 ? '<tr><td colspan="5" class="p-3 text-center text-slate-400">No payments recorded for this student yet.</td></tr>' : ''}
               </tbody>
             </table>
           </div>
         </div>
       </div>
 
-      <!-- Modal Footer -->
-      <div class="p-4 bg-slate-50 border-t border-slate-200 flex justify-end">
-        <button onclick="closeModal()" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded-lg text-xs">Close</button>
+      <!-- Footer -->
+      <div class="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between rounded-b-2xl">
+        <div class="flex items-center gap-2">
+          <button onclick="closeModal(); openEditStudentModal(${s.id})" class="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-xs transition flex items-center gap-1.5">
+            <i class="fa-regular fa-pen-to-square"></i> Edit Student
+          </button>
+          <button onclick="deleteStudent(${s.id}, '${safeName}')" class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg text-xs transition flex items-center gap-1.5 border border-rose-200">
+            <i class="fa-regular fa-trash-can"></i> Delete
+          </button>
+        </div>
+        <button onclick="closeModal()" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold rounded-lg text-xs transition">Close</button>
       </div>
     </div>
   `;
 
   document.getElementById('modal-container').innerHTML = content;
   document.getElementById('modal-backdrop').classList.remove('hidden');
+}
+
+// Backwards compatibility alias
+window.viewStudent360 = viewStudent;
+
+// =============================================================================
+// EDIT STUDENT MODAL & HANDLER
+// =============================================================================
+function openEditStudentModal(studentId) {
+  const s = (state.students || []).find(x => x.id === studentId);
+  if (!s) {
+    showToast('Student not found.', 'error');
+    return;
+  }
+
+  const container = document.getElementById('modal-container');
+  container.innerHTML = `
+    <div class="p-5 bg-slate-900 text-white flex items-center justify-between rounded-t-2xl">
+      <div>
+        <h3 class="font-bold text-sm">Edit Student: ${s.fullName || s.studentId}</h3>
+        <p class="text-[11px] text-emerald-400 font-mono">${s.studentId}</p>
+      </div>
+      <button onclick="closeModal()" class="text-slate-400 hover:text-white p-1.5"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form onsubmit="handleUpdateStudent(event, ${studentId})" class="p-6 space-y-4 text-xs overflow-y-auto custom-scrollbar flex-1">
+      <div>
+        <label class="font-semibold text-slate-700 block mb-1">Full Name *</label>
+        <input type="text" id="edit-name" required value="${(s.fullName || '').replace(/"/g, '&quot;')}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Gender</label>
+          <select id="edit-gender" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+            <option value="Male" ${s.gender === 'Male' ? 'selected' : ''}>Male</option>
+            <option value="Female" ${s.gender === 'Female' ? 'selected' : ''}>Female</option>
+          </select>
+        </div>
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Phone Number *</label>
+          <input type="text" id="edit-phone" required value="${(s.phone || '').replace(/"/g, '&quot;')}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">Email</label>
+          <input type="email" id="edit-email" value="${(s.email || '').replace(/"/g, '&quot;')}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="font-semibold text-slate-700 block mb-1">City</label>
+          <input type="text" id="edit-city" value="${(s.city || 'Mogadishu').replace(/"/g, '&quot;')}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+        </div>
+      </div>
+      <div>
+        <label class="font-semibold text-slate-700 block mb-1">Address</label>
+        <input type="text" id="edit-address" value="${(s.address || '').replace(/"/g, '&quot;')}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+      </div>
+      <div>
+        <label class="font-semibold text-slate-700 block mb-1">Notes</label>
+        <textarea id="edit-notes" rows="2" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none">${s.notes || ''}</textarea>
+      </div>
+      <div class="flex justify-end gap-3 pt-4 border-t border-slate-200">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold text-xs">Cancel</button>
+        <button type="submit" id="edit-submit-btn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs">Save Changes</button>
+      </div>
+    </form>
+  `;
+
+  document.getElementById('modal-backdrop').classList.remove('hidden');
+}
+
+async function handleUpdateStudent(e, studentId) {
+  e.preventDefault();
+  const btn = document.getElementById('edit-submit-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+  const body = {
+    fullName: document.getElementById('edit-name').value.trim(),
+    gender: document.getElementById('edit-gender').value,
+    phone: document.getElementById('edit-phone').value.trim(),
+    email: document.getElementById('edit-email').value.trim(),
+    city: document.getElementById('edit-city').value.trim(),
+    address: document.getElementById('edit-address').value.trim(),
+    notes: document.getElementById('edit-notes').value.trim()
+  };
+
+  try {
+    const res = await authFetch(`/api/students/${studentId}`, {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    });
+
+    if (res.ok) {
+      closeModal();
+      const fresh = await reloadEntity('students');
+      if (fresh) state.students = fresh;
+      renderCurrentView();
+      showToast('Student information updated successfully!', 'success');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Failed to update student.', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save Changes'; }
+  }
+}
+
+// =============================================================================
+// DELETE STUDENT
+// =============================================================================
+async function deleteStudent(studentId, studentName) {
+  const confirmed = confirm(`Are you sure you want to delete student "${studentName}"?\n\nThis will permanently remove the student record and associated enrollments and payments from PostgreSQL.`);
+  if (!confirmed) return;
+
+  try {
+    const res = await authFetch(`/api/students/${studentId}`, {
+      method: 'DELETE'
+    });
+
+    if (res.ok) {
+      closeModal();
+      const [freshStudents, freshEnrollments, freshPayments] = await Promise.all([
+        reloadEntity('students'),
+        reloadEntity('enrollments'),
+        reloadEntity('payments')
+      ]);
+      if (freshStudents) state.students = freshStudents;
+      if (freshEnrollments) state.enrollments = freshEnrollments;
+      if (freshPayments) state.payments = freshPayments;
+
+      renderCurrentView();
+      showToast(`Student "${studentName}" deleted successfully.`, 'success');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.message || 'Failed to delete student.', 'error');
+    }
+  } catch (ex) {
+    if (ex.message !== 'Unauthorized') showToast('Server error: ' + ex.message, 'error');
+  }
 }
 
 // =============================================================================

@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -340,6 +340,44 @@ namespace TanaadCollege.Api.Controllers
 
             await _db.SaveChangesAsync();
             return Ok(student);
+        }
+
+        [HttpDelete("{id}")]
+        public async Task<IActionResult> DeleteStudent(int id)
+        {
+            var student = await _db.Students
+                .Include(s => s.Enrollments)
+                    .ThenInclude(e => e.Payments)
+                .Include(s => s.ExamResults)
+                .Include(s => s.Certificates)
+                .FirstOrDefaultAsync(s => s.Id == id);
+
+            if (student == null) return NotFound(new { message = $"Student #{id} not found." });
+
+            foreach (var enr in student.Enrollments)
+            {
+                if (enr.Payments != null && enr.Payments.Any())
+                {
+                    _db.Payments.RemoveRange(enr.Payments);
+                }
+            }
+            if (student.Enrollments != null && student.Enrollments.Any())
+            {
+                _db.Enrollments.RemoveRange(student.Enrollments);
+            }
+            if (student.ExamResults != null && student.ExamResults.Any())
+            {
+                _db.ExamResults.RemoveRange(student.ExamResults);
+            }
+            if (student.Certificates != null && student.Certificates.Any())
+            {
+                _db.Certificates.RemoveRange(student.Certificates);
+            }
+
+            _db.Students.Remove(student);
+            await _db.SaveChangesAsync();
+
+            return Ok(new { message = $"Student '{student.FullName}' ({student.StudentId}) was deleted successfully." });
         }
     }
 }
