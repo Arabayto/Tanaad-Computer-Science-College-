@@ -134,7 +134,7 @@ async function handleLogin(event) {
     if (res.ok) {
       const data = await res.json();
       saveSession({ token: data.token, userId: data.userId, username: data.username, fullName: data.fullName, role: data.role });
-      hideLLoginPage();
+      hideLoginPage();
       await initApp();
     } else {
       const err = await res.json().catch(() => ({ message: 'Invalid username or password.' }));
@@ -149,7 +149,7 @@ async function handleLogin(event) {
   }
 }
 
-function hideLLoginPage() {
+function hideLoginPage() {
   const overlay = document.getElementById('login-overlay');
   if (overlay) overlay.style.display = 'none';
   const shell = document.getElementById('app-shell');
@@ -418,7 +418,8 @@ function renderCurrentView() {
       container.innerHTML = renderEnrollments();
       break;
     case 'timetable':
-      container.innerHTML = renderTimetable();
+      state.activeView = 'dashboard';
+      container.innerHTML = renderDashboard();
       break;
     case 'classes':
       container.innerHTML = renderClasses();
@@ -617,10 +618,7 @@ function renderDashboard() {
   `;
 }
 
-function renderTimetable() {
-    </div>
-  `;
-}
+
 
 // =============================================================================
 // 3. STUDENTS VIEW & PROFILE
