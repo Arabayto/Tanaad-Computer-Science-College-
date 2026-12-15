@@ -19,6 +19,8 @@ namespace TanaadCollege.Api.Models
         public int RoleId { get; set; }
         public Role? Role { get; set; }
         public bool IsActive { get; set; } = true;
+        public int TokenVersion { get; set; } = 1;
+        public DateTime? LastLoginAt { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
 
@@ -249,6 +251,7 @@ namespace TanaadCollege.Api.Models
         public decimal TotalExpectedAmount { get; set; } // (TuitionFee + CertificateFee - Discount)
         [MaxLength(30)]
         public string Status { get; set; } = "Active"; // Active, Completed, Dropped, Suspended
+        public DateTime? CompletedAt { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         public ICollection<EnrollmentSection> EnrollmentSections { get; set; } = new List<EnrollmentSection>();
@@ -284,6 +287,18 @@ namespace TanaadCollege.Api.Models
         public string Notes { get; set; } = string.Empty;
         [MaxLength(100)]
         public string RecordedBy { get; set; } = "Admin";
+        [Column(TypeName = "decimal(10,2)")]
+        public decimal PreviousBalance { get; set; }
+        [Column(TypeName = "decimal(10,2)")]
+        public decimal RemainingBalance { get; set; }
+        [MaxLength(80)]
+        public string? IdempotencyKey { get; set; }
+        public bool IsVoided { get; set; }
+        [MaxLength(255)]
+        public string VoidReason { get; set; } = string.Empty;
+        public DateTime? VoidedAt { get; set; }
+        [MaxLength(100)]
+        public string VoidedBy { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
 
@@ -388,6 +403,10 @@ namespace TanaadCollege.Api.Models
         [MaxLength(80)]
         public string Classification { get; set; } = "Distinction"; // Distinction, Merit, Pass
         public bool CertificateFeePaid { get; set; } = true;
+        public bool IsRevoked { get; set; }
+        public DateTime? RevokedAt { get; set; }
+        [MaxLength(255)]
+        public string RevokeReason { get; set; } = string.Empty;
         public string Notes { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }

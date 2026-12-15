@@ -8,6 +8,9 @@ obj/
 # User secrets
 **/appsettings.*.json
 !**/appsettings.json
+.env
+.env.*
+!.env.example
 
 # Node / Tailwind
 node_modules/

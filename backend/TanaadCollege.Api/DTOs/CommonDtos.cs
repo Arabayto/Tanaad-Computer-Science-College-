@@ -1,14 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 
 namespace TanaadCollege.Api.DTOs
 {
     public class LoginRequest
     {
-        public string Username { get; set; } = string.Empty;
-        public string Password { get; set; } = string.Empty;
+        [Required, StringLength(50)] public string Username { get; set; } = string.Empty;
+        [Required, StringLength(200)] public string Password { get; set; } = string.Empty;
     }
-
     public class LoginResponse
     {
         public int UserId { get; set; }
@@ -17,151 +17,214 @@ namespace TanaadCollege.Api.DTOs
         public string Role { get; set; } = string.Empty;
         public string Token { get; set; } = string.Empty;
     }
-
     public class ChangePasswordRequest
     {
-        public string CurrentPassword { get; set; } = string.Empty;
-        public string NewPassword { get; set; } = string.Empty;
+        [Required, StringLength(200)] public string CurrentPassword { get; set; } = string.Empty;
+        [Required, StringLength(200, MinimumLength = 12)] public string NewPassword { get; set; } = string.Empty;
     }
-
+    public class CreateUserRequest
+    {
+        [Required, StringLength(50, MinimumLength = 3)] public string Username { get; set; } = string.Empty;
+        [Required, StringLength(100)] public string Email { get; set; } = string.Empty;
+        [Required, StringLength(100)] public string FullName { get; set; } = string.Empty;
+        [Required, StringLength(200, MinimumLength = 12)] public string Password { get; set; } = string.Empty;
+        [Required, StringLength(50)] public string Role { get; set; } = "Staff";
+        public bool IsActive { get; set; } = true;
+    }
+    public class UpdateUserRequest
+    {
+        [Required, StringLength(100)] public string Email { get; set; } = string.Empty;
+        [Required, StringLength(100)] public string FullName { get; set; } = string.Empty;
+        [Required, StringLength(50)] public string Role { get; set; } = "Staff";
+        public bool IsActive { get; set; } = true;
+    }
+    public class ResetPasswordRequest
+    {
+        [Required, StringLength(200, MinimumLength = 12)] public string NewPassword { get; set; } = string.Empty;
+    }
     public class CreateStudentRequest
     {
-        public string? StudentId { get; set; } // Optional: auto-generated if omitted
-        public string FullName { get; set; } = string.Empty;
-        public string Gender { get; set; } = "Male";
+        [StringLength(30)] public string? StudentId { get; set; }
+        [Required, StringLength(120)] public string FullName { get; set; } = string.Empty;
+        [StringLength(10)] public string Gender { get; set; } = "Male";
         public DateTime? DateOfBirth { get; set; }
-        public string Phone { get; set; } = string.Empty;
-        public string Email { get; set; } = string.Empty;
-        public string Address { get; set; } = string.Empty;
-        public string City { get; set; } = "Mogadishu";
-        public string PhotoUrl { get; set; } = string.Empty;
-        public string Notes { get; set; } = string.Empty;
+        [StringLength(30)] public string Phone { get; set; } = string.Empty;
+        [StringLength(120)] public string Email { get; set; } = string.Empty;
+        [StringLength(255)] public string Address { get; set; } = string.Empty;
+        [StringLength(100)] public string City { get; set; } = "Mogadishu";
+        [StringLength(500)] public string PhotoUrl { get; set; } = string.Empty;
+        [StringLength(2000)] public string Notes { get; set; } = string.Empty;
+        [StringLength(30)] public string Status { get; set; } = "Active";
     }
-
+    public class CreateCategoryRequest
+    {
+        [Required, StringLength(100)] public string Name { get; set; } = string.Empty;
+        [Required, StringLength(30)] public string Code { get; set; } = string.Empty;
+        [StringLength(500)] public string Description { get; set; } = string.Empty;
+        public bool HasExams { get; set; } = true;
+        [StringLength(100)] public string DefaultDays { get; set; } = "Saturday to Wednesday";
+    }
     public class CreateCourseRequest
     {
-        public string Name { get; set; } = string.Empty;
-        public string Code { get; set; } = string.Empty;
-        public int CategoryId { get; set; }
-        public int DurationMonths { get; set; } = 2;
-        public decimal DefaultFee { get; set; } = 15;
+        [Required, StringLength(120)] public string Name { get; set; } = string.Empty;
+        [StringLength(30)] public string Code { get; set; } = string.Empty;
+        [Range(1, int.MaxValue)] public int CategoryId { get; set; }
+        [Range(1, 60)] public int DurationMonths { get; set; } = 2;
+        [Range(typeof(decimal), "0", "99999999")] public decimal DefaultFee { get; set; } = 15;
         public bool HasExams { get; set; } = true;
         public bool CertificateRequired { get; set; } = true;
-        public string DefaultScheduleType { get; set; } = "Normal";
-        public string Description { get; set; } = string.Empty;
+        [StringLength(50)] public string DefaultScheduleType { get; set; } = "Normal";
+        [StringLength(2000)] public string Description { get; set; } = string.Empty;
+        public bool IsActive { get; set; } = true;
     }
-
     public class CreateModuleRequest
     {
-        public string Name { get; set; } = string.Empty;
-        public string Description { get; set; } = string.Empty;
-        public int DurationMonths { get; set; } = 1;
-        public int SequenceOrder { get; set; } = 1;
-        public int StartMonth { get; set; } = 1;
-        public int EndMonth { get; set; } = 1;
+        [Required, StringLength(120)] public string Name { get; set; } = string.Empty;
+        [StringLength(2000)] public string Description { get; set; } = string.Empty;
+        [Range(1, 60)] public int DurationMonths { get; set; } = 1;
+        [Range(1, 1000)] public int SequenceOrder { get; set; } = 1;
+        [Range(1, 60)] public int StartMonth { get; set; } = 1;
+        [Range(1, 60)] public int EndMonth { get; set; } = 1;
         public bool ExamRequired { get; set; } = true;
+        public bool IsActive { get; set; } = true;
     }
-
     public class CreateIntakeRequest
     {
-        public string Code { get; set; } = string.Empty;
-        public string Name { get; set; } = string.Empty;
+        [StringLength(40)] public string Code { get; set; } = string.Empty;
+        [Required, StringLength(100)] public string Name { get; set; } = string.Empty;
         public DateTime StartDate { get; set; }
         public DateTime EndDate { get; set; }
         public bool RegistrationOpen { get; set; } = true;
-        public string Notes { get; set; } = string.Empty;
+        [StringLength(2000)] public string Notes { get; set; } = string.Empty;
     }
-
     public class CreateRoomRequest
     {
-        public string Name { get; set; } = string.Empty;
-        public int Capacity { get; set; } = 30;
-        public string Status { get; set; } = "Available";
-        public string Notes { get; set; } = string.Empty;
+        [Required, StringLength(60)] public string Name { get; set; } = string.Empty;
+        [Range(1, 10000)] public int Capacity { get; set; } = 30;
+        [StringLength(30)] public string Status { get; set; } = "Available";
+        [StringLength(2000)] public string Notes { get; set; } = string.Empty;
     }
-
     public class CreateInstructorRequest
     {
-        public string Name { get; set; } = string.Empty;
-        public string Phone { get; set; } = string.Empty;
-        public string Email { get; set; } = string.Empty;
-        public string Specialization { get; set; } = string.Empty;
-        public string Status { get; set; } = "Active";
-        public string Notes { get; set; } = string.Empty;
+        [Required, StringLength(120)] public string Name { get; set; } = string.Empty;
+        [StringLength(30)] public string Phone { get; set; } = string.Empty;
+        [StringLength(120)] public string Email { get; set; } = string.Empty;
+        [StringLength(120)] public string Specialization { get; set; } = string.Empty;
+        [StringLength(30)] public string Status { get; set; } = "Active";
+        [StringLength(2000)] public string Notes { get; set; } = string.Empty;
     }
-
+    public class CreateTimeSlotRequest
+    {
+        [StringLength(60)] public string Name { get; set; } = string.Empty;
+        [Required, StringLength(5)] public string StartTime { get; set; } = "08:00";
+        [Required, StringLength(5)] public string EndTime { get; set; } = "09:00";
+        [StringLength(30)] public string SessionType { get; set; } = "Morning";
+        public bool IsActive { get; set; } = true;
+    }
     public class CreateClassSectionRequest
     {
-        public string SectionName { get; set; } = string.Empty; // "Section A"
-        public int CourseId { get; set; }
+        [Required, StringLength(80)] public string SectionName { get; set; } = string.Empty;
+        [Range(1, int.MaxValue)] public int CourseId { get; set; }
         public int? ModuleId { get; set; }
-        public int IntakeId { get; set; }
+        [Range(1, int.MaxValue)] public int IntakeId { get; set; }
         public int? InstructorId { get; set; }
         public int? RoomId { get; set; }
-        public int MaxCapacity { get; set; } = 30;
+        [Range(1, 10000)] public int MaxCapacity { get; set; } = 30;
+        [StringLength(30)] public string Status { get; set; } = "Active";
     }
-
     public class CreateScheduleRequest
     {
-        public int ClassSectionId { get; set; }
-        public string DayOfWeek { get; set; } = "Saturday";
-        public int TimeSlotId { get; set; }
+        [Range(1, int.MaxValue)] public int ClassSectionId { get; set; }
+        [Required, StringLength(20)] public string DayOfWeek { get; set; } = "Saturday";
+        [Range(1, int.MaxValue)] public int TimeSlotId { get; set; }
         public int? RoomId { get; set; }
         public int? InstructorId { get; set; }
     }
-
     public class CreateEnrollmentRequest
     {
-        public int StudentId { get; set; }
-        public int CourseId { get; set; }
-        public int IntakeId { get; set; }
+        [Range(1, int.MaxValue)] public int StudentId { get; set; }
+        [Range(1, int.MaxValue)] public int CourseId { get; set; }
+        [Range(1, int.MaxValue)] public int IntakeId { get; set; }
         public int? PrimarySectionId { get; set; }
-        public string ScheduleType { get; set; } = "Normal";
+        [StringLength(30)] public string ScheduleType { get; set; } = "Normal";
         public DateTime StartDate { get; set; }
         public DateTime ExpectedEndDate { get; set; }
-        public decimal? TuitionFee { get; set; }
-        public decimal Discount { get; set; } = 0;
-        public decimal CertificateFee { get; set; } = 0;
+        [Range(typeof(decimal), "0", "99999999")] public decimal? TuitionFee { get; set; }
+        [Range(typeof(decimal), "0", "99999999")] public decimal Discount { get; set; } = 0;
+        [Range(typeof(decimal), "0", "99999999")] public decimal CertificateFee { get; set; } = 0;
+        [StringLength(30)] public string Status { get; set; } = "Active";
     }
-
+    public class AssignSectionRequest { public int? ClassSectionId { get; set; } }
     public class RecordPaymentRequest
     {
-        public int StudentId { get; set; }
-        public int EnrollmentId { get; set; }
-        public decimal Amount { get; set; }
-        public string PaymentMethod { get; set; } = "Cash";
-        public string RecordedBy { get; set; } = "Admin";
-        public string Notes { get; set; } = string.Empty;
+        [Range(1, int.MaxValue)] public int StudentId { get; set; }
+        [Range(1, int.MaxValue)] public int EnrollmentId { get; set; }
+        [Range(typeof(decimal), "0.01", "99999999")] public decimal Amount { get; set; }
+        [StringLength(50)] public string PaymentMethod { get; set; } = "Cash";
+        [StringLength(100)] public string RecordedBy { get; set; } = string.Empty;
+        [StringLength(2000)] public string Notes { get; set; } = string.Empty;
+        [StringLength(80)] public string? IdempotencyKey { get; set; }
     }
-
+    public class VoidPaymentRequest
+    {
+        [Required, StringLength(255)] public string Reason { get; set; } = string.Empty;
+    }
     public class CreateExamRequest
     {
-        public string Title { get; set; } = string.Empty;
-        public int CourseId { get; set; }
+        [Required, StringLength(120)] public string Title { get; set; } = string.Empty;
+        [Range(1, int.MaxValue)] public int CourseId { get; set; }
         public int? ModuleId { get; set; }
-        public int IntakeId { get; set; }
+        [Range(1, int.MaxValue)] public int IntakeId { get; set; }
         public DateTime ExamDate { get; set; }
-        public decimal MaxMarks { get; set; } = 100;
-        public decimal PassMarks { get; set; } = 50;
-        public string Remarks { get; set; } = string.Empty;
+        [Range(typeof(decimal), "0.01", "9999")] public decimal MaxMarks { get; set; } = 100;
+        [Range(typeof(decimal), "0", "9999")] public decimal PassMarks { get; set; } = 50;
+        [StringLength(2000)] public string Remarks { get; set; } = string.Empty;
     }
-
     public class RecordMarksRequest
     {
-        public int StudentId { get; set; }
-        public int EnrollmentId { get; set; }
-        public decimal MarksObtained { get; set; }
-        public string Remarks { get; set; } = string.Empty;
+        [Range(1, int.MaxValue)] public int StudentId { get; set; }
+        [Range(1, int.MaxValue)] public int EnrollmentId { get; set; }
+        [Range(typeof(decimal), "0", "9999")] public decimal MarksObtained { get; set; }
+        [StringLength(2000)] public string Remarks { get; set; } = string.Empty;
     }
-
+    public class BulkRecordMarksRequest
+    {
+        [Required] public List<RecordMarksRequest> Results { get; set; } = new List<RecordMarksRequest>();
+    }
     public class IssueCertificateRequest
     {
-        public int StudentId { get; set; }
-        public int EnrollmentId { get; set; }
+        [Range(1, int.MaxValue)] public int StudentId { get; set; }
+        [Range(1, int.MaxValue)] public int EnrollmentId { get; set; }
         public int CourseId { get; set; }
         public int IntakeId { get; set; }
-        public string Classification { get; set; } = "Pass";
-        public bool CertificateFeePaid { get; set; } = true;
-        public string Notes { get; set; } = string.Empty;
+        [StringLength(80)] public string Classification { get; set; } = string.Empty;
+        public bool CertificateFeePaid { get; set; }
+        [StringLength(2000)] public string Notes { get; set; } = string.Empty;
+    }
+    public class RevokeCertificateRequest
+    {
+        [Required, StringLength(255)] public string Reason { get; set; } = string.Empty;
+    }
+    public class GradeScaleRequest
+    {
+        [Required, StringLength(10)] public string Grade { get; set; } = string.Empty;
+        [Range(typeof(decimal), "0", "100")] public decimal MinPercentage { get; set; }
+        [Range(typeof(decimal), "0", "100")] public decimal MaxPercentage { get; set; }
+        [Range(typeof(decimal), "0", "10")] public decimal GradePoint { get; set; }
+        [StringLength(100)] public string Description { get; set; } = string.Empty;
+    }
+    public class FeeStructureItemRequest
+    {
+        [Required, StringLength(80)] public string ItemName { get; set; } = string.Empty;
+        [Range(typeof(decimal), "0", "99999999")] public decimal Amount { get; set; }
+        [Range(1, 1000)] public int SequenceOrder { get; set; } = 1;
+        [Range(1, 60)] public int DueMonth { get; set; } = 1;
+    }
+    public class FeeStructureRequest
+    {
+        [Range(1, int.MaxValue)] public int CourseId { get; set; }
+        public int? IntakeId { get; set; }
+        [Required, StringLength(100)] public string Name { get; set; } = string.Empty;
+        public List<FeeStructureItemRequest> Items { get; set; } = new List<FeeStructureItemRequest>();
     }
 }

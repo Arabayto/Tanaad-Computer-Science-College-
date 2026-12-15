@@ -1,8 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
+using Microsoft.EntityFrameworkCore;
 using TanaadCollege.Api.Models;
+using TanaadCollege.Api.Services;
 
 namespace TanaadCollege.Api.Data
 {
@@ -11,185 +12,302 @@ namespace TanaadCollege.Api.Data
         public static void Initialize(TanaadDbContext context)
         {
             context.Database.EnsureCreated();
+            EnsureSchemaUpgrades(context);
 
-            if (context.Roles.Any())
+            // Every seed group is idempotent: a partially-seeded database
+            // (for example from an interrupted first run) is completed on
+            // the next start instead of being left broken forever.
+            var adminRole = EnsureRole(context, "Admin", "Full system administration and reporting access");
+            var staffRole = EnsureRole(context, "Staff", "Staff member for admissions, payments, and schedules");
+            context.SaveChanges();
+
+            EnsureUsers(context, adminRole, staffRole);
+            EnsureTimeSlots(context);
+            EnsureRooms(context);
+            EnsureInstructors(context);
+            context.SaveChanges();
+
+            var catAdvanced = EnsureCategory(context, "Advanced Courses", "ADV",
+                "Short professional courses (2 months) for working specialists. Runs on Thursday and Friday. No exams.",
+                false, "Thursday and Friday");
+            var catDiploma = EnsureCategory(context, "Diploma in ICT", "DIP",
+                "9-month comprehensive technical diploma with modular exams. Available in Normal (Sat-Wed) and Weekend (Thu-Fri) tracks.",
+                true, "Saturday to Wednesday");
+            var catBasic = EnsureCategory(context, "Basic Computer Application", "BCA",
+                "3-month foundational IT office skills program with monthly fee progression ($10, $7, $25). Includes exams.",
+                true, "Saturday to Wednesday");
+            context.SaveChanges();
+
+            var courseDiploma = EnsureCourse(context, "Diploma in ICT", "DIP-ICT", catDiploma.Id, 9, 180.00m,
+                true, "Normal", "9-Month Professional Information and Communications Technology Diploma");
+            context.SaveChanges();
+            EnsureModule(context, courseDiploma.Id, "Hardware (A+)", "Computer architecture, assembly, repair & troubleshooting", 2, 1, 1, 2);
+            EnsureModule(context, courseDiploma.Id, "Multimedia", "Digital audio, video, graphics & content production", 1, 2, 3, 3);
+            EnsureModule(context, courseDiploma.Id, "Web Design", "HTML5, CSS3, JavaScript, and responsive UI design", 2, 3, 4, 5);
+            EnsureModule(context, courseDiploma.Id, "Networking", "TCP/IP, routing, switching, LAN configuration & network security", 1, 4, 6, 6);
+            EnsureModule(context, courseDiploma.Id, "Database", "Relational database design, SQL querying, and administration", 1, 5, 7, 7);
+            EnsureModule(context, courseDiploma.Id, "Programming", "Foundations of modern programming, algorithms & logic", 1, 6, 8, 8);
+
+            var courseBasic = EnsureCourse(context, "Basic Computer Application", "BCA-01", catBasic.Id, 3, 42.00m,
+                true, "Normal", "3-Month Comprehensive Foundations of Computing & Office Applications");
+            context.SaveChanges();
+            EnsureModule(context, courseBasic.Id, "Windows 11", "OS navigation, file system, settings & security", 1, 1, 1, 1);
+            EnsureModule(context, courseBasic.Id, "MS Word", "Professional document authoring, formatting, tables & layout", 1, 2, 1, 1);
+            EnsureModule(context, courseBasic.Id, "MS Excel", "Spreadsheets, formulas, functions, data charts & analysis", 1, 3, 2, 2);
+            EnsureModule(context, courseBasic.Id, "MS Access", "Databases, tables, queries, forms and reports", 1, 4, 2, 2);
+            EnsureModule(context, courseBasic.Id, "MS PowerPoint", "Slide presentations, transitions, animations & media", 1, 5, 3, 3);
+            EnsureModule(context, courseBasic.Id, "MS Publisher", "Marketing flyers, newsletters, business cards & publications", 1, 6, 3, 3);
+            EnsureModule(context, courseBasic.Id, "MS Outlook", "Business email management, calendar, contacts & scheduling", 1, 7, 3, 3);
+            EnsureModule(context, courseBasic.Id, "Computer Ethics", "Digital citizenship, intellectual property, cyber laws", 1, 8, 3, 3);
+            EnsureModule(context, courseBasic.Id, "Internet Training", "Web browsing, search techniques, cloud tools & online safety", 1, 9, 3, 3);
+
+            EnsureCourse(context, "Graphic Design", "ADV-GD", catAdvanced.Id, 2, 15.00m, false, "Weekend",
+                "Photoshop, Illustrator, InDesign and creative branding");
+            EnsureCourse(context, "Data Analysis", "ADV-DA", catAdvanced.Id, 2, 15.00m, false, "Weekend",
+                "Advanced Excel, Power BI, Python and statistical dashboards");
+            EnsureCourse(context, "Odoo ERP System", "ADV-ODOO", catAdvanced.Id, 2, 15.00m, false, "Weekend",
+                "ERP deployment, accounting, inventory, sales & HR modules");
+            EnsureCourse(context, "CCTV Camera", "ADV-CCTV", catAdvanced.Id, 2, 15.00m, false, "Weekend",
+                "Surveillance system installation, IP camera networking & DVR/NVR configuration");
+            context.SaveChanges();
+
+            EnsureIntakes(context);
+            EnsureGradeScales(context);
+            EnsureFeeStructure(context, courseBasic.Id);
+            context.SaveChanges();
+        }
+
+        private static Role EnsureRole(TanaadDbContext context, string name, string description)
+        {
+            var role = context.Roles.FirstOrDefault(r => r.Name == name);
+            if (role == null)
             {
-                return; // DB has been seeded
+                role = new Role { Name = name, Description = description };
+                context.Roles.Add(role);
             }
+            return role;
+        }
 
-            // 1. Seed Roles
-            var adminRole = new Role { Name = "Admin", Description = "Full system administration and reporting access" };
-            var staffRole = new Role { Name = "Staff", Description = "Staff member for admissions, payments, and schedules" };
-            context.Roles.AddRange(adminRole, staffRole);
+        private static void EnsureUsers(TanaadDbContext context, Role adminRole, Role staffRole)
+        {
+            bool needAdmin = !context.Users.Any(u => u.Username == "admin");
+            bool needStaff = !context.Users.Any(u => u.Username == "staff");
+            if (!needAdmin && !needStaff) return;
+
+            var adminPassword = Environment.GetEnvironmentVariable("ADMIN_INITIAL_PASSWORD");
+            var staffPassword = Environment.GetEnvironmentVariable("STAFF_INITIAL_PASSWORD");
+            if (needAdmin && (string.IsNullOrWhiteSpace(adminPassword) || adminPassword.Length < 12))
+                throw new InvalidOperationException(
+                    "ADMIN_INITIAL_PASSWORD must be set to at least 12 characters before first database seeding.");
+            if (needStaff && (string.IsNullOrWhiteSpace(staffPassword) || staffPassword.Length < 12))
+                throw new InvalidOperationException(
+                    "STAFF_INITIAL_PASSWORD must be set to at least 12 characters before first database seeding.");
+            if (needAdmin && needStaff && adminPassword == staffPassword)
+                throw new InvalidOperationException(
+                    "ADMIN_INITIAL_PASSWORD and STAFF_INITIAL_PASSWORD must be different.");
+
+            if (needAdmin)
+            {
+                context.Users.Add(new User
+                {
+                    Username = "admin",
+                    Email = "admin@tanaad.edu.so",
+                    FullName = "System Administrator",
+                    PasswordHash = PasswordHasher.Hash(adminPassword!),
+                    RoleId = adminRole.Id,
+                    IsActive = true
+                });
+            }
+            if (needStaff)
+            {
+                context.Users.Add(new User
+                {
+                    Username = "staff",
+                    Email = "staff@tanaad.edu.so",
+                    FullName = "Admissions Staff",
+                    PasswordHash = PasswordHasher.Hash(staffPassword!),
+                    RoleId = staffRole.Id,
+                    IsActive = true
+                });
+            }
             context.SaveChanges();
+        }
 
-            // 2. Seed Admin and Staff Users
-            var adminUser = new User
+        private static void EnsureTimeSlots(TanaadDbContext context)
+        {
+            var slots = new[]
             {
-                Username = "admin",
-                Email = "admin@tanaad.edu.so",
-                FullName = "System Administrator",
-                PasswordHash = HashPassword("Admin@123"),
-                RoleId = adminRole.Id,
-                IsActive = true
+                ("08:00 AM - 09:00 AM", 8, 0, 9, 0, "Morning"),
+                ("09:00 AM - 10:00 AM", 9, 0, 10, 0, "Morning"),
+                ("10:00 AM - 11:00 AM", 10, 0, 11, 0, "Morning"),
+                ("02:30 PM - 03:30 PM", 14, 30, 15, 30, "Afternoon"),
+                ("04:00 PM - 05:00 PM", 16, 0, 17, 0, "Afternoon"),
+                ("05:00 PM - 06:00 PM", 17, 0, 18, 0, "Afternoon"),
+                ("06:30 PM - 07:30 PM", 18, 30, 19, 30, "Evening"),
+                ("07:30 PM - 08:30 PM", 19, 30, 20, 30, "Evening")
             };
-            var staffUser = new User
+            foreach (var (name, sh, sm, eh, em, session) in slots)
             {
-                Username = "staff",
-                Email = "staff@tanaad.edu.so",
-                FullName = "Admissions Staff",
-                PasswordHash = HashPassword("Staff@123"),
-                RoleId = staffRole.Id,
-                IsActive = true
-            };
-            context.Users.AddRange(adminUser, staffUser);
+                var start = new TimeSpan(sh, sm, 0);
+                var end = new TimeSpan(eh, em, 0);
+                if (!context.TimeSlots.Any(t => t.StartTime == start && t.EndTime == end))
+                {
+                    context.TimeSlots.Add(new TimeSlot
+                    {
+                        Name = name, StartTime = start, EndTime = end,
+                        SessionType = session, IsActive = true
+                    });
+                }
+            }
+        }
 
-            // 3. Seed Time Slots (Standard College 1-Hour Sessions)
-            var slot1 = new TimeSlot { Name = "08:00 AM - 09:00 AM", StartTime = new TimeSpan(8, 0, 0), EndTime = new TimeSpan(9, 0, 0), SessionType = "Morning", IsActive = true };
-            var slot2 = new TimeSlot { Name = "09:00 AM - 10:00 AM", StartTime = new TimeSpan(9, 0, 0), EndTime = new TimeSpan(10, 0, 0), SessionType = "Morning", IsActive = true };
-            var slot3 = new TimeSlot { Name = "10:00 AM - 11:00 AM", StartTime = new TimeSpan(10, 0, 0), EndTime = new TimeSpan(11, 0, 0), SessionType = "Morning", IsActive = true };
-            var slot4 = new TimeSlot { Name = "02:30 PM - 03:30 PM", StartTime = new TimeSpan(14, 30, 0), EndTime = new TimeSpan(15, 30, 0), SessionType = "Afternoon", IsActive = true };
-            var slot5 = new TimeSlot { Name = "04:00 PM - 05:00 PM", StartTime = new TimeSpan(16, 0, 0), EndTime = new TimeSpan(17, 0, 0), SessionType = "Afternoon", IsActive = true };
-            var slot6 = new TimeSlot { Name = "05:00 PM - 06:00 PM", StartTime = new TimeSpan(17, 0, 0), EndTime = new TimeSpan(18, 0, 0), SessionType = "Afternoon", IsActive = true };
-            var slot7 = new TimeSlot { Name = "06:30 PM - 07:30 PM", StartTime = new TimeSpan(18, 30, 0), EndTime = new TimeSpan(19, 30, 0), SessionType = "Evening", IsActive = true };
-            var slot8 = new TimeSlot { Name = "07:30 PM - 08:30 PM", StartTime = new TimeSpan(19, 30, 0), EndTime = new TimeSpan(20, 30, 0), SessionType = "Evening", IsActive = true };
-            context.TimeSlots.AddRange(slot1, slot2, slot3, slot4, slot5, slot6, slot7, slot8);
-
-            // 4. Seed Rooms
-            var room1 = new Room { Name = "Room 1", Capacity = 35, Status = "Available", Notes = "Standard lecture classroom" };
-            var room2 = new Room { Name = "Room 2", Capacity = 35, Status = "Available", Notes = "Standard lecture classroom" };
-            var room3 = new Room { Name = "Room 3", Capacity = 30, Status = "Available", Notes = "Standard lecture classroom" };
-            var lab1 = new Room { Name = "Lab 1", Capacity = 25, Status = "Available", Notes = "Network & Hardware Lab" };
-            var lab2 = new Room { Name = "Lab 2", Capacity = 25, Status = "Available", Notes = "Software & Multimedia Lab" };
-            context.Rooms.AddRange(room1, room2, room3, lab1, lab2);
-
-            // 5. Seed Instructors
-            var instAhmed = new Instructor { Name = "Teacher Ahmed Ali", Phone = "+252 61 5001122", Email = "ahmed.ali@tanaad.edu.so", Specialization = "Hardware (A+) & Networking", Status = "Active" };
-            var instMohamed = new Instructor { Name = "Teacher Mohamed Jama", Phone = "+252 61 5002233", Email = "mohamed.jama@tanaad.edu.so", Specialization = "Web Design & Programming", Status = "Active" };
-            var instHassan = new Instructor { Name = "Teacher Hassan Warsame", Phone = "+252 61 5003344", Email = "hassan.warsame@tanaad.edu.so", Specialization = "Multimedia & Graphic Design", Status = "Active" };
-            var instFatima = new Instructor { Name = "Teacher Fatima Farah", Phone = "+252 61 5004455", Email = "fatima.farah@tanaad.edu.so", Specialization = "Database & Basic Computer Application", Status = "Active" };
-            context.Instructors.AddRange(instAhmed, instMohamed, instHassan, instFatima);
-
-            // 6. Seed Course Categories
-            var catAdvanced = new CourseCategory
+        private static void EnsureRooms(TanaadDbContext context)
+        {
+            var rooms = new[]
             {
-                Name = "Advanced Courses",
-                Code = "ADV",
-                Description = "Short professional courses (2 months) for working specialists. Runs on Thursday and Friday. No exams.",
-                HasExams = false,
-                DefaultDays = "Thursday and Friday"
+                ("Room 1", 35, "Standard lecture classroom"),
+                ("Room 2", 35, "Standard lecture classroom"),
+                ("Room 3", 30, "Standard lecture classroom"),
+                ("Lab 1", 25, "Network & Hardware Lab"),
+                ("Lab 2", 25, "Software & Multimedia Lab")
             };
-            var catDiploma = new CourseCategory
+            foreach (var (name, capacity, notes) in rooms)
             {
-                Name = "Diploma in ICT",
-                Code = "DIP",
-                Description = "9-month comprehensive technical diploma with modular exams. Available in Normal (Sat-Wed) and Weekend (Thu-Fri) tracks.",
-                HasExams = true,
-                DefaultDays = "Saturday to Wednesday"
-            };
-            var catBasic = new CourseCategory
+                if (!context.Rooms.Any(r => r.Name == name))
+                    context.Rooms.Add(new Room { Name = name, Capacity = capacity, Status = "Available", Notes = notes });
+            }
+        }
+
+        private static void EnsureInstructors(TanaadDbContext context)
+        {
+            var instructors = new[]
             {
-                Name = "Basic Computer Application",
-                Code = "BCA",
-                Description = "3-month foundational IT office skills program with monthly fee progression ($10, $7, $25). Includes exams.",
-                HasExams = true,
-                DefaultDays = "Saturday to Wednesday"
+                ("Teacher Ahmed Ali", "+252 61 5001122", "ahmed.ali@tanaad.edu.so", "Hardware (A+) & Networking"),
+                ("Teacher Mohamed Jama", "+252 61 5002233", "mohamed.jama@tanaad.edu.so", "Web Design & Programming"),
+                ("Teacher Hassan Warsame", "+252 61 5003344", "hassan.warsame@tanaad.edu.so", "Multimedia & Graphic Design"),
+                ("Teacher Fatima Farah", "+252 61 5004455", "fatima.farah@tanaad.edu.so", "Database & Basic Computer Application")
             };
-            context.CourseCategories.AddRange(catAdvanced, catDiploma, catBasic);
-            context.SaveChanges();
-
-            // 7. Seed Courses & Curriculum Modules
-            // 7a. Diploma in ICT
-            var courseDiploma = new Course
+            foreach (var (name, phone, email, spec) in instructors)
             {
-                Name = "Diploma in ICT",
-                Code = "DIP-ICT",
-                CategoryId = catDiploma.Id,
-                DurationMonths = 9,
-                DefaultFee = 180.00m,
-                HasExams = true,
-                CertificateRequired = true,
-                DefaultScheduleType = "Normal",
-                Description = "9-Month Professional Information and Communications Technology Diploma"
-            };
-            context.Courses.Add(courseDiploma);
-            context.SaveChanges();
+                if (!context.Instructors.Any(i => i.Email == email))
+                {
+                    context.Instructors.Add(new Instructor
+                    {
+                        Name = name, Phone = phone, Email = email,
+                        Specialization = spec, Status = "Active"
+                    });
+                }
+            }
+        }
 
-            var dipModules = new[]
+        private static CourseCategory EnsureCategory(TanaadDbContext context, string name, string code,
+            string description, bool hasExams, string defaultDays)
+        {
+            var category = context.CourseCategories.FirstOrDefault(c => c.Code == code);
+            if (category == null)
             {
-                new CurriculumModule { CourseId = courseDiploma.Id, Name = "Hardware (A+)", Description = "Computer architecture, assembly, repair & troubleshooting", DurationMonths = 2, SequenceOrder = 1, StartMonth = 1, EndMonth = 2, ExamRequired = true },
-                new CurriculumModule { CourseId = courseDiploma.Id, Name = "Multimedia", Description = "Digital audio, video, graphics & content production", DurationMonths = 1, SequenceOrder = 2, StartMonth = 3, EndMonth = 3, ExamRequired = true },
-                new CurriculumModule { CourseId = courseDiploma.Id, Name = "Web Design", Description = "HTML5, CSS3, JavaScript, and responsive UI design", DurationMonths = 2, SequenceOrder = 3, StartMonth = 4, EndMonth = 5, ExamRequired = true },
-                new CurriculumModule { CourseId = courseDiploma.Id, Name = "Networking", Description = "TCP/IP, routing, switching, LAN configuration & network security", DurationMonths = 1, SequenceOrder = 4, StartMonth = 6, EndMonth = 6, ExamRequired = true },
-                new CurriculumModule { CourseId = courseDiploma.Id, Name = "Database", Description = "Relational database design, SQL querying, and administration", DurationMonths = 1, SequenceOrder = 5, StartMonth = 7, EndMonth = 7, ExamRequired = true },
-                new CurriculumModule { CourseId = courseDiploma.Id, Name = "Programming", Description = "Foundations of modern programming, algorithms & logic", DurationMonths = 1, SequenceOrder = 6, StartMonth = 8, EndMonth = 8, ExamRequired = true }
-            };
-            context.CurriculumModules.AddRange(dipModules);
+                category = new CourseCategory
+                {
+                    Name = name, Code = code, Description = description,
+                    HasExams = hasExams, DefaultDays = defaultDays
+                };
+                context.CourseCategories.Add(category);
+            }
+            return category;
+        }
 
-            // 7b. Basic Computer Application
-            var courseBasic = new Course
+        private static Course EnsureCourse(TanaadDbContext context, string name, string code, int categoryId,
+            int durationMonths, decimal fee, bool hasExams, string scheduleType, string description)
+        {
+            var course = context.Courses.FirstOrDefault(c => c.Code == code);
+            if (course == null)
             {
-                Name = "Basic Computer Application",
-                Code = "BCA-01",
-                CategoryId = catBasic.Id,
-                DurationMonths = 3,
-                DefaultFee = 42.00m, // Month 1 $10 + Month 2 $7 + Month 3 $25
-                HasExams = true,
-                CertificateRequired = true,
-                DefaultScheduleType = "Normal",
-                Description = "3-Month Comprehensive Foundations of Computing & Office Applications"
-            };
-            context.Courses.Add(courseBasic);
-            context.SaveChanges();
+                course = new Course
+                {
+                    Name = name, Code = code, CategoryId = categoryId,
+                    DurationMonths = durationMonths, DefaultFee = fee, HasExams = hasExams,
+                    CertificateRequired = true, DefaultScheduleType = scheduleType,
+                    Description = description, IsActive = true
+                };
+                context.Courses.Add(course);
+            }
+            return course;
+        }
 
-            var bcaModules = new[]
+        private static void EnsureModule(TanaadDbContext context, int courseId, string name, string description,
+            int durationMonths, int sequence, int startMonth, int endMonth)
+        {
+            if (!context.CurriculumModules.Any(m => m.CourseId == courseId && m.Name == name))
             {
-                new CurriculumModule { CourseId = courseBasic.Id, Name = "Windows 11", Description = "OS navigation, file system, settings & security", DurationMonths = 1, SequenceOrder = 1, StartMonth = 1, EndMonth = 1, ExamRequired = true },
-                new CurriculumModule { CourseId = courseBasic.Id, Name = "MS Word", Description = "Professional document authoring, formatting, tables & layout", DurationMonths = 1, SequenceOrder = 2, StartMonth = 1, EndMonth = 1, ExamRequired = true },
-                new CurriculumModule { CourseId = courseBasic.Id, Name = "MS Excel", Description = "Spreadsheets, formulas, functions, data charts & analysis", DurationMonths = 1, SequenceOrder = 3, StartMonth = 2, EndMonth = 2, ExamRequired = true },
-                new CurriculumModule { CourseId = courseBasic.Id, Name = "MS Access", Description = "Databases, tables, queries, forms and reports", DurationMonths = 1, SequenceOrder = 4, StartMonth = 2, EndMonth = 2, ExamRequired = true },
-                new CurriculumModule { CourseId = courseBasic.Id, Name = "MS PowerPoint", Description = "Slide presentations, transitions, animations & media", DurationMonths = 1, SequenceOrder = 5, StartMonth = 3, EndMonth = 3, ExamRequired = true },
-                new CurriculumModule { CourseId = courseBasic.Id, Name = "MS Publisher", Description = "Marketing flyers, newsletters, business cards & publications", DurationMonths = 1, SequenceOrder = 6, StartMonth = 3, EndMonth = 3, ExamRequired = true },
-                new CurriculumModule { CourseId = courseBasic.Id, Name = "MS Outlook", Description = "Business email management, calendar, contacts & scheduling", DurationMonths = 1, SequenceOrder = 7, StartMonth = 3, EndMonth = 3, ExamRequired = true },
-                new CurriculumModule { CourseId = courseBasic.Id, Name = "Computer Ethics", Description = "Digital citizenship, intellectual property, cyber laws", DurationMonths = 1, SequenceOrder = 8, StartMonth = 3, EndMonth = 3, ExamRequired = true },
-                new CurriculumModule { CourseId = courseBasic.Id, Name = "Internet Training", Description = "Web browsing, search techniques, cloud tools & online safety", DurationMonths = 1, SequenceOrder = 9, StartMonth = 3, EndMonth = 3, ExamRequired = true }
-            };
-            context.CurriculumModules.AddRange(bcaModules);
+                context.CurriculumModules.Add(new CurriculumModule
+                {
+                    CourseId = courseId, Name = name, Description = description,
+                    DurationMonths = durationMonths, SequenceOrder = sequence,
+                    StartMonth = startMonth, EndMonth = endMonth,
+                    ExamRequired = true, IsActive = true
+                });
+            }
+        }
 
-            // 7c. Advanced Courses (Configurable, Default Fee $15, 2 months, NO EXAMS, Thursday/Friday)
-            var advCourses = new[]
+        private static void EnsureIntakes(TanaadDbContext context)
+        {
+            // Monthly batches for the current month and the next 11 months,
+            // so the system always has an open intake without hard-coded years.
+            var now = DateTime.UtcNow;
+            var first = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+            for (int offset = 0; offset < 12; offset++)
             {
-                new Course { Name = "Graphic Design", Code = "ADV-GD", CategoryId = catAdvanced.Id, DurationMonths = 2, DefaultFee = 15.00m, HasExams = false, CertificateRequired = true, DefaultScheduleType = "Weekend", Description = "Photoshop, Illustrator, InDesign and creative branding" },
-                new Course { Name = "Data Analysis", Code = "ADV-DA", CategoryId = catAdvanced.Id, DurationMonths = 2, DefaultFee = 15.00m, HasExams = false, CertificateRequired = true, DefaultScheduleType = "Weekend", Description = "Advanced Excel, Power BI, Python and statistical dashboards" },
-                new Course { Name = "Odoo ERP System", Code = "ADV-ODOO", CategoryId = catAdvanced.Id, DurationMonths = 2, DefaultFee = 15.00m, HasExams = false, CertificateRequired = true, DefaultScheduleType = "Weekend", Description = "ERP deployment, accounting, inventory, sales & HR modules" },
-                new Course { Name = "CCTV Camera", Code = "ADV-CCTV", CategoryId = catAdvanced.Id, DurationMonths = 2, DefaultFee = 15.00m, HasExams = false, CertificateRequired = true, DefaultScheduleType = "Weekend", Description = "Surveillance system installation, IP camera networking & DVR/NVR configuration" }
-            };
-            context.Courses.AddRange(advCourses);
+                var start = first.AddMonths(offset);
+                var end = start.AddMonths(1).AddDays(-1);
+                string code = $"BATCH-{start.Year}-{start.Month:D2}";
+                if (!context.Intakes.Any(i => i.Code == code))
+                {
+                    context.Intakes.Add(new Intake
+                    {
+                        Code = code,
+                        Name = $"{start:MMMM yyyy} Batch",
+                        StartDate = start,
+                        EndDate = end,
+                        RegistrationOpen = offset <= 1,
+                        Notes = $"Monthly intake batch for {start:MMMM yyyy}",
+                        CreatedAt = DateTime.UtcNow
+                    });
+                }
+            }
+        }
 
-            // 8. Seed Intakes (Cohorts every 3 months)
-            var intakeJan = new Intake { Code = "INTAKE-2027-01", Name = "January 2027 Intake", StartDate = new DateTime(2027, 1, 1), EndDate = new DateTime(2027, 3, 31), RegistrationOpen = true, Notes = "First quarter intake for 2027" };
-            var intakeApr = new Intake { Code = "INTAKE-2027-04", Name = "April 2027 Intake", StartDate = new DateTime(2027, 4, 1), EndDate = new DateTime(2027, 6, 30), RegistrationOpen = false, Notes = "Second quarter intake for 2027" };
-            var intakeJul = new Intake { Code = "INTAKE-2027-07", Name = "July 2027 Intake", StartDate = new DateTime(2027, 7, 1), EndDate = new DateTime(2027, 9, 30), RegistrationOpen = false, Notes = "Third quarter intake for 2027" };
-            var intakeOct = new Intake { Code = "INTAKE-2027-10", Name = "October 2027 Intake", StartDate = new DateTime(2027, 10, 1), EndDate = new DateTime(2027, 12, 31), RegistrationOpen = false, Notes = "Fourth quarter intake for 2027" };
-            context.Intakes.AddRange(intakeJan, intakeApr, intakeJul, intakeOct);
-
-            // 9. Seed Grading Scale
+        private static void EnsureGradeScales(TanaadDbContext context)
+        {
             var grades = new[]
             {
-                new GradeScale { Grade = "A+", MinPercentage = 90.00m, MaxPercentage = 100.00m, GradePoint = 4.00m, Description = "Distinction / Excellent" },
-                new GradeScale { Grade = "A", MinPercentage = 80.00m, MaxPercentage = 89.99m, GradePoint = 3.75m, Description = "Very Good" },
-                new GradeScale { Grade = "B", MinPercentage = 70.00m, MaxPercentage = 79.99m, GradePoint = 3.00m, Description = "Good" },
-                new GradeScale { Grade = "C", MinPercentage = 60.00m, MaxPercentage = 69.99m, GradePoint = 2.00m, Description = "Satisfactory" },
-                new GradeScale { Grade = "D", MinPercentage = 50.00m, MaxPercentage = 59.99m, GradePoint = 1.00m, Description = "Passing" },
-                new GradeScale { Grade = "F", MinPercentage = 0.00m, MaxPercentage = 49.99m, GradePoint = 0.00m, Description = "Fail" }
+                ("A+", 90.00m, 100.00m, 4.00m, "Distinction / Excellent"),
+                ("A", 80.00m, 89.99m, 3.75m, "Very Good"),
+                ("B", 70.00m, 79.99m, 3.00m, "Good"),
+                ("C", 60.00m, 69.99m, 2.00m, "Satisfactory"),
+                ("D", 50.00m, 59.99m, 1.00m, "Passing"),
+                ("F", 0.00m, 49.99m, 0.00m, "Fail")
             };
-            context.GradeScales.AddRange(grades);
-
-            // 10. Seed Fee Structure for Basic Computer Application
-            var bcaFeeStructure = new FeeStructure
+            foreach (var (grade, min, max, points, description) in grades)
             {
-                CourseId = courseBasic.Id,
-                Name = "Basic Computer Standard Monthly Schedule",
+                if (!context.GradeScales.Any(g => g.Grade == grade))
+                {
+                    context.GradeScales.Add(new GradeScale
+                    {
+                        Grade = grade, MinPercentage = min, MaxPercentage = max,
+                        GradePoint = points, Description = description
+                    });
+                }
+            }
+        }
+
+        private static void EnsureFeeStructure(TanaadDbContext context, int basicCourseId)
+        {
+            const string name = "Basic Computer Standard Monthly Schedule";
+            if (context.FeeStructures.Any(f => f.CourseId == basicCourseId && f.Name == name)) return;
+            context.FeeStructures.Add(new FeeStructure
+            {
+                CourseId = basicCourseId,
+                Name = name,
                 Items = new List<FeeStructureItem>
                 {
                     new FeeStructureItem { ItemName = "Month 1 Tuition Fee", Amount = 10.00m, SequenceOrder = 1, DueMonth = 1 },
@@ -197,17 +315,48 @@ namespace TanaadCollege.Api.Data
                     new FeeStructureItem { ItemName = "Month 3 Tuition Fee", Amount = 25.00m, SequenceOrder = 3, DueMonth = 3 },
                     new FeeStructureItem { ItemName = "Certificate Fee (Configurable)", Amount = 10.00m, SequenceOrder = 4, DueMonth = 3 }
                 }
-            };
-            context.FeeStructures.Add(bcaFeeStructure);
-
-            context.SaveChanges();
+            });
         }
 
-        private static string HashPassword(string password)
+        // EnsureCreated never alters an existing database. Apply the columns
+        // and indexes added after first release with idempotent DDL so an
+        // already-deployed database upgrades in place on startup.
+        private static void EnsureSchemaUpgrades(TanaadDbContext context)
         {
-            using var sha = SHA256.Create();
-            var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(password));
-            return Convert.ToBase64String(bytes);
+            if (!context.Database.IsNpgsql()) return;
+
+            var statements = new[]
+            {
+                "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"TokenVersion\" integer NOT NULL DEFAULT 1",
+                "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"LastLoginAt\" timestamp with time zone NULL",
+                "ALTER TABLE \"Enrollments\" ADD COLUMN IF NOT EXISTS \"CompletedAt\" timestamp with time zone NULL",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"PreviousBalance\" numeric(10,2) NOT NULL DEFAULT 0",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"RemainingBalance\" numeric(10,2) NOT NULL DEFAULT 0",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"IdempotencyKey\" character varying(80) NULL",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"IsVoided\" boolean NOT NULL DEFAULT false",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"VoidReason\" character varying(255) NOT NULL DEFAULT ''",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"VoidedAt\" timestamp with time zone NULL",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"VoidedBy\" character varying(100) NOT NULL DEFAULT ''",
+                "ALTER TABLE \"Certificates\" ADD COLUMN IF NOT EXISTS \"IsRevoked\" boolean NOT NULL DEFAULT false",
+                "ALTER TABLE \"Certificates\" ADD COLUMN IF NOT EXISTS \"RevokedAt\" timestamp with time zone NULL",
+                "ALTER TABLE \"Certificates\" ADD COLUMN IF NOT EXISTS \"RevokeReason\" character varying(255) NOT NULL DEFAULT ''",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_Roles_Name\" ON \"Roles\" (\"Name\")",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_CourseCategories_Code\" ON \"CourseCategories\" (\"Code\")",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_Courses_Code\" ON \"Courses\" (\"Code\")",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_Rooms_Name\" ON \"Rooms\" (\"Name\")",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_GradeScales_Grade\" ON \"GradeScales\" (\"Grade\")",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_EnrollmentSections_EnrollmentId_ClassSectionId\" ON \"EnrollmentSections\" (\"EnrollmentId\", \"ClassSectionId\")",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_ExamResults_ExamId_StudentId_EnrollmentId\" ON \"ExamResults\" (\"ExamId\", \"StudentId\", \"EnrollmentId\")",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_Certificates_EnrollmentId\" ON \"Certificates\" (\"EnrollmentId\") WHERE \"IsRevoked\" = false",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_ClassSchedules_ClassSectionId_DayOfWeek_TimeSlotId\" ON \"ClassSchedules\" (\"ClassSectionId\", \"DayOfWeek\", \"TimeSlotId\")",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_Payments_IdempotencyKey\" ON \"Payments\" (\"IdempotencyKey\") WHERE \"IdempotencyKey\" IS NOT NULL"
+            };
+
+            foreach (var sql in statements)
+            {
+                try { context.Database.ExecuteSqlRaw(sql); }
+                catch { /* duplicate legacy data can block a unique index; seeding must still proceed */ }
+            }
         }
     }
 }

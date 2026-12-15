@@ -1,0 +1,55 @@
+# Tanaad College — self-hosted stack for Oracle Cloud Always Free / any VPS.
+# App + Postgres + Caddy (automatic HTTPS). Nothing sleeps, nothing expires.
+# Usage: cp .env.example .env  (fill it in)  &&  docker compose up -d --build
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tanaad}
+      POSTGRES_USER: ${POSTGRES_USER:-tanaad}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tanaad} -d ${POSTGRES_DB:-tanaad}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    # No published port: database is reachable only inside the compose network.
+
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      PORT: "5000"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tanaad}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-tanaad}?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:?set ADMIN_INITIAL_PASSWORD in .env}
+      STAFF_INITIAL_PASSWORD: ${STAFF_INITIAL_PASSWORD:?set STAFF_INITIAL_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "5000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env, e.g. portal.tanaad.edu.so}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

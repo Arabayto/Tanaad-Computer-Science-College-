@@ -1,11 +1,11 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TanaadCollege.Api.Data;
+using TanaadCollege.Api.Services;
 
 namespace TanaadCollege.Api.Controllers
 {
@@ -29,6 +29,19 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] int? courseId,
             [FromQuery] int? intakeId)
         {
+            string? canonicalDay = null;
+            if (!string.IsNullOrWhiteSpace(dayOfWeek))
+            {
+                canonicalDay = SchedulingConflictService.CanonicalizeDay(dayOfWeek);
+                if (canonicalDay == null)
+                {
+                    return BadRequest(new
+                    {
+                        message = "Invalid day of week. Use a full day name: Saturday, Sunday, Monday, Tuesday, Wednesday, Thursday, or Friday."
+                    });
+                }
+            }
+
             var query = _db.ClassSchedules
                 .Include(s => s.ClassSection)
                     .ThenInclude(cs => cs!.Course)
@@ -37,13 +50,20 @@ namespace TanaadCollege.Api.Controllers
                     .ThenInclude(cs => cs!.Module)
                 .Include(s => s.ClassSection)
                     .ThenInclude(cs => cs!.Intake)
+                .Include(s => s.ClassSection)
+                    .ThenInclude(cs => cs!.Room)
+                .Include(s => s.ClassSection)
+                    .ThenInclude(cs => cs!.Instructor)
                 .Include(s => s.TimeSlot)
                 .Include(s => s.Room)
                 .Include(s => s.Instructor)
                 .AsQueryable();
 
-            if (!string.IsNullOrWhiteSpace(dayOfWeek))
-                query = query.Where(s => s.DayOfWeek.ToLower() == dayOfWeek.Trim().ToLower());
+            if (canonicalDay != null)
+            {
+                var dayLower = canonicalDay.ToLower();
+                query = query.Where(s => s.DayOfWeek.Trim().ToLower() == dayLower);
+            }
 
             if (roomId.HasValue)
                 query = query.Where(s => (s.RoomId ?? s.ClassSection!.RoomId) == roomId.Value);
@@ -59,15 +79,26 @@ namespace TanaadCollege.Api.Controllers
 
             var schedules = await query.ToListAsync();
 
-            var flatList = schedules.Select(s =>
+            // Sorted by teaching-week day order, then start time.
+            var ordered = schedules
+                .OrderBy(s => SchedulingConflictService.DayIndex(s.DayOfWeek))
+                .ThenBy(s => s.TimeSlot?.StartTime ?? TimeSpan.MaxValue)
+                .ThenBy(s => s.TimeSlot?.EndTime ?? TimeSpan.MaxValue)
+                .ThenBy(s => s.ClassSection?.SectionName ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Id)
+                .ToList();
+
+            var flatList = ordered.Select(s =>
             {
+                // Effective room/instructor: schedule override, else the
+                // section default.
                 var effectiveRoom = s.Room ?? s.ClassSection?.Room;
                 var effectiveInstructor = s.Instructor ?? s.ClassSection?.Instructor;
 
                 return new
                 {
                     ScheduleId = s.Id,
-                    s.DayOfWeek,
+                    DayOfWeek = SchedulingConflictService.CanonicalizeDay(s.DayOfWeek) ?? s.DayOfWeek,
                     TimeSlotId = s.TimeSlotId,
                     TimeSlotName = s.TimeSlot?.Name ?? "",
                     StartTime = s.TimeSlot?.StartTime.ToString(@"hh\:mm") ?? "",
@@ -90,12 +121,13 @@ namespace TanaadCollege.Api.Controllers
                 };
             }).ToList();
 
-            // Group by Day and TimeSlot to easily identify parallel classes
-            var daysOrder = new[] { "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday" };
-
-            var groupedByDay = daysOrder.Select(day =>
+            // Group by day and time slot to easily identify parallel classes.
+            var groupedByDay = SchedulingConflictService.DayOrder.Select(day =>
             {
-                var daySchedules = flatList.Where(s => s.DayOfWeek.Equals(day, StringComparison.OrdinalIgnoreCase)).ToList();
+                var daySchedules = flatList
+                    .Where(s => s.DayOfWeek.Equals(day, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
                 var slotsGroup = daySchedules
                     .GroupBy(s => s.TimeSlotId)
                     .Select(g => new
@@ -109,7 +141,9 @@ namespace TanaadCollege.Api.Controllers
                         ParallelCount = g.Count(),
                         Classes = g.ToList()
                     })
-                    .OrderBy(slot => slot.StartTime)
+                    .OrderBy(slot => slot.StartTime, StringComparer.Ordinal)
+                    .ThenBy(slot => slot.EndTime, StringComparer.Ordinal)
+                    .ThenBy(slot => slot.TimeSlotId)
                     .ToList();
 
                 return new
@@ -131,9 +165,12 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("slots")]
         public async Task<IActionResult> GetTimeSlots()
         {
+            // All slots, including inactive ones: scheduling screens filter
+            // to isActive, management screens need the full list.
             var slots = await _db.TimeSlots
-                .Where(t => t.IsActive)
                 .OrderBy(t => t.StartTime)
+                .ThenBy(t => t.EndTime)
+                .ThenBy(t => t.Id)
                 .Select(t => new
                 {
                     t.Id,
@@ -149,4 +186,3 @@ namespace TanaadCollege.Api.Controllers
         }
     }
 }
-

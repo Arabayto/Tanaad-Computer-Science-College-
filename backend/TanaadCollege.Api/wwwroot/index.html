@@ -27,29 +27,21 @@
   </script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <!-- Lucide Icons for clean, refined stroke icons (Picture 1 style) -->
-  <script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.js"></script>
-  <!-- SweetAlert2 for modern interactive dialogs and CRUD notifications -->
-  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js"></script>
   <style>
+    #print-area { display: none; }
     @media print {
-      body * {
-        visibility: hidden;
-      }
-      #receipt-modal, #receipt-modal * {
-        visibility: visible;
-      }
-      #receipt-modal {
-        position: absolute;
-        left: 0;
-        top: 0;
-        width: 100%;
-        background: white;
-        padding: 0;
-        margin: 0;
-      }
-      .no-print {
-        display: none !important;
-      }
+      #app-shell, #modal-backdrop, #receipt-modal, #toast-container, #login-overlay { display: none !important; }
+      #print-area { display: block !important; color: #000; background: #fff; padding: 24px; font-family: Arial, sans-serif; }
+      .no-print { display: none !important; }
+    }
+    @media (max-width: 767px) {
+      #sidebar { position: fixed; top: 8px; bottom: 8px; left: 8px; transform: translateX(-115%); }
+      #sidebar.mobile-open { transform: translateX(0); }
+      #sidebar.sidebar-collapsed { width: 256px !important; }
+      #sidebar.sidebar-collapsed .sidebar-text, #sidebar.sidebar-collapsed .sidebar-heading,
+      #sidebar.sidebar-collapsed .sidebar-brand-full, #sidebar.sidebar-collapsed .sidebar-profile-full { display: flex !important; }
+      #sidebar.sidebar-collapsed .sidebar-brand-mini, #sidebar.sidebar-collapsed .sidebar-profile-mini { display: none !important; }
     }
     .custom-scrollbar::-webkit-scrollbar {
       width: 5px;
@@ -145,19 +137,19 @@
         <div class="sidebar-heading text-[10px] font-bold text-slate-400 tracking-wider uppercase px-3 pt-2 pb-1">Navigation</div>
         <div class="sidebar-divider h-px bg-slate-100 my-2 mx-1"></div>
 
-        <a href="#dashboard" onclick="navigate('dashboard')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-dashboard">
+        <a href="#dashboard" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-dashboard">
           <i data-lucide="layout-dashboard" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Dashboard</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Dashboard</span>
         </a>
 
-        <a href="#students" onclick="navigate('students')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-students">
+        <a href="#students" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-students">
           <i data-lucide="graduation-cap" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Students</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Students</span>
         </a>
 
-        <a href="#enrollments" onclick="navigate('enrollments')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-enrollments">
+        <a href="#enrollments" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-enrollments">
           <i data-lucide="user-check" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Enrollments</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Enrollments</span>
@@ -167,19 +159,25 @@
         <div class="sidebar-heading text-[10px] font-bold text-slate-400 tracking-wider uppercase px-3 pt-4 pb-1">Academics</div>
         <div class="sidebar-divider h-px bg-slate-100 my-2 mx-1"></div>
 
-        <a href="#classes" onclick="navigate('classes')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-classes">
+        <a href="#classes" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-classes">
           <i data-lucide="presentation" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Class Sections</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Class Sections</span>
         </a>
 
-        <a href="#courses" onclick="navigate('courses')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-courses">
+        <a href="#timetable" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-timetable">
+          <i data-lucide="calendar-clock" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
+          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Timetable</span>
+          <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Timetable</span>
+        </a>
+
+        <a href="#courses" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-courses">
           <i data-lucide="book-open" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Courses & Curricula</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Courses & Curricula</span>
         </a>
 
-        <a href="#intakes" onclick="navigate('intakes')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-intakes">
+        <a href="#intakes" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-intakes">
           <i data-lucide="calendar-range" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Intakes / Cohorts</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Intakes / Cohorts</span>
@@ -189,34 +187,45 @@
         <div class="sidebar-heading text-[10px] font-bold text-slate-400 tracking-wider uppercase px-3 pt-4 pb-1">Finance & Admin</div>
         <div class="sidebar-divider h-px bg-slate-100 my-2 mx-1"></div>
 
-        <a href="#payments" onclick="navigate('payments')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-payments">
+        <a href="#payments" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-payments">
           <i data-lucide="wallet" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Payments Ledger</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Payments Ledger</span>
         </a>
 
-        <a href="#exams" onclick="navigate('exams')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-exams">
+        <a href="#exams" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-exams">
           <i data-lucide="file-check-2" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Exams & Grading</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Exams & Grading</span>
         </a>
 
-        <a href="#certificates" onclick="navigate('certificates')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-certificates">
+        <a href="#certificates" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-certificates">
           <i data-lucide="award" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Certificates</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Certificates</span>
         </a>
 
-        <a href="#rooms" onclick="navigate('rooms')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-rooms">
+        <a href="#rooms" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-rooms">
           <i data-lucide="building-2" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Rooms & Faculty</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Rooms & Faculty</span>
         </a>
 
-        <a href="#reports" onclick="navigate('reports')" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-reports">
+        <a href="#reports" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-reports">
           <i data-lucide="bar-chart-3" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
           <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Reports & Analytics</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Reports & Analytics</span>
+        </a>
+        <a href="#users" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-users">
+          <i data-lucide="shield-check" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
+          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Users & Roles</span>
+          <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Users & Roles</span>
+        </a>
+
+        <a href="#settings" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-settings">
+          <i data-lucide="settings" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
+          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Settings</span>
+          <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Settings</span>
         </a>
       </nav>
 
@@ -256,7 +265,7 @@
     <!-- MAIN CONTENT AREA (Floating Rounded Panel) -->
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden bg-white rounded-3xl border border-slate-200/80 shadow-[0_4px_25px_rgba(0,0,0,0.03)]">
       <!-- TOP HEADER -->
-      <header class="h-16 bg-white border-b border-slate-100 flex items-center justify-between px-6 z-20">
+      <header class="min-h-16 bg-white border-b border-slate-100 flex items-center justify-between gap-3 px-4 md:px-6 py-2 z-20">
         <div class="flex items-center gap-4">
           <button id="sidebar-toggle" onclick="toggleMobileSidebar()" class="text-slate-500 hover:text-slate-800 focus:outline-none md:hidden">
             <i data-lucide="menu" class="w-5 h-5"></i>
@@ -271,15 +280,15 @@
           <!-- Active Intake Badge -->
           <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-slate-200/70 rounded-full text-xs font-semibold text-slate-700">
             <i data-lucide="calendar" class="w-3.5 h-3.5 text-emerald-600"></i>
-            <span id="header-intake">January 2027 Intake</span>
+            <span id="header-intake">Loading intake…</span>
           </div>
 
           <!-- Quick Actions -->
-          <button onclick="openModal('register-student-modal')" class="hidden sm:inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs transition">
+          <button onclick="openStudentForm()" class="hidden sm:inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs transition">
             <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
             <span>New Student</span>
           </button>
-          <button onclick="openModal('record-payment-modal')" class="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-xs transition">
+          <button onclick="openPaymentForm()" class="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-xs transition">
             <i data-lucide="dollar-sign" class="w-3.5 h-3.5 text-emerald-400"></i>
             <span>Record Fee</span>
           </button>
@@ -287,10 +296,10 @@
       </header>
 
       <!-- NOTIFICATION / TOAST CONTAINER -->
-      <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+      <div id="toast-container" aria-live="polite" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
 
       <!-- MAIN PAGE VIEW -->
-      <main id="main-view" class="flex-1 overflow-y-auto p-6 custom-scrollbar bg-slate-50/60">
+      <main id="main-view" class="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar bg-slate-50/60">
         <!-- Views rendered dynamically by JavaScript -->
       </main>
     </div>
@@ -298,13 +307,13 @@
 
   <!-- ALL MODALS INCLUDED BELOW -->
   <div id="modal-backdrop" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 hidden flex items-center justify-center p-4">
-    <div id="modal-container" class="w-full max-w-2xl bg-white rounded-xl shadow-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[90vh]">
+    <div id="modal-container" role="dialog" aria-modal="true" class="w-full max-w-2xl bg-white rounded-xl shadow-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[90vh]">
       <!-- Injected modal content -->
     </div>
   </div>
 
   <!-- RECEIPT MODAL FOR 1-CLICK PRINTING -->
-  <div id="receipt-modal" class="fixed inset-0 bg-slate-900/70 z-50 hidden flex items-center justify-center p-4">
+  <div id="receipt-modal" role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/70 z-50 hidden flex items-center justify-center p-4 overflow-y-auto">
     <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 text-slate-900">
       <div class="text-center pb-4 border-b border-slate-200">
         <img src="/images/tanaad-logo.jpg" alt="Logo" class="w-16 h-16 rounded-full mx-auto mb-2 border border-emerald-500 shadow">
@@ -318,27 +327,27 @@
       <div class="py-4 space-y-2 text-xs">
         <div class="flex justify-between py-1 border-b border-dashed border-slate-200">
           <span class="text-slate-500 font-medium">Receipt Number:</span>
-          <span id="rcpt-num" class="font-mono font-bold text-slate-900">REC-2027-00001</span>
+          <span id="rcpt-num" class="font-mono font-bold text-slate-900">—</span>
         </div>
         <div class="flex justify-between py-1 border-b border-dashed border-slate-200">
           <span class="text-slate-500 font-medium">Payment Date:</span>
-          <span id="rcpt-date" class="font-semibold text-slate-800">2027-01-15</span>
+          <span id="rcpt-date" class="font-semibold text-slate-800">—</span>
         </div>
         <div class="flex justify-between py-1 border-b border-dashed border-slate-200">
           <span class="text-slate-500 font-medium">Student ID:</span>
-          <span id="rcpt-student-id" class="font-mono font-bold text-emerald-700">TC-000101</span>
+          <span id="rcpt-student-id" class="font-mono font-bold text-emerald-700">—</span>
         </div>
         <div class="flex justify-between py-1 border-b border-dashed border-slate-200">
           <span class="text-slate-500 font-medium">Student Name:</span>
-          <span id="rcpt-student-name" class="font-bold text-slate-900">Ahmed Ali Barre</span>
+          <span id="rcpt-student-name" class="font-bold text-slate-900">—</span>
         </div>
         <div class="flex justify-between py-1 border-b border-dashed border-slate-200">
           <span class="text-slate-500 font-medium">Program / Course:</span>
-          <span id="rcpt-course" class="font-semibold text-slate-800">Diploma in ICT</span>
+          <span id="rcpt-course" class="font-semibold text-slate-800">—</span>
         </div>
         <div class="flex justify-between py-1 border-b border-dashed border-slate-200">
           <span class="text-slate-500 font-medium">Intake Cohort:</span>
-          <span id="rcpt-intake" class="font-semibold text-slate-800">January 2027 Intake</span>
+          <span id="rcpt-intake" class="font-semibold text-slate-800">—</span>
         </div>
         <div class="flex justify-between py-1 border-b border-dashed border-slate-200">
           <span class="text-slate-500 font-medium">Payment Method:</span>
@@ -346,15 +355,15 @@
         </div>
         <div class="flex justify-between py-1 border-b border-dashed border-slate-200">
           <span class="text-slate-500 font-medium">Previous Balance:</span>
-          <span id="rcpt-prev-bal" class="font-semibold text-slate-700">$52.00</span>
+          <span id="rcpt-prev-bal" class="font-semibold text-slate-700">$0.00</span>
         </div>
         <div class="flex justify-between py-2 bg-emerald-50 px-3 rounded-lg border border-emerald-200 my-2">
           <span class="text-emerald-900 font-bold text-sm">AMOUNT PAID:</span>
-          <span id="rcpt-amount" class="text-emerald-700 font-black text-base">$5.00</span>
+          <span id="rcpt-amount" class="text-emerald-700 font-black text-base">$0.00</span>
         </div>
         <div class="flex justify-between py-1 border-b border-dashed border-slate-200">
           <span class="text-slate-500 font-medium">Remaining Balance:</span>
-          <span id="rcpt-rem-bal" class="font-bold text-rose-600 text-sm">$47.00</span>
+          <span id="rcpt-rem-bal" class="font-bold text-rose-600 text-sm">$0.00</span>
         </div>
         <div class="flex justify-between py-1">
           <span class="text-slate-500 font-medium">Recorded By:</span>
@@ -365,7 +374,7 @@
       <div class="pt-4 border-t border-slate-200 text-center space-y-3">
         <p class="text-[10px] text-slate-400 italic">Thank you for studying at Tanaad College. This receipt is computer generated and valid without stamp.</p>
         <div class="flex gap-3 justify-center no-print">
-          <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow flex items-center gap-2">
+          <button onclick="printReceipt()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow flex items-center gap-2">
             <i class="fa-solid fa-print"></i> Print Receipt
           </button>
           <button onclick="closeReceiptModal()" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold">
@@ -375,6 +384,8 @@
       </div>
     </div>
   </div>
+
+  <div id="print-area" aria-hidden="true"></div>
 
   <!-- Application Logic -->
   <script src="/js/app.js"></script>

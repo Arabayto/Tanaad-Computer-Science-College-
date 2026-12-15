@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
@@ -25,191 +26,490 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet]
         public async Task<IActionResult> GetIntakes()
         {
-            // Ensure monthly batches exist for each year if not already seeded
-            if (!await _db.Intakes.AnyAsync(i => i.Code.StartsWith("BATCH-")))
-            {
-                await SeedMonthlyBatchesAsync(_db);
-            }
-
+            // Read-only: listing intakes must never seed or mutate data.
             var intakes = await _db.Intakes
-                .Include(i => i.Enrollments)
-                    .ThenInclude(e => e.Payments)
-                .Include(i => i.ClassSections)
+                .AsNoTracking()
                 .OrderByDescending(i => i.StartDate)
+                .ThenByDescending(i => i.Id)
+                .Select(i => new IntakeRow
+                {
+                    Id = i.Id,
+                    Code = i.Code,
+                    Name = i.Name,
+                    StartDate = i.StartDate,
+                    EndDate = i.EndDate,
+                    RegistrationOpen = i.RegistrationOpen,
+                    Notes = i.Notes,
+                    CreatedAt = i.CreatedAt
+                })
                 .ToListAsync();
 
-            var result = intakes.Select(i => new
-            {
-                i.Id,
-                i.Code,
-                i.Name,
-                Year = i.StartDate.Year,
-                Month = i.StartDate.Month,
-                i.StartDate,
-                i.EndDate,
-                i.RegistrationOpen,
-                i.Notes,
-                i.CreatedAt,
-                TotalStudentsEnrolled = i.Enrollments.Count,
-                ActiveStudents = i.Enrollments.Count(e => e.Status == "Active"),
-                TotalSectionsCount = i.ClassSections.Count,
-                TotalFeesExpected = i.Enrollments.Sum(e => e.TotalExpectedAmount),
-                TotalFeesCollected = i.Enrollments.SelectMany(e => e.Payments).Sum(p => p.Amount),
-                RemainingBalance = i.Enrollments.Sum(e => e.TotalExpectedAmount) - i.Enrollments.SelectMany(e => e.Payments).Sum(p => p.Amount)
-            });
+            if (intakes.Count == 0)
+                return Ok(new List<object>());
+
+            var intakeIds = intakes.Select(i => i.Id).ToList();
+            var enrollments = await LoadEnrollmentSummariesAsync(intakeIds);
+            var sectionCounts = await LoadSectionCountsAsync(intakeIds);
+
+            var result = intakes.Select(intake => MapIntake(
+                intake,
+                enrollments.TryGetValue(intake.Id, out var rows)
+                    ? rows
+                    : new List<EnrollmentSummaryRow>(),
+                sectionCounts.TryGetValue(intake.Id, out var count) ? count : 0,
+                null)).ToList();
 
             return Ok(result);
-        }
-
-        private static async Task SeedMonthlyBatchesAsync(TanaadDbContext db)
-        {
-            var months = new[]
-            {
-                "January", "February", "March", "April", "May", "June",
-                "July", "August", "September", "October", "November", "December"
-            };
-
-            var years = new[] { 2025, 2026, 2027 };
-            var now = DateTime.UtcNow;
-
-            foreach (var year in years)
-            {
-                for (int m = 1; m <= 12; m++)
-                {
-                    string monthName = months[m - 1];
-                    string code = $"BATCH-{year}-{m:D2}";
-                    string name = $"{monthName} {year} Batch";
-
-                    if (!await db.Intakes.AnyAsync(i => i.Code == code))
-                    {
-                        var start = new DateTime(year, m, 1, 0, 0, 0, DateTimeKind.Utc);
-                        var end = new DateTime(year, m, DateTime.DaysInMonth(year, m), 23, 59, 59, DateTimeKind.Utc);
-                        bool isOpen = (year == now.Year && m == now.Month) || (year == now.Year && m == now.Month + 1);
-
-                        db.Intakes.Add(new Intake
-                        {
-                            Code = code,
-                            Name = name,
-                            StartDate = start,
-                            EndDate = end,
-                            RegistrationOpen = isOpen,
-                            Notes = $"Monthly intake batch for {monthName} {year}",
-                            CreatedAt = DateTime.UtcNow
-                        });
-                    }
-                }
-            }
-
-            await db.SaveChangesAsync();
         }
 
         [HttpGet("{id}")]
         public async Task<IActionResult> GetIntakeById(int id)
         {
-            var i = await _db.Intakes
-                .Include(it => it.Enrollments)
-                    .ThenInclude(e => e.Student)
-                .Include(it => it.Enrollments)
-                    .ThenInclude(e => e.Course)
-                .Include(it => it.Enrollments)
-                    .ThenInclude(e => e.Payments)
-                .Include(it => it.ClassSections)
-                .FirstOrDefaultAsync(it => it.Id == id);
+            var intake = await BuildIntakeDtoAsync(id, includeStudents: true);
+            if (intake == null)
+                return NotFound(new { message = $"Intake #{id} not found." });
 
-            if (i == null) return NotFound(new { message = $"Intake #{id} not found." });
-
-            return Ok(new
-            {
-                i.Id,
-                i.Code,
-                i.Name,
-                i.StartDate,
-                i.EndDate,
-                i.RegistrationOpen,
-                i.Notes,
-                i.CreatedAt,
-                TotalStudents = i.Enrollments.Count,
-                TotalRevenueExpected = i.Enrollments.Sum(e => e.TotalExpectedAmount),
-                TotalRevenueCollected = i.Enrollments.SelectMany(e => e.Payments).Sum(p => p.Amount),
-                OutstandingBalance = i.Enrollments.Sum(e => e.TotalExpectedAmount) - i.Enrollments.SelectMany(e => e.Payments).Sum(p => p.Amount),
-                Students = i.Enrollments.Select(e => new
-                {
-                    e.StudentId,
-                    StudentCode = e.Student?.StudentId ?? "",
-                    StudentName = e.Student?.FullName ?? "",
-                    CourseName = e.Course?.Name ?? "",
-                    e.ScheduleType,
-                    e.TotalExpectedAmount,
-                    TotalPaid = e.Payments.Sum(p => p.Amount),
-                    Remaining = Math.Max(0, e.TotalExpectedAmount - e.Payments.Sum(p => p.Amount)),
-                    e.Status
-                }).ToList()
-            });
+            return Ok(intake);
         }
 
+        [Authorize(Roles = "Admin")]
         [HttpPost]
         public async Task<IActionResult> CreateIntake([FromBody] CreateIntakeRequest request)
         {
-            if (string.IsNullOrWhiteSpace(request.Name))
-                return BadRequest(new { message = "Intake name is required." });
+            if (request == null)
+                return BadRequest(new { message = "Intake details are required." });
 
-            string code = string.IsNullOrWhiteSpace(request.Code) 
-                ? $"INTAKE-{DateTime.UtcNow.Year}-{(await _db.Intakes.CountAsync() + 1):D2}" 
-                : request.Code.Trim();
+            var (input, error) = ValidateIntake(request, existing: null);
+            if (error != null || input == null)
+                return BadRequest(new { message = error ?? "Invalid intake details." });
 
-            if (await _db.Intakes.AnyAsync(i => i.Code.ToLower() == code.ToLower()))
+            var code = input.Code;
+            if (code.Length == 0)
             {
-                return BadRequest(new { message = $"Intake code '{code}' already exists." });
+                code = await GenerateIntakeCodeAsync(input.StartDate);
+            }
+            else if (await IntakeCodeExistsAsync(code, null))
+            {
+                return Conflict(new { message = $"Intake code '{code}' already exists." });
             }
 
             var intake = new Intake
             {
                 Code = code,
-                Name = request.Name.Trim(),
-                StartDate = request.StartDate == default ? DateTime.UtcNow : request.StartDate,
-                EndDate = request.EndDate == default ? DateTime.UtcNow.AddMonths(3) : request.EndDate,
-                RegistrationOpen = request.RegistrationOpen,
-                Notes = request.Notes ?? "",
+                Name = input.Name,
+                StartDate = input.StartDate,
+                EndDate = input.EndDate,
+                RegistrationOpen = input.RegistrationOpen,
+                Notes = input.Notes,
                 CreatedAt = DateTime.UtcNow
             };
 
             _db.Intakes.Add(intake);
-            await _db.SaveChangesAsync();
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                _db.ChangeTracker.Clear();
+                if (await IntakeCodeExistsAsync(code, null))
+                    return Conflict(new { message = $"Intake code '{code}' already exists." });
+                throw;
+            }
 
-            return CreatedAtAction(nameof(GetIntakeById), new { id = intake.Id }, intake);
+            var created = await BuildIntakeDtoAsync(intake.Id, includeStudents: true);
+            return CreatedAtAction(nameof(GetIntakeById), new { id = intake.Id }, created);
         }
 
+        [Authorize(Roles = "Admin")]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateIntake(int id, [FromBody] CreateIntakeRequest request)
         {
-            var intake = await _db.Intakes.FindAsync(id);
-            if (intake == null) return NotFound(new { message = $"Intake #{id} not found." });
+            if (request == null)
+                return BadRequest(new { message = "Intake details are required." });
 
-            intake.Name = request.Name.Trim();
-            intake.StartDate = request.StartDate;
-            intake.EndDate = request.EndDate;
-            intake.RegistrationOpen = request.RegistrationOpen;
-            intake.Notes = request.Notes ?? intake.Notes;
+            var intake = await _db.Intakes.FirstOrDefaultAsync(i => i.Id == id);
+            if (intake == null)
+                return NotFound(new { message = $"Intake #{id} not found." });
 
-            await _db.SaveChangesAsync();
-            return Ok(intake);
+            var (input, error) = ValidateIntake(request, intake);
+            if (error != null || input == null)
+                return BadRequest(new { message = error ?? "Invalid intake details." });
+
+            var code = input.Code.Length == 0 ? intake.Code : input.Code;
+            if (await IntakeCodeExistsAsync(code, id))
+                return Conflict(new { message = $"Intake code '{code}' already exists." });
+
+            intake.Code = code;
+            intake.Name = input.Name;
+            intake.StartDate = input.StartDate;
+            intake.EndDate = input.EndDate;
+            intake.RegistrationOpen = input.RegistrationOpen;
+            intake.Notes = input.Notes;
+
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                _db.ChangeTracker.Clear();
+                if (await IntakeCodeExistsAsync(code, id))
+                    return Conflict(new { message = $"Intake code '{code}' already exists." });
+                throw;
+            }
+
+            return Ok(await BuildIntakeDtoAsync(id, includeStudents: true));
         }
 
+        [Authorize(Roles = "Admin")]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteIntake(int id)
         {
-            var intake = await _db.Intakes.Include(i => i.Enrollments).FirstOrDefaultAsync(i => i.Id == id);
-            if (intake == null) return NotFound(new { message = $"Intake #{id} not found." });
+            var intake = await _db.Intakes.FirstOrDefaultAsync(i => i.Id == id);
+            if (intake == null)
+                return NotFound(new { message = $"Intake #{id} not found." });
 
-            if (intake.Enrollments.Any())
+            var blockers = new List<string>();
+            if (await _db.Enrollments.AnyAsync(e => e.IntakeId == id))
+                blockers.Add("enrollments");
+            if (await _db.ClassSections.AnyAsync(cs => cs.IntakeId == id))
+                blockers.Add("class sections");
+            if (await _db.Exams.AnyAsync(ex => ex.IntakeId == id))
+                blockers.Add("exams");
+            if (await _db.Certificates.AnyAsync(c => c.IntakeId == id))
+                blockers.Add("certificates");
+            if (await _db.FeeStructures.AnyAsync(f => f.IntakeId == id))
+                blockers.Add("fee structures");
+
+            if (blockers.Count > 0)
             {
-                return BadRequest(new { message = $"Cannot delete intake '{intake.Name}' because it has {intake.Enrollments.Count} enrolled student(s)." });
+                return Conflict(new
+                {
+                    message = $"Intake '{intake.Name}' cannot be deleted because it has {string.Join(", ", blockers)}."
+                });
             }
 
             _db.Intakes.Remove(intake);
-            await _db.SaveChangesAsync();
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                _db.ChangeTracker.Clear();
+                return Conflict(new
+                {
+                    message = $"Intake '{intake.Name}' cannot be deleted because related records exist."
+                });
+            }
+
             return Ok(new { message = $"Intake '{intake.Name}' deleted successfully." });
+        }
+
+        private async Task<object?> BuildIntakeDtoAsync(int id, bool includeStudents)
+        {
+            var intake = await _db.Intakes
+                .AsNoTracking()
+                .Where(i => i.Id == id)
+                .Select(i => new IntakeRow
+                {
+                    Id = i.Id,
+                    Code = i.Code,
+                    Name = i.Name,
+                    StartDate = i.StartDate,
+                    EndDate = i.EndDate,
+                    RegistrationOpen = i.RegistrationOpen,
+                    Notes = i.Notes,
+                    CreatedAt = i.CreatedAt
+                })
+                .FirstOrDefaultAsync();
+
+            if (intake == null) return null;
+
+            var enrollmentsByIntake = await LoadEnrollmentSummariesAsync(new List<int> { id });
+            var sectionCounts = await LoadSectionCountsAsync(new List<int> { id });
+            var enrollments = enrollmentsByIntake.TryGetValue(id, out var rows)
+                ? rows
+                : new List<EnrollmentSummaryRow>();
+
+            List<object>? students = null;
+            if (includeStudents)
+            {
+                var studentRows = await _db.Enrollments
+                    .AsNoTracking()
+                    .Where(e => e.IntakeId == id)
+                    .OrderBy(e => e.Student != null ? e.Student.FullName : "")
+                    .ThenBy(e => e.Id)
+                    .Select(e => new IntakeStudentRow
+                    {
+                        EnrollmentId = e.Id,
+                        StudentId = e.StudentId,
+                        StudentCode = e.Student != null ? e.Student.StudentId : "",
+                        StudentName = e.Student != null ? e.Student.FullName : "",
+                        CourseId = e.CourseId,
+                        CourseName = e.Course != null ? e.Course.Name : "",
+                        PrimarySectionId = e.PrimarySectionId,
+                        ScheduleType = e.ScheduleType,
+                        TotalExpectedAmount = e.TotalExpectedAmount,
+                        TotalPaid = e.Payments
+                            .Where(p => !p.IsVoided)
+                            .Sum(p => p.Amount),
+                        Status = e.Status
+                    })
+                    .ToListAsync();
+
+                students = studentRows.Select(row =>
+                {
+                    var remaining = Math.Max(0m, row.TotalExpectedAmount - row.TotalPaid);
+                    return (object)new
+                    {
+                        row.EnrollmentId,
+                        row.StudentId,
+                        row.StudentCode,
+                        row.StudentName,
+                        row.CourseId,
+                        row.CourseName,
+                        row.PrimarySectionId,
+                        row.ScheduleType,
+                        row.TotalExpectedAmount,
+                        row.TotalPaid,
+                        Remaining = remaining,
+                        RemainingBalance = remaining,
+                        PaymentStatus = PaymentStatus(row.TotalExpectedAmount, row.TotalPaid),
+                        row.Status
+                    };
+                }).ToList();
+            }
+
+            return MapIntake(
+                intake,
+                enrollments,
+                sectionCounts.TryGetValue(id, out var count) ? count : 0,
+                students);
+        }
+
+        private async Task<Dictionary<int, List<EnrollmentSummaryRow>>>
+            LoadEnrollmentSummariesAsync(List<int> intakeIds)
+        {
+            var rows = await _db.Enrollments
+                .AsNoTracking()
+                .Where(e => intakeIds.Contains(e.IntakeId))
+                .Select(e => new EnrollmentSummaryRow
+                {
+                    IntakeId = e.IntakeId,
+                    StudentId = e.StudentId,
+                    Status = e.Status,
+                    TotalExpectedAmount = e.TotalExpectedAmount,
+                    TotalPaid = e.Payments
+                        .Where(p => !p.IsVoided)
+                        .Sum(p => p.Amount)
+                })
+                .ToListAsync();
+
+            return rows
+                .GroupBy(r => r.IntakeId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+        }
+
+        private async Task<Dictionary<int, int>> LoadSectionCountsAsync(List<int> intakeIds)
+        {
+            var rows = await _db.ClassSections
+                .AsNoTracking()
+                .Where(cs => intakeIds.Contains(cs.IntakeId))
+                .GroupBy(cs => cs.IntakeId)
+                .Select(g => new { IntakeId = g.Key, Count = g.Count() })
+                .ToListAsync();
+
+            return rows.ToDictionary(r => r.IntakeId, r => r.Count);
+        }
+
+        private async Task<bool> IntakeCodeExistsAsync(string code, int? excludeId)
+        {
+            var normalized = code.Trim().ToLower();
+            return await _db.Intakes.AsNoTracking().AnyAsync(i =>
+                (!excludeId.HasValue || i.Id != excludeId.Value) &&
+                i.Code.ToLower() == normalized);
+        }
+
+        private async Task<string> GenerateIntakeCodeAsync(DateTime startDate)
+        {
+            var baseCode = $"INTAKE-{startDate.Year}-{startDate.Month:D2}";
+            var candidate = baseCode;
+            var suffix = 2;
+            while (await IntakeCodeExistsAsync(candidate, null))
+            {
+                candidate = $"{baseCode}-{suffix}";
+                suffix++;
+            }
+
+            return candidate;
+        }
+
+        private static (ValidatedIntakeInput? Input, string? Error) ValidateIntake(
+            CreateIntakeRequest request,
+            Intake? existing)
+        {
+            var name = (request.Name ?? "").Trim();
+            if (name.Length == 0)
+                return (null, "Intake name is required.");
+            if (name.Length > 100)
+                return (null, "Intake name must be 100 characters or fewer.");
+
+            var code = (request.Code ?? "").Trim();
+            if (code.Length > 40)
+                return (null, "Intake code must be 40 characters or fewer.");
+
+            var startDate = request.StartDate;
+            var endDate = request.EndDate;
+
+            if (existing == null)
+            {
+                if (startDate == default)
+                    startDate = DateTime.UtcNow.Date;
+                if (endDate == default)
+                    endDate = startDate.AddMonths(3);
+            }
+            else
+            {
+                if (startDate == default)
+                    startDate = existing.StartDate;
+                if (endDate == default)
+                    endDate = existing.EndDate;
+            }
+
+            if (endDate.Date < startDate.Date)
+                return (null, "Intake end date cannot be before its start date.");
+
+            return (new ValidatedIntakeInput(
+                code,
+                name,
+                startDate,
+                endDate,
+                request.RegistrationOpen,
+                (request.Notes ?? "").Trim()), null);
+        }
+
+        private static string PaymentStatus(decimal expected, decimal paid)
+        {
+            if (expected <= 0m)
+                return paid > 0m ? "Paid" : "Unpaid";
+            if (paid >= expected)
+                return "Paid";
+            return paid > 0m ? "Partial" : "Unpaid";
+        }
+
+        private static object MapIntake(
+            IntakeRow intake,
+            List<EnrollmentSummaryRow> enrollments,
+            int totalSectionsCount,
+            List<object>? students)
+        {
+            var totalExpected = enrollments.Sum(e => e.TotalExpectedAmount);
+            var totalCollected = enrollments.Sum(e => e.TotalPaid);
+            var remaining = Math.Max(0m, totalExpected - totalCollected);
+            var totalStudentsEnrolled = enrollments
+                .Select(e => e.StudentId)
+                .Distinct()
+                .Count();
+            var activeStudents = enrollments
+                .Where(e => string.Equals(e.Status, "Active", StringComparison.OrdinalIgnoreCase))
+                .Select(e => e.StudentId)
+                .Distinct()
+                .Count();
+
+            if (students == null)
+            {
+                return new
+                {
+                    intake.Id,
+                    intake.Code,
+                    intake.Name,
+                    Year = intake.StartDate.Year,
+                    Month = intake.StartDate.Month,
+                    intake.StartDate,
+                    intake.EndDate,
+                    intake.RegistrationOpen,
+                    intake.Notes,
+                    intake.CreatedAt,
+                    TotalStudentsEnrolled = totalStudentsEnrolled,
+                    ActiveStudents = activeStudents,
+                    TotalSectionsCount = totalSectionsCount,
+                    TotalFeesExpected = totalExpected,
+                    TotalFeesCollected = totalCollected,
+                    RemainingBalance = remaining
+                };
+            }
+
+            return new
+            {
+                intake.Id,
+                intake.Code,
+                intake.Name,
+                Year = intake.StartDate.Year,
+                Month = intake.StartDate.Month,
+                intake.StartDate,
+                intake.EndDate,
+                intake.RegistrationOpen,
+                intake.Notes,
+                intake.CreatedAt,
+                TotalStudentsEnrolled = totalStudentsEnrolled,
+                ActiveStudents = activeStudents,
+                TotalSectionsCount = totalSectionsCount,
+                TotalFeesExpected = totalExpected,
+                TotalFeesCollected = totalCollected,
+                RemainingBalance = remaining,
+                // Backwards-compatible aliases used by the previous detail shape.
+                TotalStudents = totalStudentsEnrolled,
+                TotalRevenueExpected = totalExpected,
+                TotalRevenueCollected = totalCollected,
+                OutstandingBalance = remaining,
+                Students = students
+            };
+        }
+
+        private sealed record ValidatedIntakeInput(
+            string Code,
+            string Name,
+            DateTime StartDate,
+            DateTime EndDate,
+            bool RegistrationOpen,
+            string Notes);
+
+        private sealed class IntakeRow
+        {
+            public int Id { get; set; }
+            public string Code { get; set; } = "";
+            public string Name { get; set; } = "";
+            public DateTime StartDate { get; set; }
+            public DateTime EndDate { get; set; }
+            public bool RegistrationOpen { get; set; }
+            public string Notes { get; set; } = "";
+            public DateTime CreatedAt { get; set; }
+        }
+
+        private sealed class EnrollmentSummaryRow
+        {
+            public int IntakeId { get; set; }
+            public int StudentId { get; set; }
+            public string Status { get; set; } = "";
+            public decimal TotalExpectedAmount { get; set; }
+            public decimal TotalPaid { get; set; }
+        }
+
+        private sealed class IntakeStudentRow
+        {
+            public int EnrollmentId { get; set; }
+            public int StudentId { get; set; }
+            public string StudentCode { get; set; } = "";
+            public string StudentName { get; set; } = "";
+            public int CourseId { get; set; }
+            public string CourseName { get; set; } = "";
+            public int? PrimarySectionId { get; set; }
+            public string ScheduleType { get; set; } = "";
+            public decimal TotalExpectedAmount { get; set; }
+            public decimal TotalPaid { get; set; }
+            public string Status { get; set; } = "";
         }
     }
 }
-

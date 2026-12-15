@@ -1,4 +1,7 @@
+using System;
+using System.Linq;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using TanaadCollege.Api.Models;
 
 namespace TanaadCollege.Api.Data
@@ -60,6 +63,46 @@ namespace TanaadCollege.Api.Data
                 .HasIndex(u => u.Email)
                 .IsUnique();
 
+            modelBuilder.Entity<Role>().HasIndex(r => r.Name).IsUnique();
+            modelBuilder.Entity<CourseCategory>().HasIndex(c => c.Code).IsUnique();
+            modelBuilder.Entity<Course>().HasIndex(c => c.Code).IsUnique();
+            modelBuilder.Entity<Room>().HasIndex(r => r.Name).IsUnique();
+            modelBuilder.Entity<GradeScale>().HasIndex(g => g.Grade).IsUnique();
+            modelBuilder.Entity<EnrollmentSection>()
+                .HasIndex(es => new { es.EnrollmentId, es.ClassSectionId }).IsUnique();
+            modelBuilder.Entity<ExamResult>()
+                .HasIndex(r => new { r.ExamId, r.StudentId, r.EnrollmentId }).IsUnique();
+            modelBuilder.Entity<Certificate>()
+                .HasIndex(c => c.EnrollmentId).IsUnique()
+                .HasFilter("\"IsRevoked\" = false");
+            modelBuilder.Entity<ClassSchedule>()
+                .HasIndex(s => new { s.ClassSectionId, s.DayOfWeek, s.TimeSlotId }).IsUnique();
+            modelBuilder.Entity<Payment>()
+                .HasIndex(p => p.IdempotencyKey).IsUnique()
+                .HasFilter("\"IdempotencyKey\" IS NOT NULL");
+
+            // All timestamps are stored in UTC. Date-only values from the
+            // browser arrive with DateTimeKind.Unspecified; treat those as UTC
+            // instead of letting Npgsql reject them for timestamptz columns.
+            var utcConverter = new ValueConverter<DateTime, DateTime>(
+                v => v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+                v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+            var nullableUtcConverter = new ValueConverter<DateTime?, DateTime?>(
+                v => v.HasValue
+                    ? (v.Value.Kind == DateTimeKind.Local ? v.Value.ToUniversalTime() : DateTime.SpecifyKind(v.Value, DateTimeKind.Utc))
+                    : null,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+            foreach (var entityType in modelBuilder.Model.GetEntityTypes())
+            {
+                foreach (var property in entityType.GetProperties())
+                {
+                    if (property.ClrType == typeof(DateTime))
+                        property.SetValueConverter(utcConverter);
+                    else if (property.ClrType == typeof(DateTime?))
+                        property.SetValueConverter(nullableUtcConverter);
+                }
+            }
+
             // Decimal Precisions
             modelBuilder.Entity<Course>()
                 .Property(c => c.DefaultFee)
@@ -84,6 +127,9 @@ namespace TanaadCollege.Api.Data
             modelBuilder.Entity<Payment>()
                 .Property(p => p.Amount)
                 .HasPrecision(10, 2);
+
+            modelBuilder.Entity<Payment>().Property(p => p.PreviousBalance).HasPrecision(10, 2);
+            modelBuilder.Entity<Payment>().Property(p => p.RemainingBalance).HasPrecision(10, 2);
 
             modelBuilder.Entity<FeeStructureItem>()
                 .Property(f => f.Amount)
@@ -120,6 +166,20 @@ namespace TanaadCollege.Api.Data
             modelBuilder.Entity<GradeScale>()
                 .Property(g => g.GradePoint)
                 .HasPrecision(4, 2);
+
+            // Protect historical relationships: never cascade-delete college
+            // records. Only pure join/child rows may cascade with their parent.
+            foreach (var relationship in modelBuilder.Model.GetEntityTypes()
+                         .SelectMany(e => e.GetForeignKeys()))
+            {
+                var dependent = relationship.DeclaringEntityType.ClrType;
+                if (dependent != typeof(EnrollmentSection) &&
+                    dependent != typeof(FeeStructureItem) &&
+                    dependent != typeof(ClassSchedule))
+                {
+                    relationship.DeleteBehavior = DeleteBehavior.Restrict;
+                }
+            }
 
             // Protect Historical Relationships (Restrict cascading delete)
             modelBuilder.Entity<Enrollment>()

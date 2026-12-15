@@ -19,9 +19,12 @@ namespace TanaadCollege.Tests
 
         public CollegeManagementSystemTests()
         {
-            _dbName = "TanaadTestDb_" + Guid.NewGuid().ToString("N");
+            Environment.SetEnvironmentVariable("ADMIN_INITIAL_PASSWORD", "TestAdminPassword123!");
+            Environment.SetEnvironmentVariable("STAFF_INITIAL_PASSWORD", "TestStaffPassword123!");
+            _dbName = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+                "TanaadTestDb_" + Guid.NewGuid().ToString("N") + ".db");
             var options = new DbContextOptionsBuilder<TanaadDbContext>()
-                .UseSqlite($"Data Source={_dbName}.db")
+                .UseSqlite($"Data Source={_dbName}")
                 .Options;
 
             _db = new TanaadDbContext(options);
@@ -34,8 +37,9 @@ namespace TanaadCollege.Tests
 
         public void Dispose()
         {
-            _db.Database.EnsureDeleted();
             _db.Dispose();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { System.IO.File.Delete(_dbName); } catch { }
         }
 
         [Fact]
@@ -59,7 +63,7 @@ namespace TanaadCollege.Tests
             Assert.True(intakeJan.Id > 0);
             var savedIntake = await _db.Intakes.FindAsync(intakeJan.Id);
             Assert.NotNull(savedIntake);
-            Assert.Equal("January 2027 Intake", savedIntake.Name);
+            Assert.Equal("January 2027 Intake", savedIntake!.Name);
 
             // =========================================================================
             // 2. Create Diploma ICT
@@ -233,7 +237,7 @@ namespace TanaadCollege.Tests
             // =========================================================================
             // 12 & 13. Assign the same instructor (Teacher Ahmed) to two classes at 08:00 AM -> REJECT!
             // =========================================================================
-            var instructorConflict = await _conflictService.CheckScheduleConflictsAsync(secMultimedia.Id, "Saturday", slot8to9.Id, room3.Id, teacherAhmed.Id);
+            var instructorConflict = await _conflictService.CheckScheduleConflictsAsync(secMultimedia.Id, "Saturday", slot8to9.Id, room3.Id, teacherAhmed.Id, schedMulti.Id);
             Assert.True(instructorConflict.HasConflict);
             Assert.Equal("Instructor", instructorConflict.ConflictType);
             Assert.Contains("Teacher Ahmed Ali", instructorConflict.Message);

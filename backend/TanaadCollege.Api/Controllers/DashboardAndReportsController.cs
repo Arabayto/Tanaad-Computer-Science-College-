@@ -1,10 +1,12 @@
-using Microsoft.AspNetCore.Authorization;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TanaadCollege.Api.Data;
+using TanaadCollege.Api.Models;
 
 namespace TanaadCollege.Api.Controllers
 {
@@ -21,158 +23,187 @@ namespace TanaadCollege.Api.Controllers
         }
 
         [HttpGet]
-        [HttpGet]
         public async Task<IActionResult> GetDashboard()
         {
-            try
-            {
-                var now = DateTime.UtcNow;
-                var today = DateTime.SpecifyKind(DateTime.UtcNow.Date, DateTimeKind.Utc);
-                var startOfMonth = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+            // The college runs on Somalia time (UTC+3, no DST). "Today" and
+            // "this month" are Somalia calendar periods, converted to UTC
+            // ranges for querying the UTC-stored timestamps. No try/catch
+            // fallback: real errors must surface as 500s, not fake zeros.
+            var nowUtc = DateTime.UtcNow;
+            var somaliaNow = nowUtc.AddHours(3);
+            var todayStartUtc = DateTime.SpecifyKind(somaliaNow.Date.AddHours(-3), DateTimeKind.Utc);
+            var tomorrowStartUtc = todayStartUtc.AddDays(1);
+            var monthStartUtc = DateTime.SpecifyKind(
+                new DateTime(somaliaNow.Year, somaliaNow.Month, 1).AddHours(-3), DateTimeKind.Utc);
+            var nextMonthStartUtc = monthStartUtc.AddMonths(1);
 
-                int totalStudents = await _db.Students.CountAsync();
-                int activeStudents = await _db.Students.CountAsync(s => s.Status == "Active");
-                int activeEnrollments = await _db.Enrollments.CountAsync(e => e.Status == "Active");
+            int totalStudents = await _db.Students.CountAsync();
+            int activeStudents = await _db.Students.CountAsync(s => s.Status == "Active");
+            int activeEnrollments = await _db.Enrollments.CountAsync(e => e.Status == "Active");
 
-                var currentIntake = await _db.Intakes
-                    .Where(i => i.RegistrationOpen)
-                    .OrderByDescending(i => i.StartDate)
+            // Current intake: the registration-open intake covering now,
+            // otherwise the nearest upcoming one starting within a month.
+            var currentIntake = await _db.Intakes
+                .Where(i => i.RegistrationOpen && i.StartDate <= nowUtc && i.EndDate >= nowUtc)
+                .OrderByDescending(i => i.StartDate)
+                .Select(i => new { i.Id, i.Code, i.Name, i.StartDate, i.EndDate })
+                .FirstOrDefaultAsync()
+                ?? await _db.Intakes
+                    .Where(i => i.RegistrationOpen
+                                && i.StartDate > nowUtc
+                                && i.StartDate <= nowUtc.AddMonths(1))
+                    .OrderBy(i => i.StartDate)
                     .Select(i => new { i.Id, i.Code, i.Name, i.StartDate, i.EndDate })
                     .FirstOrDefaultAsync();
 
-                int newRegistrationsThisMonth = await _db.Students
-                    .CountAsync(s => s.RegistrationDate >= startOfMonth);
+            int newRegistrationsThisMonth = await _db.Students
+                .CountAsync(s => s.RegistrationDate >= monthStartUtc
+                                 && s.RegistrationDate < nextMonthStartUtc);
 
-                decimal todaysPayments = await _db.Payments
-                    .Where(p => p.PaymentDate >= today)
-                    .SumAsync(p => (decimal?)p.Amount) ?? 0;
+            // Voided payments never count toward revenue.
+            decimal todaysPayments = await _db.Payments
+                .Where(p => !p.IsVoided
+                            && p.PaymentDate >= todayStartUtc
+                            && p.PaymentDate < tomorrowStartUtc)
+                .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
-                decimal monthlyRevenue = await _db.Payments
-                    .Where(p => p.PaymentDate >= startOfMonth)
-                    .SumAsync(p => (decimal?)p.Amount) ?? 0;
+            decimal monthlyRevenue = await _db.Payments
+                .Where(p => !p.IsVoided
+                            && p.PaymentDate >= monthStartUtc
+                            && p.PaymentDate < nextMonthStartUtc)
+                .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
-                decimal totalFeesExpected = await _db.Enrollments
-                    .SumAsync(e => (decimal?)e.TotalExpectedAmount) ?? 0;
+            decimal totalFeesExpected = await _db.Enrollments
+                .SumAsync(e => (decimal?)e.TotalExpectedAmount) ?? 0m;
 
-                decimal totalAllTimePayments = await _db.Payments
-                    .SumAsync(p => (decimal?)p.Amount) ?? 0;
+            decimal totalAllTimePayments = await _db.Payments
+                .Where(p => !p.IsVoided)
+                .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
-                decimal outstandingBalance = Math.Max(0, totalFeesExpected - totalAllTimePayments);
-
-                int activeCourses = await _db.Courses.CountAsync(c => c.IsActive);
-                int upcomingExams = await _db.Exams.CountAsync(e => e.ExamDate >= today);
-
-                // Today's classes - evaluate day of week in memory to avoid EF translation quirks
-                string dayOfWeek = now.DayOfWeek.ToString().ToLower();
-                var allSchedules = await _db.ClassSchedules
-                    .Include(s => s.ClassSection)
-                        .ThenInclude(cs => cs!.Course)
-                    .Include(s => s.ClassSection)
-                        .ThenInclude(cs => cs!.Module)
-                    .Include(s => s.TimeSlot)
-                    .Include(s => s.Room)
-                    .Include(s => s.Instructor)
-                    .ToListAsync();
-
-                var todaysClasses = allSchedules
-                    .Where(s => (s.DayOfWeek ?? "").Trim().ToLower() == dayOfWeek)
-                    .OrderBy(s => s.TimeSlot != null ? s.TimeSlot.StartTime : TimeSpan.Zero)
-                    .Select(s => new
-                    {
-                        s.Id,
-                        CourseName = s.ClassSection?.Course?.Name ?? "",
-                        ModuleName = s.ClassSection?.Module?.Name ?? "",
-                        SectionName = s.ClassSection?.SectionName ?? "",
-                        TimeSlot = s.TimeSlot?.Name ?? "",
-                        Room = s.Room?.Name ?? s.ClassSection?.Room?.Name ?? "Room",
-                        Instructor = s.Instructor?.Name ?? s.ClassSection?.Instructor?.Name ?? "Instructor"
-                    })
-                    .ToList();
-
-                var recentPayments = await _db.Payments
-                    .Include(p => p.Student)
-                    .Include(p => p.Enrollment)
-                        .ThenInclude(e => e!.Course)
-                    .OrderByDescending(p => p.PaymentDate)
-                    .Take(5)
-                    .Select(p => new
-                    {
-                        p.ReceiptNumber,
-                        StudentName = p.Student != null ? p.Student.FullName : "",
-                        CourseName = p.Enrollment != null && p.Enrollment.Course != null ? p.Enrollment.Course.Name : "",
-                        p.Amount,
-                        p.PaymentDate,
-                        p.PaymentMethod
-                    })
-                    .ToListAsync();
-
-                var recentRegistrations = await _db.Students
-                    .OrderByDescending(s => s.RegistrationDate)
-                    .Take(5)
-                    .Select(s => new
-                    {
-                        s.StudentId,
-                        s.FullName,
-                        s.Phone,
-                        s.RegistrationDate,
-                        s.Status
-                    })
-                    .ToListAsync();
-
-                var statsObj = new
+            // Outstanding is clamped per enrollment: an overpaid/settled
+            // enrollment can never mask another student's balance.
+            var enrollmentBalances = await _db.Enrollments
+                .Select(e => new
                 {
-                    TotalStudents = totalStudents,
-                    ActiveStudents = activeStudents,
-                    ActiveEnrollments = activeEnrollments,
-                    NewRegistrationsThisMonth = newRegistrationsThisMonth,
-                    TodaysPayments = todaysPayments,
-                    MonthlyRevenue = monthlyRevenue,
-                    TotalFeesExpected = totalFeesExpected,
-                    TotalAllTimePayments = totalAllTimePayments,
-                    OutstandingBalance = outstandingBalance,
-                    ActiveCourses = activeCourses,
-                    UpcomingExams = upcomingExams,
-                    CurrentIntake = currentIntake
-                };
+                    e.TotalExpectedAmount,
+                    Paid = e.Payments.Where(p => !p.IsVoided).Sum(p => (decimal?)p.Amount) ?? 0m
+                })
+                .ToListAsync();
+            decimal outstandingBalance = enrollmentBalances
+                .Sum(e => Math.Max(0m, e.TotalExpectedAmount - e.Paid));
 
-                return Ok(new
+            int activeCourses = await _db.Courses.CountAsync(c => c.IsActive);
+            int upcomingExams = await _db.Exams.CountAsync(e => e.ExamDate >= todayStartUtc);
+
+            string dayOfWeek = somaliaNow.DayOfWeek.ToString();
+            var schedules = await _db.ClassSchedules
+                .Include(s => s.ClassSection)
+                    .ThenInclude(cs => cs!.Course)
+                .Include(s => s.ClassSection)
+                    .ThenInclude(cs => cs!.Module)
+                .Include(s => s.ClassSection)
+                    .ThenInclude(cs => cs!.Room)
+                .Include(s => s.ClassSection)
+                    .ThenInclude(cs => cs!.Instructor)
+                .Include(s => s.TimeSlot)
+                .Include(s => s.Room)
+                .Include(s => s.Instructor)
+                .ToListAsync();
+
+            var todaysClasses = schedules
+                .Where(s => string.Equals((s.DayOfWeek ?? string.Empty).Trim(), dayOfWeek,
+                    StringComparison.OrdinalIgnoreCase))
+                .OrderBy(s => s.TimeSlot != null ? s.TimeSlot.StartTime : TimeSpan.Zero)
+                .Select(s => new
                 {
-                    TotalStudents = totalStudents,
-                    ActiveStudents = activeStudents,
-                    ActiveEnrollments = activeEnrollments,
-                    MonthlyRevenue = monthlyRevenue,
-                    OutstandingBalance = outstandingBalance,
-                    Stats = statsObj,
-                    TodaysClasses = todaysClasses,
-                    RecentPayments = recentPayments,
-                    RecentRegistrations = recentRegistrations
-                });
-            }
-            catch (Exception ex)
+                    s.Id,
+                    s.ClassSectionId,
+                    CourseId = s.ClassSection?.CourseId ?? 0,
+                    CourseName = s.ClassSection?.Course?.Name ?? string.Empty,
+                    ModuleName = s.ClassSection?.Module?.Name ?? string.Empty,
+                    SectionName = s.ClassSection?.SectionName ?? string.Empty,
+                    DayOfWeek = s.DayOfWeek,
+                    TimeSlot = s.TimeSlot?.Name ?? string.Empty,
+                    StartTime = s.TimeSlot != null ? s.TimeSlot.StartTime.ToString(@"hh\:mm") : string.Empty,
+                    EndTime = s.TimeSlot != null ? s.TimeSlot.EndTime.ToString(@"hh\:mm") : string.Empty,
+                    // Effective room/instructor: schedule override wins,
+                    // otherwise the section's assignment.
+                    RoomId = s.RoomId ?? s.ClassSection?.RoomId,
+                    Room = s.Room?.Name ?? s.ClassSection?.Room?.Name ?? string.Empty,
+                    InstructorId = s.InstructorId ?? s.ClassSection?.InstructorId,
+                    Instructor = s.Instructor?.Name ?? s.ClassSection?.Instructor?.Name ?? string.Empty
+                })
+                .ToList();
+
+            var recentPayments = await _db.Payments
+                .Include(p => p.Student)
+                .Include(p => p.Enrollment)
+                    .ThenInclude(e => e!.Course)
+                .Where(p => !p.IsVoided)
+                .OrderByDescending(p => p.PaymentDate)
+                .ThenByDescending(p => p.Id)
+                .Take(5)
+                .Select(p => new
+                {
+                    p.Id,
+                    p.ReceiptNumber,
+                    p.StudentId,
+                    StudentCode = p.Student != null ? p.Student.StudentId : string.Empty,
+                    StudentName = p.Student != null ? p.Student.FullName : string.Empty,
+                    p.EnrollmentId,
+                    CourseName = p.Enrollment != null && p.Enrollment.Course != null
+                        ? p.Enrollment.Course.Name : string.Empty,
+                    p.Amount,
+                    p.PaymentDate,
+                    p.PaymentMethod
+                })
+                .ToListAsync();
+
+            var recentRegistrations = await _db.Students
+                .OrderByDescending(s => s.RegistrationDate)
+                .ThenByDescending(s => s.Id)
+                .Take(5)
+                .Select(s => new
+                {
+                    s.Id,
+                    s.StudentId,
+                    StudentCode = s.StudentId,
+                    s.FullName,
+                    s.Phone,
+                    s.RegistrationDate,
+                    s.Status
+                })
+                .ToListAsync();
+
+            var stats = new
             {
-                // Never return 500 to frontend; return safe fallbacks
-                int safeStudentCount = await _db.Students.CountAsync().ConfigureAwait(false);
-                return Ok(new
-                {
-                    TotalStudents = safeStudentCount,
-                    ActiveStudents = safeStudentCount,
-                    ActiveEnrollments = 0,
-                    MonthlyRevenue = 0m,
-                    OutstandingBalance = 0m,
-                    Stats = new
-                    {
-                        TotalStudents = safeStudentCount,
-                        ActiveStudents = safeStudentCount,
-                        ActiveEnrollments = 0,
-                        MonthlyRevenue = 0m,
-                        OutstandingBalance = 0m
-                    },
-                    TodaysClasses = new object[0],
-                    RecentPayments = new object[0],
-                    RecentRegistrations = new object[0],
-                    ErrorNotice = ex.Message
-                });
-            }
+                TotalStudents = totalStudents,
+                ActiveStudents = activeStudents,
+                ActiveEnrollments = activeEnrollments,
+                NewRegistrationsThisMonth = newRegistrationsThisMonth,
+                TodaysPayments = todaysPayments,
+                MonthlyRevenue = monthlyRevenue,
+                TotalFeesExpected = totalFeesExpected,
+                TotalAllTimePayments = totalAllTimePayments,
+                OutstandingBalance = outstandingBalance,
+                ActiveCourses = activeCourses,
+                UpcomingExams = upcomingExams,
+                CurrentIntake = currentIntake
+            };
+
+            return Ok(new
+            {
+                TotalStudents = totalStudents,
+                ActiveStudents = activeStudents,
+                ActiveEnrollments = activeEnrollments,
+                MonthlyRevenue = monthlyRevenue,
+                OutstandingBalance = outstandingBalance,
+                CurrentIntake = currentIntake,
+                Stats = stats,
+                TodaysClasses = todaysClasses,
+                RecentPayments = recentPayments,
+                RecentRegistrations = recentRegistrations
+            });
         }
     }
 
@@ -202,10 +233,11 @@ namespace TanaadCollege.Api.Controllers
                 i.Id,
                 i.Code,
                 i.Name,
-                StudentsCount = i.Enrollments.Count,
+                StudentsCount = i.Enrollments.Select(e => e.StudentId).Distinct().Count(),
+                EnrollmentsCount = i.Enrollments.Count,
                 TotalExpected = i.Enrollments.Sum(e => e.TotalExpectedAmount),
-                TotalCollected = i.Enrollments.SelectMany(e => e.Payments).Sum(p => p.Amount),
-                Outstanding = i.Enrollments.Sum(e => e.TotalExpectedAmount) - i.Enrollments.SelectMany(e => e.Payments).Sum(p => p.Amount)
+                TotalCollected = Collected(i.Enrollments),
+                Outstanding = Outstanding(i.Enrollments)
             });
 
             return Ok(report);
@@ -218,17 +250,121 @@ namespace TanaadCollege.Api.Controllers
                 .Include(c => c.Category)
                 .Include(c => c.Enrollments)
                     .ThenInclude(e => e.Payments)
+                .OrderBy(c => c.Name)
                 .ToListAsync();
 
             var report = courses.Select(c => new
             {
                 c.Id,
                 c.Name,
-                Category = c.Category?.Name ?? "",
+                Category = c.Category?.Name ?? string.Empty,
+                StudentsCount = c.Enrollments.Select(e => e.StudentId).Distinct().Count(),
                 EnrollmentsCount = c.Enrollments.Count,
                 TotalExpected = c.Enrollments.Sum(e => e.TotalExpectedAmount),
-                TotalCollected = c.Enrollments.SelectMany(e => e.Payments).Sum(p => p.Amount),
-                Outstanding = c.Enrollments.Sum(e => e.TotalExpectedAmount) - c.Enrollments.SelectMany(e => e.Payments).Sum(p => p.Amount)
+                TotalCollected = Collected(c.Enrollments),
+                Outstanding = Outstanding(c.Enrollments)
+            });
+
+            return Ok(report);
+        }
+
+        [HttpGet("student-balances")]
+        public async Task<IActionResult> GetStudentBalances(
+            [FromQuery] int? intakeId,
+            [FromQuery] int? courseId)
+        {
+            var query = _db.Enrollments
+                .Include(e => e.Student)
+                .Include(e => e.Course)
+                .Include(e => e.Intake)
+                .Include(e => e.Payments)
+                .AsQueryable();
+
+            if (intakeId.HasValue) query = query.Where(e => e.IntakeId == intakeId.Value);
+            if (courseId.HasValue) query = query.Where(e => e.CourseId == courseId.Value);
+
+            var enrollments = await query.ToListAsync();
+
+            var report = enrollments
+                .Select(e =>
+                {
+                    decimal paid = e.Payments.Where(p => !p.IsVoided).Sum(p => p.Amount);
+                    decimal remaining = Math.Max(0m, e.TotalExpectedAmount - paid);
+                    return new
+                    {
+                        EnrollmentId = e.Id,
+                        e.StudentId,
+                        StudentCode = e.Student?.StudentId ?? string.Empty,
+                        StudentName = e.Student?.FullName ?? string.Empty,
+                        e.CourseId,
+                        CourseName = e.Course?.Name ?? string.Empty,
+                        e.IntakeId,
+                        IntakeName = e.Intake?.Name ?? string.Empty,
+                        TotalExpected = e.TotalExpectedAmount,
+                        TotalPaid = paid,
+                        RemainingBalance = remaining,
+                        Status = e.Status,
+                        PaymentStatus = remaining <= 0 ? "Paid" : paid > 0 ? "Partial" : "Unpaid"
+                    };
+                })
+                .Where(r => r.RemainingBalance > 0)
+                .OrderByDescending(r => r.RemainingBalance)
+                .ThenBy(r => r.StudentName)
+                .ToList();
+
+            return Ok(report);
+        }
+
+        [HttpGet("exam-performance")]
+        public async Task<IActionResult> GetExamPerformance(
+            [FromQuery] int? courseId,
+            [FromQuery] int? intakeId)
+        {
+            var query = _db.Exams
+                .Include(e => e.Course)
+                .Include(e => e.Module)
+                .Include(e => e.Intake)
+                .Include(e => e.Results)
+                .AsQueryable();
+
+            if (courseId.HasValue) query = query.Where(e => e.CourseId == courseId.Value);
+            if (intakeId.HasValue) query = query.Where(e => e.IntakeId == intakeId.Value);
+
+            var exams = await query
+                .OrderByDescending(e => e.ExamDate)
+                .ThenByDescending(e => e.Id)
+                .ToListAsync();
+
+            var report = exams.Select(e =>
+            {
+                int candidates = e.Results.Count;
+                int passed = e.Results.Count(r => r.IsPass);
+                return new
+                {
+                    ExamId = e.Id,
+                    e.Title,
+                    e.CourseId,
+                    CourseName = e.Course?.Name ?? string.Empty,
+                    e.ModuleId,
+                    ModuleName = e.Module?.Name ?? string.Empty,
+                    e.IntakeId,
+                    IntakeName = e.Intake?.Name ?? string.Empty,
+                    e.ExamDate,
+                    e.MaxMarks,
+                    e.PassMarks,
+                    Candidates = candidates,
+                    Passed = passed,
+                    Failed = candidates - passed,
+                    AverageMarks = candidates > 0
+                        ? Math.Round(e.Results.Average(r => r.MarksObtained), 2, MidpointRounding.AwayFromZero)
+                        : 0m,
+                    AveragePercentage = candidates > 0
+                        ? Math.Round(e.Results.Average(r => r.Percentage), 2, MidpointRounding.AwayFromZero)
+                        : 0m,
+                    PassRate = candidates > 0
+                        ? Math.Round((decimal)passed / candidates * 100m, 2, MidpointRounding.AwayFromZero)
+                        : 0m
+                };
             });
 
             return Ok(report);
@@ -237,23 +373,45 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("room-utilization")]
         public async Task<IActionResult> GetRoomUtilization()
         {
-            var rooms = await _db.Rooms
-                .Include(r => r.ClassSchedules)
-                    .ThenInclude(s => s.TimeSlot)
-                .ToListAsync();
+            var rooms = await _db.Rooms.OrderBy(r => r.Name).ToListAsync();
+            var schedules = await LoadSchedulesAsync();
 
-            var report = rooms.Select(r => new
+            // Effective room: schedule override wins over the section's room.
+            var byRoom = schedules
+                .Where(s => EffectiveRoomId(s).HasValue)
+                .GroupBy(s => EffectiveRoomId(s)!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var report = rooms.Select(r =>
             {
-                r.Id,
-                r.Name,
-                r.Capacity,
-                r.Status,
-                WeeklyHours = r.ClassSchedules.Count, // Each session is 1 hour
-                ScheduledClasses = r.ClassSchedules.Select(s => new
+                var roomSchedules = byRoom.TryGetValue(r.Id, out var found)
+                    ? found
+                    : new List<ClassSchedule>();
+                return new
                 {
-                    s.DayOfWeek,
-                    Time = s.TimeSlot?.Name ?? ""
-                }).ToList()
+                    r.Id,
+                    r.Name,
+                    r.Capacity,
+                    r.Status,
+                    WeeklyHours = Math.Round(roomSchedules.Sum(DurationHours), 2, MidpointRounding.AwayFromZero),
+                    ScheduledClassesCount = roomSchedules.Count,
+                    ScheduledClasses = roomSchedules
+                        .OrderBy(s => DayOrder(s.DayOfWeek))
+                        .ThenBy(s => s.TimeSlot != null ? s.TimeSlot.StartTime : TimeSpan.Zero)
+                        .Select(s => new
+                        {
+                            s.Id,
+                            s.ClassSectionId,
+                            s.DayOfWeek,
+                            Time = s.TimeSlot?.Name ?? string.Empty,
+                            StartTime = s.TimeSlot != null ? s.TimeSlot.StartTime.ToString(@"hh\:mm") : string.Empty,
+                            EndTime = s.TimeSlot != null ? s.TimeSlot.EndTime.ToString(@"hh\:mm") : string.Empty,
+                            CourseName = s.ClassSection?.Course?.Name ?? string.Empty,
+                            SectionName = s.ClassSection?.SectionName ?? string.Empty,
+                            InstructorName = EffectiveInstructorName(s)
+                        })
+                        .ToList()
+                };
             });
 
             return Ok(report);
@@ -262,34 +420,111 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("instructor-schedules")]
         public async Task<IActionResult> GetInstructorSchedules()
         {
-            var instructors = await _db.Instructors
-                .Include(i => i.ClassSchedules)
-                    .ThenInclude(s => s.ClassSection)
-                        .ThenInclude(cs => cs!.Course)
-                .Include(i => i.ClassSchedules)
-                    .ThenInclude(s => s.TimeSlot)
-                .Include(i => i.ClassSchedules)
-                    .ThenInclude(s => s.Room)
-                .ToListAsync();
+            var instructors = await _db.Instructors.OrderBy(i => i.Name).ToListAsync();
+            var schedules = await LoadSchedulesAsync();
 
-            var report = instructors.Select(i => new
+            // Effective instructor: schedule override wins over the section's.
+            var byInstructor = schedules
+                .Where(s => EffectiveInstructorId(s).HasValue)
+                .GroupBy(s => EffectiveInstructorId(s)!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var report = instructors.Select(i =>
             {
-                i.Id,
-                i.Name,
-                i.Specialization,
-                WeeklyTeachingHours = i.ClassSchedules.Count,
-                Classes = i.ClassSchedules.Select(s => new
+                var classes = byInstructor.TryGetValue(i.Id, out var found)
+                    ? found
+                    : new List<ClassSchedule>();
+                return new
                 {
-                    s.DayOfWeek,
-                    Time = s.TimeSlot?.Name ?? "",
-                    Course = s.ClassSection?.Course?.Name ?? "",
-                    Section = s.ClassSection?.SectionName ?? "",
-                    Room = s.Room?.Name ?? ""
-                }).ToList()
+                    i.Id,
+                    i.Name,
+                    i.Specialization,
+                    i.Status,
+                    WeeklyTeachingHours = Math.Round(classes.Sum(DurationHours), 2, MidpointRounding.AwayFromZero),
+                    ClassesCount = classes.Count,
+                    Classes = classes
+                        .OrderBy(s => DayOrder(s.DayOfWeek))
+                        .ThenBy(s => s.TimeSlot != null ? s.TimeSlot.StartTime : TimeSpan.Zero)
+                        .Select(s => new
+                        {
+                            s.Id,
+                            s.ClassSectionId,
+                            s.DayOfWeek,
+                            Time = s.TimeSlot?.Name ?? string.Empty,
+                            StartTime = s.TimeSlot != null ? s.TimeSlot.StartTime.ToString(@"hh\:mm") : string.Empty,
+                            EndTime = s.TimeSlot != null ? s.TimeSlot.EndTime.ToString(@"hh\:mm") : string.Empty,
+                            Course = s.ClassSection?.Course?.Name ?? string.Empty,
+                            CourseName = s.ClassSection?.Course?.Name ?? string.Empty,
+                            Section = s.ClassSection?.SectionName ?? string.Empty,
+                            SectionName = s.ClassSection?.SectionName ?? string.Empty,
+                            Room = EffectiveRoomName(s),
+                            RoomName = EffectiveRoomName(s)
+                        })
+                        .ToList()
+                };
             });
 
             return Ok(report);
         }
+
+        // ------------------------------------------------------------------
+        // Internals
+        // ------------------------------------------------------------------
+
+        private async Task<List<ClassSchedule>> LoadSchedulesAsync()
+        {
+            return await _db.ClassSchedules
+                .Include(s => s.ClassSection)
+                    .ThenInclude(cs => cs!.Course)
+                .Include(s => s.ClassSection)
+                    .ThenInclude(cs => cs!.Room)
+                .Include(s => s.ClassSection)
+                    .ThenInclude(cs => cs!.Instructor)
+                .Include(s => s.TimeSlot)
+                .Include(s => s.Room)
+                .Include(s => s.Instructor)
+                .ToListAsync();
+        }
+
+        private static decimal Collected(IEnumerable<Enrollment> enrollments)
+            => enrollments.SelectMany(e => e.Payments)
+                          .Where(p => !p.IsVoided)
+                          .Sum(p => p.Amount);
+
+        private static decimal Outstanding(IEnumerable<Enrollment> enrollments)
+            => enrollments.Sum(e => Math.Max(0m,
+                e.TotalExpectedAmount - e.Payments.Where(p => !p.IsVoided).Sum(p => p.Amount)));
+
+        private static int? EffectiveRoomId(ClassSchedule s)
+            => s.RoomId ?? s.ClassSection?.RoomId;
+
+        private static int? EffectiveInstructorId(ClassSchedule s)
+            => s.InstructorId ?? s.ClassSection?.InstructorId;
+
+        private static string EffectiveRoomName(ClassSchedule s)
+            => s.Room?.Name ?? s.ClassSection?.Room?.Name ?? string.Empty;
+
+        private static string EffectiveInstructorName(ClassSchedule s)
+            => s.Instructor?.Name ?? s.ClassSection?.Instructor?.Name ?? string.Empty;
+
+        private static decimal DurationHours(ClassSchedule s)
+        {
+            if (s.TimeSlot == null) return 0m;
+            var duration = s.TimeSlot.EndTime - s.TimeSlot.StartTime;
+            return duration > TimeSpan.Zero ? (decimal)duration.TotalHours : 0m;
+        }
+
+        // College week runs Saturday..Friday.
+        private static int DayOrder(string? day) => (day ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "saturday" => 0,
+            "sunday" => 1,
+            "monday" => 2,
+            "tuesday" => 3,
+            "wednesday" => 4,
+            "thursday" => 5,
+            "friday" => 6,
+            _ => 7
+        };
     }
 }
-

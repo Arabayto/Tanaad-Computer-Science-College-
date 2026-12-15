@@ -1,79 +1,114 @@
 # Tanaad College Management System
-> **Center of Leading IT & Technology**  
-> Modern, production-ready College Management & Student Information System.
 
----
+> **Center of Leading IT & Technology**
+> College management & student information system for Tanaad Computer Science College.
 
-## 🏛️ System Overview
+## Tech stack
 
-Tanaad College Management System is an end-to-end institutional management platform built specifically for **Tanaad Computer Science College**. It manages student enrollment, cohort-based intakes, weekly timetables with automated conflict detection, immutable financial ledgers with branded printable receipts, modular exam grading, and certificate issuance.
+- **Backend:** ASP.NET Core Web API (.NET 10 / C#), EF Core + Npgsql
+- **Database:** PostgreSQL
+- **Auth:** JWT bearer tokens, `Admin` / `Staff` roles, PBKDF2 password hashing,
+  login rate limiting, and session revocation (logout, password change, admin
+  reset, role change and deactivation all invalidate old tokens immediately)
+- **Frontend:** single-page dashboard (HTML, Tailwind CSS, vanilla JS) served
+  by the same container as the API — one deployable unit
 
----
+## Modules
 
-## 💻 Tech Stack
+- **Dashboard** — live KPIs, today's classes (Somalia time), recent payments
+  and registrations
+- **Students** — registration with permanent `TC-000XXX` IDs, search/filter,
+  360° profile (enrollments, payments, results, certificates). Students with
+  history cannot be deleted; set them Inactive instead.
+- **Enrollments** — fees/discount/certificate fee, duplicate-enrollment and
+  capacity checks, section assignment with student-conflict detection,
+  status lifecycle (Active / Suspended / Completed / Dropped)
+- **Class sections & timetable** — weekly schedules with room, instructor,
+  same-section and student conflict detection (intake date ranges respected),
+  parallel classes supported
+- **Courses & curricula** — categories, courses and modules. Categories with
+  `HasExams = false` (Advanced Courses) can never have exams.
+- **Intakes** — monthly batches, auto-seeded for the current month and the
+  next 11 months; registration open/closed
+- **Payments ledger** — append-only; overpayment rejected; idempotent
+  recording (double-submit safe); receipts `REC-YYYY-XXXXX` with stored
+  previous/remaining balances; admin void with reason (voided payments never
+  count toward balances); printable branded receipts
+- **Exams & grading** — scheduling per course/module/intake, single and bulk
+  marks entry, percentage/grade/pass calculation from configurable grade
+  scales, regrading when max/pass marks change
+- **Certificates** — issued only for Completed enrollments with zero balance
+  and all exams passed; classification computed from average percentage;
+  `TC-CERT-YYYY-XXXXX` numbering; verify by number; admin revoke with reason;
+  printable certificate
+- **Rooms & faculty** — rooms, instructors and time slots
+- **Reports** — revenue by course/intake, outstanding student balances, exam
+  performance, room utilization, instructor schedules (all live data)
+- **Users & settings** — admin user management, password reset, grade scales,
+  fee structures, change password
 
-- **Backend:** ASP.NET Core Web API (.NET 10 / C#)
-- **Database & ORM:** PostgreSQL (hosted on **Aiven**), Entity Framework Core, Npgsql
-- **Authentication:** JWT Bearer tokens with Role-Based Access Control (`Admin`, `Staff`)
-- **Hosting & Infrastructure:** **Render** (Free Docker Web Service) + **Aiven** (Free Managed PostgreSQL)
-- **Frontend:** Single-Page SaaS Admin Dashboard (HTML5, Tailwind CSS, Vanilla JS)
+### Roles
 
----
+- **Staff:** day-to-day work — students, enrollments, payments, marks entry,
+  all reads.
+- **Admin:** everything Staff can do, plus setup data (courses, intakes,
+  rooms, instructors, sections, schedules, exams), deletes, payment voids,
+  certificate issue/revoke, users and settings.
 
-## 🚀 Key Modules & Business Rules
+## Configuration
 
-1. **Student Records (360° Profile):**
-   - Permanent student ID format: `TC-000XXX`.
-   - Complete tracking of contact info, registrations, class enrollments, fee payments, and academic history.
+All secrets come from environment variables — never commit them.
 
-2. **Programs & Categorization:**
-   - **Basic Computer Application (BCA):** 3-month foundational course with graduated monthly tuition ($10 Month 1, $7 Month 2, $25 Month 3) and configurable certificate fees.
-   - **Diploma in ICT:** 9-month program with 6 distinct modular exams across Normal (Sat–Wed) and Weekend tracks.
-   - **Advanced Courses:** Graphic Design, Data Analysis, Odoo ERP, CCTV Installation (2-month duration, $15 fee, strict **NO EXAMS** rule enforced at domain level).
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | yes | PostgreSQL URI (`postgres://user:pass@host:5432/db?sslmode=require`) or Npgsql keyword string |
+| `JWT_SECRET` | yes | JWT signing secret, at least 32 characters |
+| `ADMIN_INITIAL_PASSWORD` | first seed | Initial `admin` password, at least 12 characters |
+| `STAFF_INITIAL_PASSWORD` | first seed | Initial `staff` password, at least 12 characters, different from admin |
+| `DATABASE_SSL` | no | `disable` or `require` to override SSL detection |
+| `PORT` | no | HTTP port (default 5000) |
 
-3. **Intelligent Timetable & Scheduling:**
-   - Standard 1-hour interval college slots (Morning, Afternoon, Evening).
-   - Automated conflict detection preventing instructor double-booking and room overlap.
-   - Fully supports parallel classes running in separate rooms.
+On first start the database is created and seeded (roles, admin/staff users,
+time slots, rooms, instructors, categories, courses/modules, monthly
+intakes, grade scales, BCA fee structure). Seeding is idempotent — a
+partially seeded database is completed on the next start, and schema
+upgrades for existing databases are applied automatically.
 
-4. **Immutable Financial Ledger & Receipts:**
-   - Append-only payment ledger (no update/delete routes).
-   - Instant balance calculation and automated receipt generation (`REC-YYYY-XXXXX`).
-   - Print-ready branded receipts complete with official college crest.
+**Change both initial passwords immediately after first login**
+(Settings → Change Password; admins can reset the staff password under
+Users & Roles).
 
-5. **Exams, Grading & Certification:**
-   - Modular exam scheduling and automated grade point calculation (A+ to F scale).
-   - Tamper-proof certificate issuance (`TC-CERT-YYYY-XXXXX`) upon course completion and financial clearance.
+## Local development
 
----
-
-## 🌐 Deployment: Render + Aiven PostgreSQL
-
-### 1. Database Setup (Aiven)
-1. Log into [Aiven Console](https://console.aiven.io/).
-2. Create a free **PostgreSQL** service.
-3. Copy your **Service URI** (e.g., `postgres://avnadmin:password@host:port/defaultdb?sslmode=require`).
-
-### 2. Web Service Setup (Render)
-1. Go to [Render Dashboard](https://dashboard.render.com/) and click **New +** → **Web Service**.
-2. Connect your GitHub repository (`Tanaad-Computer-Science-College-`).
-3. Select **Docker** environment (or let Render detect `render.yaml` / `Dockerfile`).
-4. In **Environment Variables**, add:
-   - `DATABASE_URL` = *(paste your Aiven PostgreSQL URI here)*
-   - `JWT_SECRET` = *(a secure 256-bit secret key)*
-   - `ASPNETCORE_ENVIRONMENT` = `Production`
-5. Click **Create Web Service**. Render builds the Docker container and launches your system.
-
----
-
-## 🛠️ Local Development
+Requires the .NET 10 SDK and PostgreSQL (or Docker).
 
 ```bash
-# Build the project
-dotnet build backend/TanaadCollege.Api/TanaadCollege.Api.csproj
+# Option A: Docker Compose (app + PostgreSQL + Caddy HTTPS)
+cp .env.example .env   # fill in DOMAIN, POSTGRES_PASSWORD, JWT_SECRET,
+                       # ADMIN_INITIAL_PASSWORD, STAFF_INITIAL_PASSWORD
+docker compose up -d --build
 
-# Run locally
-dotnet run --project backend/TanaadCollege.Api --urls "http://localhost:5000"
+# Option B: run the API directly against a local PostgreSQL
+export DATABASE_URL="postgres://postgres:postgres@localhost:5432/tanaad?sslmode=disable"
+export JWT_SECRET="a-long-random-secret-at-least-32-chars"
+export ADMIN_INITIAL_PASSWORD="choose-a-strong-password"
+export STAFF_INITIAL_PASSWORD="choose-a-different-password"
+dotnet run --project backend/TanaadCollege.Api
+# open http://localhost:5000
 ```
 
-Once running, navigate to `http://localhost:5000` to access the College Management portal.
+## Tests
+
+```bash
+dotnet test backend/TanaadCollege.Tests/TanaadCollege.Tests.csproj
+```
+
+The suite runs against a temporary SQLite database (no PostgreSQL needed)
+and covers scheduling conflicts, the fee ledger (overpayment, idempotency,
+voids, running balances), exam grading rules, password hashing and
+idempotent seeding.
+
+## Deployment
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for hosting options and the
+Docker Compose / VM setup, including nightly backups (`backup.sh`).
