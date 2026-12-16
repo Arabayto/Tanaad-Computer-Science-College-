@@ -55,13 +55,9 @@ namespace TanaadCollege.Api.DTOs
         [StringLength(30)] public string? StudentId { get; set; }
         [Required, StringLength(120)] public string FullName { get; set; } = string.Empty;
         [StringLength(10)] public string Gender { get; set; } = "Male";
-        public DateTime? DateOfBirth { get; set; }
         [StringLength(30)] public string Phone { get; set; } = string.Empty;
-        [StringLength(120)] public string Email { get; set; } = string.Empty;
-        [StringLength(255)] public string Address { get; set; } = string.Empty;
-        [StringLength(100)] public string City { get; set; } = "Mogadishu";
+        [StringLength(100)] public string City { get; set; } = "Hargeisa";
         [StringLength(500)] public string PhotoUrl { get; set; } = string.Empty;
-        [StringLength(2000)] public string Notes { get; set; } = string.Empty;
         [StringLength(30)] public string Status { get; set; } = "Active";
     }
     public class CreateCategoryRequest

@@ -375,6 +375,10 @@ namespace TanaadCollege.Api.Data
 
             var statements = new[]
             {
+                "ALTER TABLE \"Students\" DROP COLUMN IF EXISTS \"Email\"",
+                "ALTER TABLE \"Students\" DROP COLUMN IF EXISTS \"DateOfBirth\"",
+                "ALTER TABLE \"Students\" DROP COLUMN IF EXISTS \"Address\"",
+                "ALTER TABLE \"Students\" DROP COLUMN IF EXISTS \"Notes\"",
                 "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"TokenVersion\" integer NOT NULL DEFAULT 1",
                 "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"LastLoginAt\" timestamp with time zone NULL",
                 "ALTER TABLE \"Enrollments\" ADD COLUMN IF NOT EXISTS \"CompletedAt\" timestamp with time zone NULL",

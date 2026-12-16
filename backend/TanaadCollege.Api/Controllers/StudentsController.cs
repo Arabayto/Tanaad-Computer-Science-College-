@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.Authorization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Mail;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -17,7 +16,7 @@ namespace TanaadCollege.Api.Controllers
     [Route("api/[controller]")]
     public class StudentsController : ControllerBase
     {
-        private static readonly string[] AllowedGenders = { "Male", "Female", "Other" };
+        private static readonly string[] AllowedGenders = { "Male", "Female" };
         private static readonly string[] AllowedStatuses = { "Active", "Inactive", "Suspended", "Completed" };
         private static readonly string[] DayOrder =
             { "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday" };
@@ -44,8 +43,7 @@ namespace TanaadCollege.Api.Controllers
                 query = query.Where(s =>
                     s.StudentId.ToLower().Contains(term) ||
                     s.FullName.ToLower().Contains(term) ||
-                    s.Phone.ToLower().Contains(term) ||
-                    s.Email.ToLower().Contains(term));
+                    s.Phone.ToLower().Contains(term));
             }
 
             if (!string.IsNullOrWhiteSpace(status))
@@ -73,15 +71,11 @@ namespace TanaadCollege.Api.Controllers
                     StudentId = s.StudentId,
                     FullName = s.FullName,
                     Gender = s.Gender,
-                    DateOfBirth = s.DateOfBirth,
                     Phone = s.Phone,
-                    Email = s.Email,
-                    Address = s.Address,
                     City = s.City,
                     RegistrationDate = s.RegistrationDate,
                     Status = s.Status,
                     PhotoUrl = s.PhotoUrl,
-                    Notes = s.Notes,
                     CreatedAt = s.CreatedAt,
                     ActiveEnrollmentsCount = s.Enrollments.Count(e => e.Status == "Active"),
                     TotalEnrollmentsCount = s.Enrollments.Count,
@@ -334,15 +328,11 @@ namespace TanaadCollege.Api.Controllers
                     student.StudentId,
                     student.FullName,
                     student.Gender,
-                    student.DateOfBirth,
                     student.Phone,
-                    student.Email,
-                    student.Address,
                     student.City,
                     student.RegistrationDate,
                     student.Status,
                     student.PhotoUrl,
-                    student.Notes,
                     student.CreatedAt
                 },
                 FinancialSummary = new
@@ -466,13 +456,9 @@ namespace TanaadCollege.Api.Controllers
             student.StudentId = newCode;
             student.FullName = input.FullName;
             student.Gender = input.Gender;
-            student.DateOfBirth = input.DateOfBirth;
             student.Phone = input.Phone;
-            student.Email = input.Email;
-            student.Address = input.Address;
             student.City = input.City;
             student.PhotoUrl = input.PhotoUrl;
-            student.Notes = input.Notes;
             student.Status = input.Status;
 
             try
@@ -547,15 +533,11 @@ namespace TanaadCollege.Api.Controllers
                     StudentId = s.StudentId,
                     FullName = s.FullName,
                     Gender = s.Gender,
-                    DateOfBirth = s.DateOfBirth,
                     Phone = s.Phone,
-                    Email = s.Email,
-                    Address = s.Address,
                     City = s.City,
                     RegistrationDate = s.RegistrationDate,
                     Status = s.Status,
                     PhotoUrl = s.PhotoUrl,
-                    Notes = s.Notes,
                     CreatedAt = s.CreatedAt,
                     ActiveEnrollmentsCount = s.Enrollments.Count(e => e.Status == "Active"),
                     TotalEnrollmentsCount = s.Enrollments.Count,
@@ -596,13 +578,9 @@ namespace TanaadCollege.Api.Controllers
                 StudentId = studentCode,
                 FullName = input.FullName,
                 Gender = input.Gender,
-                DateOfBirth = input.DateOfBirth,
                 Phone = input.Phone,
-                Email = input.Email,
-                Address = input.Address,
                 City = input.City,
                 PhotoUrl = input.PhotoUrl,
-                Notes = input.Notes,
                 Status = input.Status,
                 RegistrationDate = now,
                 CreatedAt = now
@@ -620,19 +598,7 @@ namespace TanaadCollege.Api.Controllers
 
             var gender = Canonical((request.Gender ?? "").Trim(), AllowedGenders);
             if (gender == null)
-                return (null, "Gender must be Male, Female, or Other.");
-
-            var email = (request.Email ?? "").Trim();
-            if (email.Length > 120)
-                return (null, "Email must be 120 characters or fewer.");
-            if (email.Length > 0 && !IsValidEmail(email))
-                return (null, "Email address is not valid.");
-
-            if (request.DateOfBirth.HasValue &&
-                request.DateOfBirth.Value.Date > DateTime.UtcNow.Date)
-            {
-                return (null, "Date of birth cannot be in the future.");
-            }
+                return (null, "Gender must be Male or Female.");
 
             var statusText = (request.Status ?? "").Trim();
             var status = statusText.Length == 0
@@ -649,33 +615,23 @@ namespace TanaadCollege.Api.Controllers
             if (phone.Length > 30)
                 return (null, "Phone must be 30 characters or fewer.");
 
-            var address = (request.Address ?? "").Trim();
-            if (address.Length > 255)
-                return (null, "Address must be 255 characters or fewer.");
-
             var city = (request.City ?? "").Trim();
             if (city.Length > 100)
                 return (null, "City must be 100 characters or fewer.");
             if (city.Length == 0)
-                city = "Mogadishu";
+                city = "Hargeisa";
 
             var photoUrl = (request.PhotoUrl ?? "").Trim();
             if (photoUrl.Length > 500)
                 return (null, "Photo URL must be 500 characters or fewer.");
 
-            var notes = (request.Notes ?? "").Trim();
-
             return (new ValidatedStudentInput(
                 studentCode,
                 fullName,
                 gender,
-                request.DateOfBirth,
                 phone,
-                email,
-                address,
                 city,
                 photoUrl,
-                notes,
                 status), null);
         }
 
@@ -688,13 +644,6 @@ namespace TanaadCollege.Api.Controllers
             }
 
             return null;
-        }
-
-        private static bool IsValidEmail(string email)
-        {
-            return MailAddress.TryCreate(email, out var parsed) &&
-                   parsed != null &&
-                   string.Equals(parsed.Address, email, StringComparison.OrdinalIgnoreCase);
         }
 
         private static string PaymentStatus(decimal expected, decimal paid)
@@ -715,15 +664,11 @@ namespace TanaadCollege.Api.Controllers
                 row.StudentId,
                 row.FullName,
                 row.Gender,
-                row.DateOfBirth,
                 row.Phone,
-                row.Email,
-                row.Address,
                 row.City,
                 row.RegistrationDate,
                 row.Status,
                 row.PhotoUrl,
-                row.Notes,
                 row.CreatedAt,
                 row.ActiveEnrollmentsCount,
                 row.TotalEnrollmentsCount,
@@ -740,13 +685,9 @@ namespace TanaadCollege.Api.Controllers
             string StudentCode,
             string FullName,
             string Gender,
-            DateTime? DateOfBirth,
             string Phone,
-            string Email,
-            string Address,
             string City,
             string PhotoUrl,
-            string Notes,
             string Status);
 
         private sealed class StudentSummaryRow
@@ -755,15 +696,11 @@ namespace TanaadCollege.Api.Controllers
             public string StudentId { get; set; } = "";
             public string FullName { get; set; } = "";
             public string Gender { get; set; } = "";
-            public DateTime? DateOfBirth { get; set; }
             public string Phone { get; set; } = "";
-            public string Email { get; set; } = "";
-            public string Address { get; set; } = "";
             public string City { get; set; } = "";
             public DateTime RegistrationDate { get; set; }
             public string Status { get; set; } = "";
             public string PhotoUrl { get; set; } = "";
-            public string Notes { get; set; } = "";
             public DateTime CreatedAt { get; set; }
             public int ActiveEnrollmentsCount { get; set; }
             public int TotalEnrollmentsCount { get; set; }

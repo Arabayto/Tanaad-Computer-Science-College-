@@ -572,11 +572,11 @@ function renderStudents() {
   const term = ui.studentSearch.toLowerCase();
   const rows = state.students.filter(s =>
     (!ui.studentStatus || s.status === ui.studentStatus) &&
-    (!term || [s.fullName, s.studentId, s.phone, s.email].join(' ').toLowerCase().includes(term)));
+    (!term || [s.fullName, s.studentId, s.phone].join(' ').toLowerCase().includes(term)));
   return pageHeader('Students', `${rows.length} of ${state.students.length} students`,
       btn('Register Student', 'openStudentForm()', 'green', 'fa-user-plus')) + `
     <div class="flex flex-wrap gap-3 mb-4">
-      ${searchBox(ui.studentSearch, "ui.studentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search name, ID, phone or email…')}
+      ${searchBox(ui.studentSearch, "ui.studentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search name, ID or phone…')}
       <select onchange="ui.studentStatus=this.value;renderCurrentView()" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
         ${['', 'Active', 'Inactive', 'Suspended', 'Completed'].map(s =>
           `<option value="${s}" ${ui.studentStatus === s ? 'selected' : ''}>${s || 'All statuses'}</option>`).join('')}
@@ -586,7 +586,7 @@ function renderStudents() {
       rows.map(s => `<tr class="hover:bg-slate-50">
         <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(s.fullName)}</span>
           <span class="block text-xs text-slate-400 font-mono">${esc(s.studentId)} · ${esc(s.gender || '')}</span></td>
-        <td class="px-4 py-3">${esc(s.phone || '—')}<span class="block text-xs text-slate-400">${esc(s.email || '')}</span></td>
+        <td class="px-4 py-3">${esc(s.phone || '—')}</td>
         <td class="px-4 py-3">${esc(s.latestCourse || '—')}<span class="block text-xs text-slate-400">${esc(s.latestIntake || '')}</span></td>
         <td class="px-4 py-3">${money(s.totalFeesPaid)} <span class="text-slate-400">/ ${money(s.totalFeesExpected)}</span></td>
         <td class="px-4 py-3 font-bold ${num(s.remainingBalance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(s.remainingBalance)}</td>
@@ -614,19 +614,13 @@ function openStudentForm(studentId = null) {
       ${field('Student ID (optional)', textInput('studentId', s?.studentId || '', 'maxlength="30" placeholder="Auto-generated if blank"'))}
       ${field('Gender', selectInput('gender', ['Male', 'Female'], s?.gender || 'Male'))}
       ${field('Phone', textInput('phone', s?.phone || '', 'maxlength="30" inputmode="tel"'))}
-      ${field('Email', `<input name="email" type="email" value="${esc(s?.email || '')}" class="${inputCls}" maxlength="120">`)}
-      ${field('Date of birth', dateInput('dateOfBirth', s?.dateOfBirth || '', `max="${todayInput()}"`))}
-      <div class="sm:col-span-2">${field('Address', textInput('address', s?.address || '', 'maxlength="255"'))}</div>
-      <div class="sm:col-span-2">${field('Notes', `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000">${esc(s?.notes || '')}</textarea>`)}</div>
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Register Student')}</div>
     </form>`));
   document.getElementById('student-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
       fullName: fd.get('fullName').trim(), studentId: fd.get('studentId').trim() || null,
       gender: fd.get('gender'), status: s?.status || 'Active', phone: fd.get('phone').trim(),
-      email: fd.get('email').trim(), dateOfBirth: fd.get('dateOfBirth') || null,
-      city: 'Hargeisa', address: fd.get('address').trim(),
-      photoUrl: s?.photoUrl || '', notes: fd.get('notes').trim()
+      city: 'Hargeisa', photoUrl: s?.photoUrl || ''
     };
     if (s) await apiJson(`/api/students/${s.id}`, 'PUT', body);
     else await apiJson('/api/students', 'POST', body);
@@ -675,8 +669,8 @@ async function viewStudent(studentId) {
           <p class="text-lg font-black text-slate-900">${esc(value)}</p></div>`).join('')}
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm mb-6">
-      ${[['Gender', s.gender], ['Phone', s.phone], ['Email', s.email], ['City', s.city],
-         ['Address', s.address], ['Registered', fmtDate(s.registrationDate)], ['Status', s.status], ['Notes', s.notes]]
+      ${[['Gender', s.gender], ['Phone', s.phone], ['City', s.city],
+         ['Registered', fmtDate(s.registrationDate)], ['Status', s.status]]
         .map(([label, value]) => `<p><span class="font-bold text-slate-500">${label}:</span> ${esc(value || '—')}</p>`).join('')}
     </div>
     <div class="flex flex-wrap gap-2 mb-6">

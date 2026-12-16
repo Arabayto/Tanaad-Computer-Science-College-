@@ -251,7 +251,6 @@ namespace TanaadCollege.Tests
                 FullName = "Ahmed Ali Barre",
                 Gender = "Male",
                 Phone = "+252615111111",
-                Email = "ahmed.barre@test.com",
                 Status = "Active"
             };
             var student2 = new Student
@@ -260,7 +259,6 @@ namespace TanaadCollege.Tests
                 FullName = "Fatima Omar Hassan",
                 Gender = "Female",
                 Phone = "+252615222222",
-                Email = "fatima.omar@test.com",
                 Status = "Active"
             };
             _db.Students.AddRange(student1, student2);

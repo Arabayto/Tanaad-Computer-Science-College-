@@ -55,21 +55,15 @@ namespace TanaadCollege.Api.Models
         public string FullName { get; set; } = string.Empty;
         [MaxLength(10)]
         public string Gender { get; set; } = string.Empty;
-        public DateTime? DateOfBirth { get; set; }
         [MaxLength(30)]
         public string Phone { get; set; } = string.Empty;
-        [MaxLength(120)]
-        public string Email { get; set; } = string.Empty;
-        [MaxLength(255)]
-        public string Address { get; set; } = string.Empty;
         [MaxLength(100)]
-        public string City { get; set; } = "Mogadishu";
+        public string City { get; set; } = "Hargeisa";
         public DateTime RegistrationDate { get; set; } = DateTime.UtcNow;
         [MaxLength(500)]
         public string PhotoUrl { get; set; } = string.Empty;
         [MaxLength(30)]
         public string Status { get; set; } = "Active"; // Active, Inactive, Completed, Suspended
-        public string Notes { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         // Navigation
