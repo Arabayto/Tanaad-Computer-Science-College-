@@ -450,7 +450,7 @@ function openModal(html, size = false) {
   const focusables = [...container.querySelectorAll(
     '.fk-modal-body input:not([type="hidden"]):not([disabled]), .fk-modal-body select:not([disabled]), ' +
     '.fk-modal-body textarea:not([disabled]), .fk-modal-body .fk-seg button, .fk-modal-body .fk-switch:not([disabled]), ' +
-    '.fk-modal-body .fk-radio-card')].filter(el => el.offsetParent !== null || el === document.activeElement);
+    '.fk-modal-body .fk-tile')].filter(el => el.offsetParent !== null || el === document.activeElement);
   (focusables[0] || container.querySelector('.fk-modal-close'))?.focus();
   refreshIcons();
 }
@@ -510,7 +510,7 @@ function modalShell(title, bodyHtml, footerHtml = '') {
 // ---------------------------------------------------------- shared form kit
 // Every form control in the app is built by one of these helpers:
 // Field, TextInput, NumberInput, Textarea, Select, Combobox (comboInput),
-// DatePicker, Switch, SegmentedControl, RadioCards. No raw input/select/
+// DatePicker, Switch, SegmentedControl, OptionTiles. No raw input/select/
 // textarea markup may be written outside this kit (grep-verified).
 let fkSeq = 0;
 function field(label, inputHtml, hint = '', opts = {}) {
@@ -594,19 +594,19 @@ function fkClearSelect(button) {
   select.dispatchEvent(new Event('change', { bubbles: true }));
   select.focus();
 }
-function segmentedInput(name, options, selected = '', attrs = '') {
+function segmentedInput(name, options, selected = '', attrs = '', opts = {}) {
   const normalized = (options || []).map(o => typeof o === 'object' ? o : { value: o, label: o });
   return `<span class="fk-seg-wrap" style="display:block">
     <input type="hidden" name="${esc(name)}" value="${esc(selected ?? '')}" ${attrs}>
-    <span class="fk-seg" role="radiogroup">${normalized.map(o =>
+    <span class="fk-seg" role="radiogroup"${opts.ariaLabel ? ` aria-label="${esc(opts.ariaLabel)}"` : ''}>${normalized.map(o =>
       `<button type="button" role="radio" data-value="${esc(o.value)}" aria-checked="${String(o.value) === String(selected ?? '')}"
-        tabindex="${String(o.value) === String(selected ?? '') ? '0' : '-1'}" onclick="fkSegPick(this)">${esc(o.label)}</button>`).join('')}</span>
+        tabindex="${String(o.value) === String(selected ?? '') ? '0' : '-1'}"${opts.disabled ? ' disabled' : ''} onclick="fkSegPick(this)"><i class="fa-solid fa-check fk-seg-check" aria-hidden="true"></i>${esc(o.label)}</button>`).join('')}</span>
   </span>`;
 }
 function fkSegPick(button) {
   const wrap = button.closest('.fk-seg-wrap');
   const hidden = wrap?.querySelector('input[type="hidden"]');
-  if (!hidden) return;
+  if (!hidden || button.disabled) return;
   hidden.value = button.dataset.value;
   wrap.querySelectorAll('.fk-seg button').forEach(b => {
     const active = b === button;
@@ -638,25 +638,55 @@ function fkSwitchToggle(button) {
     hidden.dispatchEvent(new Event('change', { bubbles: true }));
   }
 }
-function radioCards(name, options, selected = '', attrs = '') {
-  return `<span class="fk-radio-wrap" style="display:block">
+// OptionTiles: 4-6 options with distinct identity (payment method,
+// schedule type, role, section status). Grid 3 cols >=640px, 2 below;
+// selected tile carries a corner check badge, never color alone.
+function optionTiles(name, options, selected = '', attrs = '', opts = {}) {
+  const normalized = (options || []).map(o => typeof o === 'object' ? o : { value: o, label: o });
+  return `<span class="fk-tiles-wrap" style="display:block">
     <input type="hidden" name="${esc(name)}" value="${esc(selected ?? '')}" ${attrs}>
-    <span class="fk-radio-cards" role="radiogroup">${(options || []).map(o =>
+    <span class="fk-tiles" role="radiogroup"${opts.ariaLabel ? ` aria-label="${esc(opts.ariaLabel)}"` : ''}>${normalized.map(o =>
       `<button type="button" role="radio" data-value="${esc(o.value)}" aria-checked="${String(o.value) === String(selected ?? '')}"
-        class="fk-radio-card" onclick="fkRadioPick(this)">
-        <span class="fk-rc-label">${esc(o.label)}</span>
-        ${o.description ? `<span class="fk-rc-desc">${esc(o.description)}</span>` : ''}
+        tabindex="${String(o.value) === String(selected ?? '') ? '0' : '-1'}" class="fk-tile"${opts.disabled ? ' disabled' : ''} onclick="fkTilePick(this)">
+        <span class="fk-tile-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+        ${o.icon ? `<i class="fa-solid ${esc(o.icon)} fk-tile-icon" aria-hidden="true"></i>` : ''}
+        <span class="fk-tile-text"><span class="fk-tile-label">${esc(o.label)}</span>
+        ${o.description ? `<span class="fk-tile-desc">${esc(o.description)}</span>` : ''}</span>
       </button>`).join('')}</span>
   </span>`;
 }
-function fkRadioPick(button) {
-  const wrap = button.closest('.fk-radio-wrap');
+function fkTilePick(button) {
+  const wrap = button.closest('.fk-tiles-wrap');
   const hidden = wrap?.querySelector('input[type="hidden"]');
-  if (!hidden) return;
+  if (!hidden || button.disabled) return;
   hidden.value = button.dataset.value;
-  wrap.querySelectorAll('.fk-radio-card').forEach(b =>
-    b.setAttribute('aria-checked', String(b === button)));
+  wrap.querySelectorAll('.fk-tile').forEach(b => {
+    const active = b === button;
+    b.setAttribute('aria-checked', String(active));
+    b.tabIndex = active ? 0 : -1;
+  });
   hidden.dispatchEvent(new Event('change', { bubbles: true }));
+}
+// Back-compat alias: schedule-type cards are OptionTiles now.
+function radioCards(name, options, selected = '', attrs = '', opts = {}) {
+  return optionTiles(name, options, selected, attrs, opts);
+}
+function paymentMethodIcon(method) {
+  const key = String(method || '').trim().toLowerCase();
+  if (key === 'cash') return 'fa-money-bill-wave';
+  if (key === 'zaad' || key === 'e-dahab' || key === 'edahab') return 'fa-mobile-screen';
+  if (key === 'bank transfer' || key === 'bank') return 'fa-landmark';
+  if (key === 'card') return 'fa-credit-card';
+  return 'fa-wallet';
+}
+// Payment method tiles are built from the existing method list passed in,
+// never a hardcoded copy, so adding a method just adds a tile.
+function paymentMethodTiles(name, methods, selected = 'Cash', attrs = '') {
+  return optionTiles(name, (methods || []).map(m => {
+    const value = typeof m === 'object' ? m.value : m;
+    const label = typeof m === 'object' ? m.label : m;
+    return { value, label, icon: paymentMethodIcon(label) };
+  }), selected, attrs, { ariaLabel: 'Payment method' });
 }
 // DatePicker: shows "16 Dec 2026", stores the same ISO value as before.
 function dateInput(name, value = '', attrs = '', opts = {}) {
@@ -818,9 +848,9 @@ document.addEventListener('click', event => {
     document.querySelectorAll('.fk-date-pop').forEach(p => p.classList.add('hidden'));
   }
 });
-// Segmented / radio-card arrow-key navigation.
+// Segmented / option-tile arrow-key navigation (radiogroups).
 document.addEventListener('keydown', event => {
-  const button = event.target.closest?.('.fk-seg button, .fk-radio-card');
+  const button = event.target.closest?.('.fk-seg button, .fk-tile');
   if (!button || !['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) return;
   event.preventDefault();
   const group = [...button.parentElement.querySelectorAll('button')];
@@ -840,7 +870,7 @@ function fkSetError(el, message) {
   wrap.classList.add('fk-invalid');
   const text = wrap.querySelector('.fk-error-text');
   if (text) text.textContent = message;
-  const visible = wrap.querySelector('.fk-control, .fk-seg button, .fk-switch, .fk-radio-card');
+  const visible = wrap.querySelector('.fk-control, .fk-seg button, .fk-switch, .fk-tile');
   visible?.setAttribute('aria-invalid', 'true');
 }
 function fkClearError(el) {
@@ -890,7 +920,7 @@ function fkValidateForm(form) {
   for (const el of controls) {
     if (!fkValidateControl(el) && !firstBad) {
       const wrap = fkFieldOf(el);
-      firstBad = wrap?.querySelector('.fk-control:not([type="hidden"]), .fk-seg button, .fk-switch, .fk-radio-card') || el;
+      firstBad = wrap?.querySelector('.fk-control:not([type="hidden"]), .fk-seg button, .fk-switch, .fk-tile') || el;
     }
   }
   // Cross-field rules that already exist in the submit handlers.
@@ -972,9 +1002,9 @@ function dedupeComboOptions(options) {
 }
 function comboInput(name, options, selected = '', opts = {}) {
   const normalized = dedupeComboOptions(options);
-  // Searchable combobox only for lists with more than 7 options;
+  // Searchable combobox only for lists with more than 12 options;
   // shorter lists use the plain Select with the same look.
-  if (!opts.forceCombo && normalized.length <= 7) {
+  if (!opts.forceCombo && normalized.length <= 12) {
     const attrs = `${opts.required ? 'required' : ''}${opts.disabled ? ' disabled' : ''}` +
       `${opts.onchange ? ` onchange="${esc(opts.onchange)}"` : ''}`;
     return selectInput(name, normalized, selected, attrs,
@@ -1531,7 +1561,7 @@ function searchBox(value, oninput, placeholder) {
     ${textInput('search', value, `oninput="${esc(oninput)}" placeholder="${esc(placeholder)}"`, { ariaLabel: placeholder })}
   </div>`;
 }
-// Toolbar filter: plain Select up to 7 options, searchable Combobox above.
+// Toolbar filter: plain Select up to 12 options, searchable Combobox above.
 function filterControl(name, label, value, options, onchange) {
   const normalized = options.map(([v, l]) => ({ value: v, label: l }));
   return `<div class="fk-toolbar-control">${comboInput(name, normalized, value,
@@ -1817,7 +1847,7 @@ function firstPaymentFields(courseId) {
   return `
       ${field('First payment', numberInput('firstPayment', courseId ? firstPaymentDefault(courseId) : '',
         'min="0" step="0.01" oninput="refreshFirstPaymentSummary(this.form)"', { prefix: '$' }))}
-      ${field('Method', segmentedInput('paymentMethod', FIRST_PAYMENT_METHODS, 'Cash'))}
+      <div class="fk-span-2">${field('Method', paymentMethodTiles('paymentMethod', FIRST_PAYMENT_METHODS, 'Cash'))}</div>
       ${field('Discount', numberInput('discount', 0,
         'min="0" step="0.01" oninput="refreshFirstPaymentSummary(this.form)"', { prefix: '$' }))}
       <div class="fk-summary fk-span-2" id="first-payment-summary">Choose a course to see the first stage fee.</div>`;
@@ -1910,7 +1940,7 @@ function openStudentForm(studentId = null, preset = {}) {
       ${field('Full name *', textInput('fullName', s?.fullName || '', 'required maxlength="120" placeholder="Student full name"'))}
       ${field('Student ID', textInput('studentId', s?.studentId || '', 'maxlength="30"'),
         'Auto-generated if blank')}
-      ${field('Gender', segmentedInput('gender', ['Male', 'Female'], s?.gender || 'Male'))}
+      ${field('Gender', segmentedInput('gender', ['Male', 'Female'], s?.gender || 'Male', '', { ariaLabel: 'Gender' }))}
       ${field('Phone', textInput('phone', s?.phone || '', 'maxlength="30" inputmode="tel" placeholder="Phone number"'))}
       ${s ? field('Branch *', selectInput('branchId', branchOptions(null), branchValue, 'required disabled'),
         'Use Transfer Branch on the student profile to move branches.') : `
@@ -2348,8 +2378,11 @@ function openEnrollmentForm(preset = {}) {
         { placeholder: 'Select batch', required: true, onchange: 'refreshStudentSectionInfo(this.form)' }),
         '', { prefilled: !!preset.intakeId })}
       ${studentTimeField(existing?.timeSlotId || '')}
-      ${field('Schedule type', segmentedInput('scheduleType', ['Normal', 'Weekend'],
-        existing?.scheduleType || (course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal')))}
+      <div class="fk-span-2">${field('Schedule type', optionTiles('scheduleType', [
+        { value: 'Normal', label: 'Normal', description: 'Sat–Wed', icon: 'fa-calendar-days' },
+        { value: 'Weekend', label: 'Weekend', description: 'Thu–Fri', icon: 'fa-calendar-week' }
+      ], existing?.scheduleType || (course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal'),
+        '', { ariaLabel: 'Schedule type' }))}</div>
       ${field('Start date', dateInput('startDate', existing?.startDate || todayInput()))}
       ${formSection('Payment')}
       ${existing
@@ -2555,7 +2588,12 @@ function openSectionForm(sectionId = null) {
          ...instructorComboOptions(state.instructors.filter(i => i.status === 'Active' || i.id === s?.instructorId))],
         s?.instructorId || '', { placeholder: 'Select instructor' }))}
       ${field('Branch', selectInput('branchId', branchOptions('Shared / all branches'), s?.branchId ?? ''))}
-      ${field('Status *', segmentedInput('status', ['Active', 'Inactive', 'Completed', 'Cancelled'], s?.status || 'Active'))}
+      <div class="fk-span-2">${field('Status *', optionTiles('status', [
+        { value: 'Active', label: 'Active', icon: 'fa-circle-check' },
+        { value: 'Inactive', label: 'Inactive', icon: 'fa-circle-pause' },
+        { value: 'Completed', label: 'Completed', icon: 'fa-flag-checkered' },
+        { value: 'Cancelled', label: 'Cancelled', icon: 'fa-ban' }
+      ], s?.status || 'Active', '', { ariaLabel: 'Status' }))}</div>
       ${formButtons(s ? 'Save Changes' : 'Create Section')}
     </form>`), 'lg');
   document.getElementById('section-form').addEventListener('submit', event => submitForm(event, async fd => {
@@ -3553,11 +3591,11 @@ function openCourseForm(courseId = null) {
         'required min="1" max="60" step="1"', { suffix: 'months', stepper: true }))}
       ${field('Default fee *', numberInput('defaultFee', c?.defaultFee ?? 15,
         'required min="0" step="0.01"', { prefix: '$' }))}
-      <div class="fk-span-2">${field('Schedule type', radioCards('defaultScheduleType', [
-        { value: 'Normal', label: 'Normal', description: 'Sat–Wed' },
-        { value: 'Weekend', label: 'Weekend', description: 'Thu–Fri' },
-        { value: 'Both', label: 'Both', description: 'Normal and weekend days' }
-      ], c?.defaultScheduleType || 'Normal'))}</div>
+      <div class="fk-span-2">${field('Schedule type', optionTiles('defaultScheduleType', [
+        { value: 'Normal', label: 'Normal', description: 'Sat–Wed', icon: 'fa-calendar-days' },
+        { value: 'Weekend', label: 'Weekend', description: 'Thu–Fri', icon: 'fa-calendar-week' },
+        { value: 'Both', label: 'Both', description: 'Normal and weekend days', icon: 'fa-calendar' }
+      ], c?.defaultScheduleType || 'Normal', '', { ariaLabel: 'Schedule type' }))}</div>
       <div data-exams-switch>${field('Exams', switchInput('hasExams', c?.hasExams ?? true,
         { label: 'Has exams', description: 'Students sit exams for this course' }))}</div>
       ${field('Certificate', switchInput('certificateRequired', c?.certificateRequired ?? true,
@@ -3769,10 +3807,10 @@ function renderPayments() {
   const voided = state.payments.filter(p => p.isVoided).length;
   const summary = [['Collected this month', money(collectedMonth)], ['Outstanding', money(outstanding)],
     ['Payments', num(state.payments.length)], ['Voided', voided]];
-  const tabs = `<div class="tabs" role="tablist" aria-label="Payments views">
+  const tabs = `<div class="tabs-row"><span class="tabs" role="tablist" aria-label="Payments views">
     ${[['ledger', 'Ledger'], ['monthly', 'Monthly tracking']].map(([tab, label]) =>
       `<button type="button" role="tab" aria-selected="${ui.paymentTab === tab}" class="tab"
-        onclick="ui.paymentTab='${tab}';renderCurrentView()">${label}</button>`).join('')}
+        onclick="ui.paymentTab='${tab}';renderCurrentView()">${label}</button>`).join('')}</span>
     <span style="flex:1"></span>${primaryBtn('Record payment', 'openPaymentForm()', 'fa-dollar-sign')}</div>`;
   const summaryStrip = `<div class="card flex flex-wrap gap-6" style="margin-bottom:16px;padding:12px 16px">
     ${summary.map(([label, value]) => `<span><span class="block text-xs font-semibold uppercase" style="color:var(--text-3)">${label}</span>
@@ -3866,7 +3904,7 @@ function openPaymentForm(preset = {}) {
         ${field('Amount *', numberInput('amount', '', 'required min="0.01" step="0.01"', { prefix: '$' }))}
         <div id="payment-quick-fill" style="margin-top:8px"></div>
       </div>
-      ${field('Method *', segmentedInput('paymentMethod', PAYMENT_METHODS, 'Cash'))}
+      ${field('Method *', paymentMethodTiles('paymentMethod', PAYMENT_METHODS, 'Cash'))}
       ${field('Notes', textareaInput('notes', '', 'maxlength="2000"'))}
       ${formButtons('Record Payment')}
     </form>`));
@@ -4437,7 +4475,7 @@ function openTimeSlotForm(slotId = null) {
     <form id="slot-form" class="fk-form-grid">
       ${field('Start time *', timeInput('startTime', t?.startTime || '08:00', 'required'))}
       ${field('End time *', timeInput('endTime', t?.endTime || '09:00', 'required'))}
-      ${field('Session', segmentedInput('sessionType', ['Morning', 'Afternoon', 'Evening'], t?.sessionType || 'Morning'))}
+      ${field('Session', segmentedInput('sessionType', ['Morning', 'Afternoon', 'Evening'], t?.sessionType || 'Morning', '', { ariaLabel: 'Session' }))}
       ${field('Status', switchInput('isActive', t?.isActive ?? true,
         { label: 'Active', description: 'Time slot can be assigned' }))}
       <div class="fk-span-2">${field('Name', textInput('name', t?.name || '', 'maxlength="60"'),
@@ -4473,7 +4511,7 @@ function renderReports() {
   ];
   const header = pageHeader('Reports & Analytics', 'Live figures from students, payments, exams and schedules',
     btn('Refresh reports', 'loadReports(true)', 'secondary', 'fa-rotate')) + `
-    <div class="flex flex-wrap gap-2 mb-5">
+    <div class="tabs tabs-wrap" role="tablist" aria-label="Report type">
       ${tabs.map(([key, label]) => `<button role="tab" aria-selected="${ui.reportTab === key}" onclick="ui.reportTab='${key}';renderCurrentView()"
         class="tab">${label}</button>`).join('')}
     </div>`;
@@ -4591,9 +4629,12 @@ function openUserForm(userId = null) {
       ${u ? '' : field('Username *', textInput('username', '', 'required minlength="3" maxlength="50" autocomplete="off" placeholder="Username"'))}
       ${field('Full name *', textInput('fullName', u?.fullName || '', 'required maxlength="100" placeholder="Full name"'))}
       ${field('Email *', textInput('email', u?.email || '', 'required maxlength="100" placeholder="name@example.com"', { type: 'email' }))}
-      <div class="fk-span-2">${field('Role *', segmentedInput('role',
-        [{ value: 'Admin', label: 'Admin (Super Admin)' }, 'Staff', 'Cashier', 'Teacher'],
-        u?.role || 'Staff', 'onchange="refreshUserBranch(this.form)"'))}</div>
+      <div class="fk-span-2">${field('Role *', optionTiles('role', [
+        { value: 'Admin', label: 'Admin (Super Admin)', icon: 'fa-user-shield' },
+        { value: 'Staff', label: 'Staff', icon: 'fa-user' },
+        { value: 'Cashier', label: 'Cashier', icon: 'fa-cash-register' },
+        { value: 'Teacher', label: 'Teacher', icon: 'fa-chalkboard-user' }
+      ], u?.role || 'Staff', 'onchange="refreshUserBranch(this.form)"', { ariaLabel: 'Role' }))}</div>
       ${field('Branch', selectInput('branchId',
         branchOptions('All branches (Super Admin)'), u?.branchId ?? ''),
         'Required for Staff, Cashier and Teacher. Admin sees all branches.')}
