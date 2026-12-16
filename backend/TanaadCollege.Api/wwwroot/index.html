@@ -2,7 +2,7 @@
 <html lang="en" class="h-full bg-slate-50">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Tanaad College - Center of Leading IT & Technology</title>
   <link rel="icon" type="image/jpeg" href="/images/tanaad-logo.jpg">
   <!-- Tailwind CSS -->
@@ -413,6 +413,120 @@
     .fk-search{position:relative;flex:1;min-width:200px;max-width:420px}
     .fk-search .fk-control{padding-left:36px}
     .fk-search-icon{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:#64748b;font-size:14px;pointer-events:none}
+
+    /* ===== Mobile layout phase: native-like phone/tablet, no install ===== */
+    :root{--bottom-nav-h:56px;--safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px)}
+    *{-webkit-tap-highlight-color:transparent}
+    button,a,.nav-link,.tab,.section-chip{touch-action:manipulation}
+    .bottom-nav{display:none}
+    .filters-toggle{display:none}
+    .mobile-filters{display:contents}
+    #modal-backdrop{z-index:80}
+    #receipt-modal{z-index:90}
+    #toast-container{z-index:95}
+    .topbar-title-wrap{min-width:0;flex:1}
+    #page-title,#page-subtitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    @media(max-width:1023px){
+      #app-shell{height:100dvh}
+      #sidebar{z-index:60;width:min(300px,86vw);overscroll-behavior:contain;
+        padding-bottom:var(--safe-b)}
+      #sidebar-backdrop{z-index:55}
+      #sidebar nav{overscroll-behavior:contain}
+      #sidebar-toggle{display:none!important}
+      .topbar{flex-wrap:wrap;padding-top:calc(10px + var(--safe-t));padding-bottom:10px;row-gap:8px}
+      #page-title{font-size:20px;line-height:26px}
+      .topbar-actions{flex-shrink:0}
+      #intake-scope-wrap{order:3;flex:1 1 100%;display:flex!important;align-items:center;gap:8px}
+      #intake-scope-wrap[style*="display: none"],#intake-scope-wrap[style*="display:none"]{display:none!important}
+      #intake-scope-slot{flex:1;min-width:0!important}
+      #main-view{padding-bottom:calc(var(--bottom-nav-h) + var(--safe-b) + 24px)!important}
+      .bottom-nav{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;
+        height:calc(var(--bottom-nav-h) + var(--safe-b));padding-bottom:var(--safe-b);
+        background:#fff;border-top:1px solid var(--border);
+        box-shadow:0 -4px 16px rgba(15,23,42,.06)}
+      .bottom-nav-item{flex:1 1 0;min-width:0;min-height:56px;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;gap:2px;position:relative;background:none;border:0;
+        color:#475569;font-size:12px;line-height:16px;font-weight:500;cursor:pointer;padding:6px 2px}
+      .bottom-nav-item .bn-icon{display:flex;align-items:center;justify-content:center;
+        width:44px;height:26px;border-radius:999px;font-size:19px}
+      .bottom-nav-item.bn-active{color:var(--brand-700);font-weight:700}
+      .bottom-nav-item.bn-active .bn-icon{background:var(--brand-50)}
+      .bottom-nav-item.bn-active::before{content:'';position:absolute;top:0;left:50%;
+        transform:translateX(-50%);width:28px;height:3px;border-radius:0 0 3px 3px;background:var(--brand)}
+      .bottom-nav-item:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+      .sticky-save{bottom:calc(var(--bottom-nav-h) + var(--safe-b) + 8px);z-index:30;
+        padding-bottom:12px;border:1px solid var(--border);border-radius:12px}
+      #toast-container{top:auto;bottom:calc(var(--bottom-nav-h) + var(--safe-b) + 12px);
+        left:16px;right:16px;max-width:none}
+      .fk-modal-foot{padding-bottom:calc(16px + var(--safe-b))}
+      .fk-form-foot{padding-bottom:calc(16px + var(--safe-b))}
+      #modal-container{overscroll-behavior:contain}
+      .fk-modal-body{overscroll-behavior:contain}
+    }
+    @media(max-width:767px){
+      .filters-toggle{display:inline-flex;align-items:center;gap:6px;min-height:44px;
+        padding:8px 14px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;
+        font-size:14px;font-weight:600;color:var(--text);cursor:pointer}
+      .filters-toggle .filters-count{background:var(--brand);color:#fff;border-radius:999px;
+        min-width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;
+        font-size:12px;font-weight:700;padding:0 6px}
+      .mobile-filters{display:none;width:100%}
+      .mobile-filters.open{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+      .mobile-filters>*{min-width:0!important}
+      .mobile-filters .fk-switch-wrap{grid-column:1/-1}
+      .toolbar{gap:10px}
+      .toolbar .fk-search{flex:1 1 100%;min-width:0;max-width:none}
+      .toolbar .spacer{display:none}
+      .toolbar>.btn-primary{flex:1}
+      .toolbar>.text-sm{order:5}
+      .fk-search{min-width:0}
+      .fk-toolbar-control{min-width:0}
+    }
+    @media(max-width:639px){
+      #page-subtitle{display:none}
+      .topbar{padding-left:16px;padding-right:16px}
+      .quick-add-text,.quick-add-chevron{display:none}
+      #quick-add-btn{width:44px;height:44px;padding:0;border-radius:999px}
+      input,select,textarea,.fk-control,.fk-combo .fk-control,.fk-date .fk-control,
+      #main-view input,#main-view select,#modal-container input,#modal-container select,
+      #modal-container textarea,#login-overlay input{font-size:16px!important}
+      .card{padding:14px}
+      #main-view [style*="min-width"]{min-width:0!important}
+      #main-view .progress{min-width:0}
+      .summary-strip{display:grid!important;grid-template-columns:1fr 1fr;gap:12px!important}
+      .grid-cols-4{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+      .tabs{max-width:100%}
+      .tab{padding:6px 10px}
+      .row-menu-list{min-width:min(180px,calc(100vw - 32px));max-width:calc(100vw - 32px)}
+      .fk-date-pop{width:min(280px,calc(100vw - 32px))}
+      #receipt-modal{padding:12px;padding-bottom:calc(12px + var(--safe-b))}
+      #receipt-modal>div{max-height:calc(100dvh - 24px - var(--safe-b));overflow-y:auto}
+      #login-overlay{padding:16px;padding-bottom:calc(16px + var(--safe-b))}
+      #login-overlay>div{padding:24px!important;max-height:calc(100dvh - 32px);overflow-y:auto}
+      /* Labelled table cards */
+      .ds-table-scroll{overflow-x:visible}
+      .ds-table tbody tr{position:relative;padding:10px 16px 12px}
+      .ds-table tbody td{display:flex;align-items:flex-start;justify-content:space-between;
+        gap:16px;padding:5px 0;text-align:right;overflow-wrap:anywhere}
+      .ds-table tbody td::before{content:attr(data-label);flex:0 0 38%;text-align:left;
+        font-size:12px;line-height:16px;font-weight:600;text-transform:uppercase;
+        letter-spacing:.04em;color:var(--text-3);padding-top:2px}
+      .ds-table tbody td.cell-primary{display:block;text-align:left;padding:2px 36px 8px 0}
+      .ds-table tbody td.cell-primary::before{display:none}
+      .ds-table tbody td.cell-action{display:flex;justify-content:flex-end;padding-top:8px}
+      .ds-table tbody td.cell-action::before{display:none}
+      .ds-table tbody td.cell-check{position:absolute;top:10px;right:16px;padding:0}
+      .ds-table tbody td.cell-check::before{display:none}
+      .ds-table tbody td.cell-empty{display:none}
+      .ds-table td.num{text-align:right}
+      .ds-table .nowrap,.ds-table .mono{white-space:normal;overflow-wrap:anywhere}
+      .ds-pagination{flex-wrap:wrap}
+      #main-view h2,#main-view h3,#main-view h4,#main-view p{overflow-wrap:break-word}
+      .att-student{min-width:150px;max-width:180px}
+      .min-w-\[220px\]{min-width:0!important}
+      .cert-view{padding:20px!important}
+    }
+    @media print{.bottom-nav{display:none!important}}
   </style>
 </head>
 <body class="h-full font-sans antialiased flex flex-col">
@@ -595,24 +709,24 @@
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
       <!-- TOP HEADER -->
       <header class="topbar flex items-center justify-between gap-3 px-4 md:px-6 py-3 z-20">
-        <div class="flex items-center gap-4">
+        <div class="flex items-center gap-4 topbar-title-wrap">
           <button id="sidebar-toggle" onclick="toggleMobileSidebar()" class="btn btn-ghost lg:hidden" aria-label="Open navigation">
             <i data-lucide="menu" class="w-5 h-5"></i>
           </button>
-          <div>
+          <div class="topbar-title-wrap">
             <h1 id="page-title">Dashboard</h1>
             <p id="page-subtitle">Tanaad College - Center of Leading IT & Technology</p>
           </div>
         </div>
 
-        <div class="flex items-center gap-3">
-          <span id="intake-scope-wrap" class="hidden sm:flex items-center gap-2 text-sm" style="color:var(--text-2)">
+        <div class="flex items-center gap-3 topbar-actions">
+          <span id="intake-scope-wrap" class="flex items-center gap-2 text-sm" style="color:var(--text-2)">
             <span class="font-semibold">Intake:</span>
             <span id="intake-scope-slot" style="min-width:180px"></span>
           </span>
           <span class="row-menu">
-            <button type="button" class="btn btn-secondary" aria-haspopup="menu" aria-expanded="false"
-              onclick="toggleRowMenu(event, 'quick-add-menu')">+ Quick add <i class="fa-solid fa-chevron-down"></i></button>
+            <button type="button" id="quick-add-btn" class="btn btn-secondary" aria-haspopup="menu" aria-expanded="false" aria-label="Quick add"
+              onclick="toggleRowMenu(event, 'quick-add-menu')"><i class="fa-solid fa-plus" aria-hidden="true"></i><span class="quick-add-text">Quick add</span> <i class="fa-solid fa-chevron-down quick-add-chevron" aria-hidden="true"></i></button>
             <span id="quick-add-menu" class="row-menu-list hidden" role="menu">
               <button type="button" role="menuitem" onclick="closeRowMenus();openStudentForm()"><i class="fa-solid fa-user-plus"></i>New student</button>
               <button type="button" role="menuitem" onclick="closeRowMenus();openPaymentForm()"><i class="fa-solid fa-dollar-sign"></i>Record payment</button>
@@ -638,6 +752,21 @@
       </main>
     </div>
   </div>
+
+
+  <!-- BOTTOM NAVIGATION (mobile/tablet only) -->
+  <nav class="bottom-nav" aria-label="Primary">
+    <button type="button" class="bottom-nav-item" data-bottom-view="dashboard" onclick="navigate('dashboard')">
+      <span class="bn-icon"><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i></span><span>Dashboard</span></button>
+    <button type="button" class="bottom-nav-item" data-bottom-view="students" onclick="navigate('students')">
+      <span class="bn-icon"><i class="fa-solid fa-graduation-cap" aria-hidden="true"></i></span><span>Students</span></button>
+    <button type="button" class="bottom-nav-item" data-bottom-view="payments" onclick="navigate('payments')">
+      <span class="bn-icon"><i class="fa-solid fa-wallet" aria-hidden="true"></i></span><span>Payments</span></button>
+    <button type="button" class="bottom-nav-item" data-bottom-view="attendance" onclick="navigate('attendance')">
+      <span class="bn-icon"><i class="fa-solid fa-clipboard-check" aria-hidden="true"></i></span><span>Attendance</span></button>
+    <button type="button" class="bottom-nav-item" data-bottom-view="more" aria-haspopup="true" onclick="toggleMobileSidebar(true)">
+      <span class="bn-icon"><i class="fa-solid fa-bars" aria-hidden="true"></i></span><span>More</span></button>
+  </nav>
 
   <!-- ALL MODALS INCLUDED BELOW -->
   <div id="modal-backdrop" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 hidden flex items-center justify-center">

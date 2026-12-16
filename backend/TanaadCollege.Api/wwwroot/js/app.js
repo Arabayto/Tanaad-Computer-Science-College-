@@ -259,6 +259,7 @@ async function initApp() {
   document.getElementById('sidebar-user-role').textContent = roleLabel(user.role) + (user.branchName ? ' · ' + user.branchName : '');
   document.getElementById('nav-users').style.display = isAdmin() ? '' : 'none';
   document.getElementById('topbar-avatar').textContent = initials(user.fullName || user.username || 'User');
+  syncBottomNav();
   if (localStorage.getItem('tanaad_sidebar_collapsed') === '1' && window.innerWidth >= 768) {
     document.getElementById('sidebar').classList.add('sidebar-collapsed');
   }
@@ -413,6 +414,8 @@ function renderCurrentView() {
   if (view === 'payments') loadMonthlyLedgers();
   refreshIcons();
   enhanceTables(main);
+  enhanceToolbars(main);
+  syncBottomNav(view);
   main.scrollTop = 0;
 }
 async function retryLoad() {
@@ -446,6 +449,7 @@ function openModal(html, size = false) {
   container.querySelectorAll('form').forEach(form => { form.noValidate = true; });
   backdrop.classList.remove('hidden');
   backdrop.classList.add('flex');
+  enhanceTables(container);
   modalSnapshot = modalControlValues();
   const focusables = [...container.querySelectorAll(
     '.fk-modal-body input:not([type="hidden"]):not([disabled]), .fk-modal-body select:not([disabled]), ' +
@@ -1575,6 +1579,20 @@ function tableWrap(headers, rowsHtml) {
 }
 function enhanceTables(root = document) {
   root.querySelectorAll('.ds-table').forEach(table => {
+    // Mobile labelled cards: copy header text onto each cell as data-label.
+    const headers = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    [...(table.tBodies[0]?.rows || [])].forEach(row => {
+      let primaryDone = false;
+      [...row.cells].forEach((cell, col) => {
+        const label = headers[col] || '';
+        if (label) cell.dataset.label = label;
+        const text = cell.textContent.trim();
+        if (!label && cell.querySelector('input[type="checkbox"]')) cell.classList.add('cell-check');
+        else if (!label || label === 'Actions') cell.classList.add('cell-action');
+        else if (!primaryDone) { cell.classList.add('cell-primary'); primaryDone = true; }
+        if (!text && !cell.querySelector('button,input,select,a,.badge')) cell.classList.add('cell-empty');
+      });
+    });
     if (table.dataset.enhanced) return;
     table.dataset.enhanced = '1';
     const tbody = table.tBodies[0];
@@ -1612,6 +1630,52 @@ function enhanceTables(root = document) {
       th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sort(); } });
     });
     if (allRows.length) draw();
+  });
+}
+
+
+// ------------------------------------------------------- mobile layout
+function syncBottomNav(view = currentView()) {
+  const main = ['dashboard', 'students', 'payments', 'attendance'];
+  document.querySelectorAll('.bottom-nav-item').forEach(item => {
+    const target = item.dataset.bottomView;
+    if (target !== 'more') {
+      const side = document.getElementById('nav-' + target);
+      item.style.display = side && side.style.display === 'none' ? 'none' : '';
+    }
+    const active = target === view || (target === 'more' && !main.includes(view));
+    item.classList.toggle('bn-active', active);
+    if (active && target !== 'more') item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  });
+}
+function enhanceToolbars(root = document) {
+  root.querySelectorAll('.toolbar').forEach(toolbar => {
+    if (toolbar.dataset.mobileEnhanced) return;
+    const isFilter = el => el.classList?.contains('fk-toolbar-control') ||
+      el.classList?.contains('fk-date') || el.classList?.contains('fk-switch-wrap') ||
+      (!el.classList?.contains('fk-search') &&
+        el.querySelector?.('.fk-combo, .fk-select-wrap, .fk-date, .fk-switch-wrap'));
+    const filters = [...toolbar.children].filter(isFilter);
+    if (filters.length < 2) return;
+    toolbar.dataset.mobileEnhanced = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'mobile-filters';
+    filters[0].before(wrap);
+    filters.forEach(el => wrap.appendChild(el));
+    const activeCount = [...wrap.querySelectorAll('input[type="hidden"], select')]
+      .filter(el => el.value && el.value !== 'false').length;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'filters-toggle';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.innerHTML = `<i class="fa-solid fa-filter" aria-hidden="true"></i>Filters` +
+      (activeCount ? `<span class="filters-count">${activeCount}</span>` : '');
+    toggle.addEventListener('click', () => {
+      const open = wrap.classList.toggle('open');
+      toggle.setAttribute('aria-expanded', String(open));
+    });
+    wrap.before(toggle);
   });
 }
 
@@ -3812,7 +3876,7 @@ function renderPayments() {
       `<button type="button" role="tab" aria-selected="${ui.paymentTab === tab}" class="tab"
         onclick="ui.paymentTab='${tab}';renderCurrentView()">${label}</button>`).join('')}</span>
     <span style="flex:1"></span>${primaryBtn('Record payment', 'openPaymentForm()', 'fa-dollar-sign')}</div>`;
-  const summaryStrip = `<div class="card flex flex-wrap gap-6" style="margin-bottom:16px;padding:12px 16px">
+  const summaryStrip = `<div class="card flex flex-wrap gap-6 summary-strip" style="margin-bottom:16px;padding:12px 16px">
     ${summary.map(([label, value]) => `<span><span class="block text-xs font-semibold uppercase" style="color:var(--text-3)">${label}</span>
       <span class="block font-semibold" style="font-size:16px">${esc(value)}</span></span>`).join('')}</div>`;
   if (ui.paymentTab === 'monthly') {
@@ -4283,7 +4347,7 @@ function printCertificate(certificateId) {
   const c = state.certificates.find(x => x.id === certificateId);
   if (!c) return;
   document.getElementById('print-area').innerHTML = `
-    <div style="border:6px double #d4af37;padding:48px;text-align:center;max-width:900px;margin:0 auto">
+    <div class="cert-view" style="border:6px double #d4af37;padding:48px;text-align:center;max-width:900px;margin:0 auto">
       <h1 style="font-size:32px;margin:0">TANAAD COLLEGE</h1>
       <p style="letter-spacing:2px">CENTER OF LEADING IT &amp; TECHNOLOGY</p>
       <p style="margin-top:36px">This is to certify that</p>
