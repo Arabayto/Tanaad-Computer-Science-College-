@@ -93,6 +93,43 @@
     .sidebar-profile-mini {
       display: none !important;
     }
+    /* Searchable combobox (app.js comboInput) */
+    .combo-list { scrollbar-width: thin; }
+    .combo-option { cursor: pointer; }
+    .combo-option.combo-active { background: #ecfdf5; }
+    /* Attendance sheet (app.js renderAttendanceSheet): Sheets-style grid,
+       sticky student column + sticky date header, today highlighted. */
+    .att-wrap { overflow: auto; max-height: 68vh; border: 1px solid #e2e8f0; border-radius: 14px; }
+    .att-sheet { border-collapse: separate; border-spacing: 0; font-size: 13px; min-width: 100%; }
+    .att-sheet th, .att-sheet td { border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; }
+    .att-sheet thead th { position: sticky; top: 0; z-index: 3; background: #f8fafc; }
+    .att-sheet .att-student {
+      position: sticky; left: 0; z-index: 2; background: #fff;
+      min-width: 200px; max-width: 260px; padding: 7px 12px; text-align: left;
+      box-shadow: 1px 0 0 #e2e8f0;
+    }
+    .att-sheet thead .att-corner { z-index: 4; background: #f8fafc; }
+    .att-sheet tbody tr:hover .att-student { background: #f8fafc; }
+    .att-date { min-width: 58px; padding: 6px 4px; text-align: center; color: #334155; white-space: nowrap; }
+    .att-total-head { min-width: 92px; }
+    .att-td { padding: 0; text-align: center; background: #fff; }
+    .att-today-col { background: #fffbeb; }
+    .att-sheet thead .att-today-head { background: #fef3c7; color: #92400e; }
+    .att-cell {
+      width: 100%; min-width: 58px; height: 40px; font-weight: 900; font-size: 14px;
+      display: flex; align-items: center; justify-content: center; cursor: pointer;
+      background: transparent; border: 0;
+    }
+    .att-cell:hover { outline: 2px solid #10b981; outline-offset: -2px; }
+    .att-cell:focus-visible { outline: 2px solid #059669; outline-offset: -2px; }
+    .att-p { background: #d1fae5; color: #065f46; }
+    .att-a { background: #ffe4e6; color: #9f1239; }
+    .att-l { background: #fef3c7; color: #92400e; }
+    .att-e { background: #dbeafe; color: #1e40af; }
+    .att-blank { color: #cbd5e1; }
+    .att-blank:hover { background: #f0fdf4; }
+    .att-dirty { box-shadow: inset 0 0 0 2px #f59e0b; }
+    .att-total { padding: 5px 8px; min-width: 92px; background: #f8fafc; }
   </style>
 </head>
 <body class="h-full font-sans antialiased text-slate-800 bg-[#f4f7fb] flex flex-col">
@@ -149,11 +186,6 @@
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Students</span>
         </a>
 
-        <a href="#enrollments" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-enrollments">
-          <i data-lucide="user-check" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Enrollments</span>
-          <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Enrollments</span>
-        </a>
 
         <!-- SECTION: ACADEMICS -->
         <div class="sidebar-heading text-[10px] font-bold text-slate-400 tracking-wider uppercase px-3 pt-4 pb-1">Academics</div>

@@ -86,6 +86,13 @@ namespace TanaadCollege.Api.Controllers
                                  branchNames.TryGetValue(cs.BranchId.Value, out var branchName)
                         ? branchName
                         : null,
+                    ClassTimeLabel = SectionLabels.ClassTimeLabel(cs),
+                    Label = SectionLabels.ClearLabel(cs,
+                        cs.BranchId.HasValue && branchNames.TryGetValue(cs.BranchId.Value, out var bn)
+                            ? bn : null),
+                    SectionLabel = SectionLabels.ClearLabel(cs,
+                        cs.BranchId.HasValue && branchNames.TryGetValue(cs.BranchId.Value, out var bn2)
+                            ? bn2 : null),
                     Schedules = cs.Schedules
                         .OrderBy(sch => SchedulingConflictService.DayIndex(sch.DayOfWeek))
                         .ThenBy(sch => sch.TimeSlot?.StartTime ?? TimeSpan.MaxValue)
@@ -111,15 +118,40 @@ namespace TanaadCollege.Api.Controllers
             return Ok(result);
         }
 
+        /// <summary>
+        /// Attendance grid for one section. Single day:
+        /// ?sectionId=1&amp;date=2026-12-16. Date range (Sheets grid):
+        /// ?sectionId=1&amp;from=2026-12-01&amp;to=2026-12-31.
+        /// Response keeps the single-day shape (section, date,
+        /// students[].status for that date) and additively returns
+        /// from/to, dates[] (every yyyy-MM-dd in range) and
+        /// students[].records, a map of yyyy-MM-dd -> status holding
+        /// only dates actually marked.
+        /// </summary>
         [HttpGet("grid")]
         public async Task<IActionResult> GetGrid(
             [FromQuery] int sectionId,
-            [FromQuery] string? date)
+            [FromQuery] string? date,
+            [FromQuery] string? from = null,
+            [FromQuery] string? to = null)
         {
             if (sectionId <= 0)
                 return BadRequest(new { message = "A class section is required." });
             if (!TryParseDate(date, out var day))
                 return BadRequest(new { message = "Date must be in yyyy-MM-dd format." });
+
+            DateTime rangeFrom = day, rangeTo = day;
+            if (!string.IsNullOrWhiteSpace(from) || !string.IsNullOrWhiteSpace(to))
+            {
+                if (!TryParseExactDate(from, out rangeFrom)
+                    || !TryParseExactDate(to, out rangeTo))
+                    return BadRequest(new { message = "From and to must both be in yyyy-MM-dd format." });
+                if (rangeTo < rangeFrom)
+                    return BadRequest(new { message = "To date must not be before from date." });
+                if ((rangeTo - rangeFrom).TotalDays > 365)
+                    return BadRequest(new { message = "Date range cannot exceed 366 days." });
+                day = rangeFrom;
+            }
 
             var scope = await _branchScope.GetAsync(User);
             var section = await LoadSectionAsync(sectionId);
@@ -133,15 +165,31 @@ namespace TanaadCollege.Api.Controllers
                 ? list
                 : new List<SectionStudent>();
 
+            var rangeEndExclusive = rangeTo.AddDays(1);
             var records = await _db.AttendanceRecords
                 .AsNoTracking()
-                .Where(a => a.ClassSectionId == sectionId && a.Date == day)
+                .Where(a => a.ClassSectionId == sectionId
+                            && a.Date >= rangeFrom && a.Date < rangeEndExclusive)
                 .ToListAsync();
-            var statusByStudent = records
+            var recordsByStudent = records
                 .GroupBy(a => a.StudentId)
-                .ToDictionary(g => g.Key, g => g.First().Status);
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.GroupBy(a => a.Date.Date)
+                        .ToDictionary(
+                            d => d.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                            d => CanonicalStatus(d.First().Status) ?? d.First().Status));
+
+            var dates = new List<string>();
+            for (var d = rangeFrom; d <= rangeTo; d = d.AddDays(1))
+                dates.Add(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            var dayKey = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
             var branchNames = await _branchScope.BranchNamesAsync();
+            string? sectionBranchName = section.BranchId.HasValue &&
+                    branchNames.TryGetValue(section.BranchId.Value, out var branchName)
+                ? branchName
+                : null;
             return Ok(new
             {
                 Section = new
@@ -155,10 +203,10 @@ namespace TanaadCollege.Api.Controllers
                     IntakeId = section.IntakeId,
                     IntakeName = section.Intake?.Name ?? string.Empty,
                     BranchId = section.BranchId,
-                    BranchName = section.BranchId.HasValue &&
-                                 branchNames.TryGetValue(section.BranchId.Value, out var branchName)
-                        ? branchName
-                        : null,
+                    BranchName = sectionBranchName,
+                    ClassTimeLabel = SectionLabels.ClassTimeLabel(section),
+                    Label = SectionLabels.ClearLabel(section, sectionBranchName),
+                    SectionLabel = SectionLabels.ClearLabel(section, sectionBranchName),
                     Schedules = section.Schedules
                         .OrderBy(sch => SchedulingConflictService.DayIndex(sch.DayOfWeek))
                         .ThenBy(sch => sch.TimeSlot?.StartTime ?? TimeSpan.MaxValue)
@@ -171,19 +219,29 @@ namespace TanaadCollege.Api.Controllers
                         })
                         .ToList()
                 },
-                Date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Date = dayKey,
+                From = dates[0],
+                To = dates[dates.Count - 1],
+                Dates = dates,
                 Students = students
                     .OrderBy(st => st.StudentName, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(st => st.StudentId)
-                    .Select(st => new
+                    .Select(st =>
                     {
-                        st.StudentId,
-                        st.StudentCode,
-                        st.StudentName,
-                        st.EnrollmentId,
-                        Status = statusByStudent.TryGetValue(st.StudentId, out var status)
-                            ? CanonicalStatus(status) ?? "Present"
-                            : "Present"
+                        var studentRecords = recordsByStudent.TryGetValue(st.StudentId, out var map)
+                            ? map
+                            : new Dictionary<string, string>();
+                        return new
+                        {
+                            st.StudentId,
+                            st.StudentCode,
+                            st.StudentName,
+                            st.EnrollmentId,
+                            Status = studentRecords.TryGetValue(dayKey, out var status)
+                                ? status
+                                : "Present",
+                            Records = studentRecords
+                        };
                     })
                     .ToList()
             });
@@ -402,6 +460,17 @@ namespace TanaadCollege.Api.Controllers
             return result.ToDictionary(
                 kv => kv.Key,
                 kv => kv.Value.Values.ToList());
+        }
+
+        private static bool TryParseExactDate(string? value, out DateTime day)
+        {
+            day = default;
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            if (!DateTime.TryParseExact(value.Trim(), "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                return false;
+            day = DateTime.SpecifyKind(parsed.Date, DateTimeKind.Utc);
+            return true;
         }
 
         private static bool TryParseDate(string? value, out DateTime day)

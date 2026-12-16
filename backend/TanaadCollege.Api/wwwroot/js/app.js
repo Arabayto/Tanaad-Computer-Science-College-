@@ -96,7 +96,7 @@ function missingChips(missingMonths) {
   const list = missingMonths || [];
   if (!list.length) return '<span class="text-xs text-slate-400">None</span>';
   return `<span class="flex flex-wrap gap-1">${list.map(m =>
-    `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">${esc(m.monthLabel || formatFeeMonth(m.month))} ${money(m.balance)}</span>`).join('')}</span>`;
+    `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">${esc(m.label || m.monthLabel || formatFeeMonth(m.month))} ${money(m.balance)}</span>`).join('')}</span>`;
 }
 
 async function api(url, options = {}) {
@@ -124,7 +124,9 @@ async function api(url, options = {}) {
       const details = Object.values(data.errors).flat().join(' ');
       if (details) message = details;
     }
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
@@ -230,13 +232,15 @@ const state = {
   monthlyLedgers: [], attendanceSections: [], attendanceGrid: null
 };
 const ui = {
-  studentSearch: '', studentStatus: '', enrollmentSearch: '', enrollmentStatus: '',
+  studentSearch: '', studentStatus: '',
   paymentSearch: '', paymentMethod: '', examSearch: '', certificateSearch: '',
   intakeYear: '', timetableDay: '', courseSearch: '', reportTab: 'revenue-course',
   monthlySearch: '', monthlyCourse: '', monthlyIntake: '', monthlyMonth: '', monthlyMissingOnly: false,
   paymentCourse: '', paymentIntake: '', paymentMonth: '',
-  attendanceDate: '', attendanceSectionId: '',
-  enrollmentChecked: {}, bulkTargetIntake: '', bulkTargetSection: '', visibleEnrollmentIds: []
+  attendanceDate: '', attendanceSectionId: '', attendanceMode: 'week',
+  enrollmentChecked: {}, bulkTargetIntake: '', bulkTargetSection: '', visibleEnrollmentIds: [],
+  bulkAssignTimeSlotId: '', profileAssignTime: {}, visibleNoTimeEnrollmentIds: [],
+  classSearch: ''
 };
 function resetState() {
   for (const key of Object.keys(state)) {
@@ -334,10 +338,9 @@ function toggleMobileSidebar(force) {
 const VIEWS = {
   dashboard: ['Dashboard', 'Overview of students, fees and today’s classes'],
   students: ['Students', 'Register, search and manage student records'],
-  enrollments: ['Enrollments', 'Course enrollments, fees and section assignment'],
   classes: ['Class Sections', 'Sections, rooms, instructors and schedules'],
   timetable: ['Timetable', 'Weekly class timetable with parallel classes'],
-  attendance: ['Attendance', 'Daily attendance for Diploma in ICT sections'],
+  attendance: ['Attendance', 'Diploma in ICT attendance sheet — students by date'],
   courses: ['Courses & Curricula', 'Programs, categories and curriculum modules'],
   intakes: ['Intakes / Cohorts', 'Monthly intake batches and registration'],
   payments: ['Payments Ledger', 'Fee payments, receipts and balances'],
@@ -372,7 +375,7 @@ function renderCurrentView() {
   });
   toggleMobileSidebar(false);
   const renderers = {
-    dashboard: renderDashboard, students: renderStudents, enrollments: renderEnrollments,
+    dashboard: renderDashboard, students: renderStudents,
     classes: renderClasses, timetable: renderTimetable, attendance: renderAttendance, courses: renderCourses,
     intakes: renderIntakes, payments: renderPayments, exams: renderExams,
     certificates: renderCertificates, branches: renderBranches, rooms: renderRooms, reports: renderReports,
@@ -462,6 +465,468 @@ function selectInput(name, options, selected = '', attrs = '') {
   }).join('');
   return `<select name="${name}" class="${inputCls}" ${attrs}>${opts}</select>`;
 }
+// ------------------------------------------------------- searchable combobox
+// comboInput(name, options, selected, opts) -> HTML string.
+//   options: [{ value, label, sub?, search? }]  (sub = small second line,
+//            search = extra text matched by typing but not shown)
+//   opts:    { placeholder, required, onchange, disabled }
+// The hidden input carries name + value, so FormData and
+// form.querySelector('[name="x"]').value keep working exactly like a
+// <select>. opts.onchange runs with `this` = the hidden input (so existing
+// handlers like "refreshX(this.form)" / "ui.y=this.value;..." work) whenever
+// a value is chosen or cleared. Type to filter; ArrowUp/ArrowDown + Enter
+// choose; Escape closes; the x button clears. Duplicate-looking options
+// (same label) are shown once. Works in dynamically rendered pages/modals
+// via delegated document listeners; all option text is escaped.
+const comboRegistry = new Map();
+let comboSeq = 0;
+function dedupeComboOptions(options) {
+  const seenValues = new Set(), seenLabels = new Set(), out = [];
+  for (const o of options || []) {
+    const value = o?.value ?? '';
+    const label = String(o?.label ?? '');
+    if (!label) continue;
+    const valueKey = String(value), labelKey = label.toLowerCase();
+    if (seenValues.has(valueKey) || seenLabels.has(labelKey)) continue;
+    seenValues.add(valueKey); seenLabels.add(labelKey);
+    out.push({ value, label, sub: o.sub || '', search: o.search || '' });
+  }
+  return out;
+}
+function comboInput(name, options, selected = '', opts = {}) {
+  const id = 'combo-' + (++comboSeq);
+  const normalized = dedupeComboOptions(options);
+  comboRegistry.set(id, { options: normalized, onchange: opts.onchange || '', required: !!opts.required, filtered: normalized });
+  if (comboRegistry.size > 400) { // prune entries whose DOM is gone
+    for (const key of comboRegistry.keys()) {
+      if (comboRegistry.size <= 200) break;
+      if (!document.querySelector(`[data-combo-id="${key}"]`)) comboRegistry.delete(key);
+    }
+  }
+  const sel = normalized.find(o => String(o.value) === String(selected ?? ''));
+  const label = sel ? sel.label : '';
+  return `<div class="combo relative" data-combo-id="${id}">
+    <input type="text" class="combo-text ${inputCls} pr-9" value="${esc(label)}"
+      placeholder="${esc(opts.placeholder || 'Type to search…')}" autocomplete="off" spellcheck="false"
+      role="combobox" aria-expanded="false" aria-autocomplete="list"${opts.required ? ' required' : ''}${opts.disabled ? ' disabled' : ''}>
+    <button type="button" tabindex="-1" aria-label="Clear selection"
+      class="combo-clear absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 ${label ? '' : 'hidden'}"><i class="fa-solid fa-xmark text-xs pointer-events-none"></i></button>
+    <input type="hidden" name="${esc(name)}" value="${esc(sel ? sel.value : '')}" class="combo-value">
+    <div class="combo-list hidden absolute left-0 right-0 top-full z-50 mt-1 max-h-64 overflow-y-auto custom-scrollbar bg-white border border-slate-200 rounded-xl shadow-xl py-1" role="listbox"></div>
+  </div>`;
+}
+function comboEntry(root) { return comboRegistry.get(root?.dataset?.comboId); }
+function comboMatches(option, term) {
+  if (!term) return true;
+  const hay = `${option.label} ${option.sub} ${option.search}`.toLowerCase();
+  return term.toLowerCase().split(/\s+/).filter(Boolean).every(word => hay.includes(word));
+}
+function renderComboList(root, term) {
+  const entry = comboEntry(root);
+  const list = root.querySelector('.combo-list');
+  if (!entry || !list) return;
+  entry.filtered = entry.options.filter(o => comboMatches(o, term));
+  const selectedValue = root.querySelector('.combo-value').value;
+  let active = entry.filtered.findIndex(o => String(o.value) === String(selectedValue));
+  if (active < 0) active = entry.filtered.length ? 0 : -1;
+  root.dataset.activeIndex = String(active);
+  list.innerHTML = entry.filtered.length ? entry.filtered.map((o, i) => `
+    <div class="combo-option px-3.5 py-2 text-sm ${i === active ? 'combo-active' : ''}" role="option"
+      aria-selected="${String(o.value) === String(selectedValue)}" data-index="${i}">
+      <span class="block font-semibold text-slate-800">${esc(o.label)}</span>
+      ${o.sub ? `<span class="block text-xs text-slate-400">${esc(o.sub)}</span>` : ''}
+    </div>`).join('')
+    : '<div class="px-3.5 py-2.5 text-sm text-slate-400">No matches</div>';
+}
+function openCombo(root, termOverride) {
+  const entry = comboEntry(root);
+  if (!entry) return;
+  document.querySelectorAll('.combo').forEach(other => { if (other !== root) closeCombo(other); });
+  const text = root.querySelector('.combo-text');
+  const hidden = root.querySelector('.combo-value');
+  let term = termOverride !== undefined ? termOverride : text.value;
+  const sel = entry.options.find(o => String(o.value) === String(hidden.value));
+  if (sel && term === sel.label) term = ''; // show everything, not just the pick
+  renderComboList(root, term);
+  const list = root.querySelector('.combo-list');
+  const rect = root.getBoundingClientRect();
+  const openUp = rect.bottom + 270 > window.innerHeight && rect.top > 270;
+  list.style.top = openUp ? 'auto' : '';
+  list.style.bottom = openUp ? 'calc(100% + 4px)' : '';
+  list.classList.remove('hidden');
+  text.setAttribute('aria-expanded', 'true');
+}
+function closeCombo(root) {
+  const list = root?.querySelector('.combo-list');
+  if (list) list.classList.add('hidden');
+  root?.querySelector('.combo-text')?.setAttribute('aria-expanded', 'false');
+}
+function comboIsOpen(root) {
+  const list = root?.querySelector('.combo-list');
+  return !!list && !list.classList.contains('hidden');
+}
+function fireComboChange(root) {
+  const hidden = root.querySelector('.combo-value');
+  hidden.dispatchEvent(new Event('change', { bubbles: true }));
+  const onchange = comboEntry(root)?.onchange;
+  if (onchange) new Function('event', onchange).call(hidden, new Event('change'));
+}
+function chooseCombo(root, option) {
+  if (!option) return;
+  const hidden = root.querySelector('.combo-value');
+  const text = root.querySelector('.combo-text');
+  hidden.value = option.value;
+  text.value = option.label;
+  root.querySelector('.combo-clear').classList.remove('hidden');
+  closeCombo(root);
+  fireComboChange(root);
+}
+function clearCombo(root, focus = true) {
+  const hidden = root.querySelector('.combo-value');
+  const text = root.querySelector('.combo-text');
+  const hadValue = hidden.value !== '' || text.value !== '';
+  hidden.value = '';
+  text.value = '';
+  root.querySelector('.combo-clear').classList.add('hidden');
+  closeCombo(root);
+  if (hadValue) fireComboChange(root);
+  if (focus) text.focus();
+}
+function setComboValue(root, value) {
+  const entry = comboEntry(root);
+  if (!entry) return;
+  const sel = entry.options.find(o => String(o.value) === String(value ?? ''));
+  root.querySelector('.combo-value').value = sel ? sel.value : '';
+  root.querySelector('.combo-text').value = sel ? sel.label : '';
+  root.querySelector('.combo-clear').classList.toggle('hidden', !sel);
+}
+function revertComboText(root) {
+  const entry = comboEntry(root);
+  if (!entry) return;
+  const hidden = root.querySelector('.combo-value');
+  const text = root.querySelector('.combo-text');
+  const exact = entry.options.find(o => o.label.toLowerCase() === text.value.trim().toLowerCase());
+  if (!hidden.value && exact && text.value.trim()) { chooseCombo(root, exact); return; }
+  const sel = entry.options.find(o => String(o.value) === String(hidden.value));
+  text.value = sel ? sel.label : '';
+  root.querySelector('.combo-clear').classList.toggle('hidden', !sel && !text.value);
+}
+function moveComboActive(root, delta) {
+  const entry = comboEntry(root);
+  if (!entry?.filtered?.length) return;
+  const next = Math.min(entry.filtered.length - 1,
+    Math.max(0, (num(root.dataset.activeIndex) || 0) + delta));
+  root.dataset.activeIndex = String(next);
+  root.querySelectorAll('.combo-option').forEach((el, i) =>
+    el.classList.toggle('combo-active', i === next));
+  root.querySelectorAll('.combo-option')[next]?.scrollIntoView({ block: 'nearest' });
+}
+document.addEventListener('focusin', event => {
+  const root = event.target.closest?.('.combo');
+  if (root && event.target.classList.contains('combo-text')) openCombo(root);
+});
+document.addEventListener('input', event => {
+  if (!event.target.classList?.contains('combo-text')) return;
+  const root = event.target.closest('.combo');
+  root.querySelector('.combo-value').value = ''; // typed text is not a pick yet
+  root.querySelector('.combo-clear').classList.toggle('hidden', !event.target.value);
+  openCombo(root, event.target.value);
+});
+document.addEventListener('focusout', event => {
+  const root = event.target.closest?.('.combo');
+  if (!root || root.contains(event.relatedTarget)) return;
+  closeCombo(root);
+  revertComboText(root);
+});
+document.addEventListener('mousedown', event => {
+  const option = event.target.closest?.('.combo-option');
+  if (option) {
+    event.preventDefault();
+    const root = option.closest('.combo');
+    chooseCombo(root, comboEntry(root)?.filtered?.[num(option.dataset.index)]);
+    return;
+  }
+  const clear = event.target.closest?.('.combo-clear');
+  if (clear) { event.preventDefault(); clearCombo(clear.closest('.combo')); }
+});
+document.addEventListener('click', event => {
+  const root = event.target.closest?.('.combo');
+  if (!root) { document.querySelectorAll('.combo').forEach(closeCombo); return; }
+  if (event.target.closest('.combo-option') || event.target.closest('.combo-clear')) {
+    event.preventDefault(); // stop <label> activation re-focusing/reopening
+    return;
+  }
+  if (event.target.classList.contains('combo-text')) openCombo(root);
+});
+document.addEventListener('mouseover', event => {
+  const option = event.target.closest?.('.combo-option');
+  if (!option) return;
+  const root = option.closest('.combo');
+  root.dataset.activeIndex = option.dataset.index;
+  root.querySelectorAll('.combo-option').forEach((el, i) =>
+    el.classList.toggle('combo-active', i === num(option.dataset.index)));
+});
+document.addEventListener('keydown', event => {
+  if (!event.target.classList?.contains('combo-text')) return;
+  const root = event.target.closest('.combo');
+  const entry = comboEntry(root);
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (!comboIsOpen(root)) openCombo(root);
+    else moveComboActive(root, event.key === 'ArrowDown' ? 1 : -1);
+  } else if (event.key === 'Enter' && comboIsOpen(root)) {
+    event.preventDefault();
+    const active = entry?.filtered?.[num(root.dataset.activeIndex)];
+    if (active) chooseCombo(root, active);
+    else revertComboText(root);
+  } else if (event.key === 'Escape' && comboIsOpen(root)) {
+    event.preventDefault();
+    event.stopPropagation(); // keep the modal open; only close the list
+    closeCombo(root);
+    revertComboText(root);
+  } else if (event.key === 'Tab') {
+    closeCombo(root);
+    revertComboText(root);
+  }
+}, true);
+
+// ------------------------------------------------- shared option builders
+function fmtTime(value) {
+  if (!value) return '';
+  const m = String(value).trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?$/);
+  if (!m) return String(value).trim();
+  let hour = num(m[1]);
+  let suffix = m[3] ? m[3].toUpperCase() : '';
+  if (!suffix) { suffix = hour >= 12 ? 'PM' : 'AM'; hour = hour % 12 || 12; }
+  return `${hour}:${m[2]} ${suffix}`;
+}
+function slotLabel(slot) {
+  if (!slot) return '';
+  const range = [fmtTime(slot.startTime), fmtTime(slot.endTime)].filter(Boolean).join(' – ');
+  return range || slot.name || '';
+}
+function sortedSlots() {
+  return [...(state.slots || [])].filter(t => t.isActive !== false)
+    .sort((a, b) => String(a.startTime || a.name).localeCompare(String(b.startTime || b.name)));
+}
+function timeSlotComboOptions() {
+  return sortedSlots().map(t => ({
+    value: t.id, label: slotLabel(t),
+    sub: t.sessionType || '', search: `${t.name || ''} ${t.sessionType || ''}`
+  }));
+}
+function courseComboOptions(courses, withFee = false) {
+  return (courses || []).map(c => ({
+    value: c.id, label: c.name,
+    sub: [c.code, c.categoryName, withFee ? money(c.defaultFee) : ''].filter(Boolean).join(' · '),
+    search: `${c.code || ''} ${c.categoryName || ''}`
+  }));
+}
+function batchComboOptions(intakes) {
+  return (intakes || []).map(i => ({
+    value: i.id, label: i.name,
+    sub: [i.registrationOpen ? 'Open' : 'Closed',
+      i.startDate ? `${fmtDate(i.startDate)} – ${fmtDate(i.endDate)}` : ''].filter(Boolean).join(' · '),
+    search: i.code || ''
+  }));
+}
+function moduleComboOptions(course) {
+  return (course?.modules || []).map(m => ({
+    value: m.id, label: m.name,
+    sub: [m.sequenceOrder ? `Component ${num(m.sequenceOrder)}` : '',
+      m.examRequired ? 'Has exam' : ''].filter(Boolean).join(' · ')
+  }));
+}
+function roomComboOptions(rooms) {
+  return (rooms || []).map(r => ({
+    value: r.id, label: r.name, sub: `${num(r.capacity)} seats${r.status ? ' · ' + r.status : ''}`
+  }));
+}
+function instructorComboOptions(instructors) {
+  return (instructors || []).map(i => ({
+    value: i.id, label: i.name, sub: i.specialization || '', search: i.phone || ''
+  }));
+}
+function studentComboLabel(s) {
+  return [s.studentId || s.studentCode || s.id, s.fullName || s.studentName,
+    s.phone || s.studentPhone || 'no phone'].filter(Boolean).join(' · ');
+}
+function studentComboOptions(students) {
+  return (students || []).map(s => ({
+    value: s.id, label: studentComboLabel(s),
+    sub: [s.latestCourse, s.latestIntake, s.branchName].filter(Boolean).join(' · '),
+    search: `${s.fullName || ''} ${s.studentId || ''} ${s.phone || ''}`
+  }));
+}
+// Section label everywhere: time · component/course · batch · branch ·
+// room · teacher (only the parts that exist, never repeated).
+function sectionById(id) { return (state.sections || []).find(s => s.id === num(id)) || null; }
+function scheduleTimeLabel(sc) {
+  if (!sc) return '';
+  if (sc.startTime || sc.endTime) {
+    return [fmtTime(sc.startTime), fmtTime(sc.endTime)].filter(Boolean).join(' – ');
+  }
+  return String(sc.timeSlot || '').trim();
+}
+function timeLabelForSection(sec) {
+  if (!sec) return '';
+  if (sec.classTimeLabel || sec.timeLabel) return sec.classTimeLabel || sec.timeLabel;
+  return [...new Set((sec.schedules || []).map(scheduleTimeLabel).filter(Boolean))].join(', ');
+}
+// Minutes after midnight of a section's earliest class time (for sorting
+// time-first lists); sections with no time sort last.
+function sectionTimeSortKey(sec) {
+  let best = 24 * 60 + 1;
+  for (const sc of sec?.schedules || []) {
+    const raw = String(sc.startTime || sc.timeSlot || '');
+    const m = raw.match(/(\d{1,2}):(\d{2})\s*([AaPp][Mm])?/);
+    if (!m) continue;
+    let hour = num(m[1]);
+    const suffix = (m[3] || '').toUpperCase();
+    if (suffix === 'PM' && hour < 12) hour += 12;
+    if (suffix === 'AM' && hour === 12) hour = 0;
+    best = Math.min(best, hour * 60 + num(m[2]));
+  }
+  return best;
+}
+// The one label used for a section everywhere it is picked or listed:
+// time · component/course · batch · branch (· room · teacher).
+// Built from parts, never from the legacy section name, so two sections
+// that only differ by an old "Afternoon"/"Evening" name stop looking
+// identical -- their real times tell them apart.
+function sectionDisplayParts(sec) {
+  if (!sec) return { time: '', component: '', course: '', batch: '', branch: '', room: '', teacher: '' };
+  const firstSchedule = (sec.schedules || [])[0] || {};
+  return {
+    time: timeLabelForSection(sec),
+    component: sec.moduleName || '',
+    course: sec.courseName || '',
+    batch: sec.intakeName || '',
+    branch: sec.branchName || branchNameById(sec.branchId),
+    room: sec.roomName || firstSchedule.roomName || firstSchedule.room || '',
+    teacher: sec.instructorName || firstSchedule.instructorName || firstSchedule.instructor || ''
+  };
+}
+function sectionDisplayLabel(sec, includeRoomTeacher = false) {
+  if (!sec) return '';
+  const p = sectionDisplayParts(sec);
+  const parts = [p.time || 'No time set', p.component || p.course, p.batch, p.branch];
+  if (includeRoomTeacher) parts.push(p.room, p.teacher);
+  const seen = new Set();
+  const label = parts.filter(part => {
+    const key = String(part || '').trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key); return true;
+  }).join(' · ');
+  return label || sec.sectionName || 'Section';
+}
+function sectionLabel(sec) {
+  if (!sec) return '';
+  if (sec.label || sec.sectionLabel) return sec.label || sec.sectionLabel;
+  const firstSchedule = (sec.schedules || [])[0] || {};
+  const parts = [timeLabelForSection(sec), sec.moduleName || sec.courseName,
+    sec.intakeName, sec.branchName || branchNameById(sec.branchId),
+    sec.roomName || firstSchedule.roomName,
+    sec.instructorName || firstSchedule.instructorName];
+  const seen = new Set();
+  return parts.filter(p => {
+    const key = String(p || '').trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key); return true;
+  }).join(' · ');
+}
+function sectionComboOption(sec) {
+  const count = sec.studentCount ?? sec.enrolledCount;
+  return {
+    value: sec.id ?? sec.sectionId,
+    label: sectionDisplayLabel(sec),
+    sub: [count !== undefined && count !== null ? `${num(count)} students` : '',
+      sec.sectionName,
+      sec.maxCapacity ? `${num(sec.enrolledCount)}/${num(sec.maxCapacity)} seats` : '']
+      .filter(Boolean).join(' · '),
+    search: [sec.sectionName, sec.courseName, sec.moduleName, sec.intakeName,
+      sec.branchName, sec.roomName, sec.instructorName,
+      timeLabelForSection(sec)].filter(Boolean).join(' ')
+  };
+}
+// Does this enrollment/student actually have a class time? Legacy rows
+// carry the literal label "Unassigned", which must not count as a time.
+function enrollmentHasTime(e) {
+  if (!e) return false;
+  if (e.primarySectionId || e.timeSlotId) return true;
+  if ((e.schedules || []).length) return true;
+  if (String(e.classTimeLabel || '').trim()) return true;
+  const label = String(e.primarySectionLabel || e.sectionName || '').trim();
+  return !!label && !/unassigned/i.test(label);
+}
+function studentHasTime(s, e) {
+  if (enrollmentHasTime(e)) return true;
+  if (!s) return false;
+  if (s.primarySectionId) return true;
+  if (String(s.classTimeLabel || '').trim()) return true;
+  const label = String(s.primarySectionLabel || '').trim();
+  return !!label && !/unassigned/i.test(label);
+}
+function noTimeBadge() { return badge('No time assigned', 'amber'); }
+function enrollmentSectionLabel(e) {
+  if (!e) return '';
+  const known = e.primarySectionId ? sectionById(e.primarySectionId) : null;
+  if (known) return sectionDisplayLabel(known);
+  const label = String(e.primarySectionLabel || e.sectionName || '').trim();
+  return /unassigned/i.test(label) ? '' : label;
+}
+function enrollmentTimeLabel(e) {
+  if (!e) return '';
+  return e.classTimeLabel || timeLabelForSection(sectionById(e.primarySectionId)) || '';
+}
+function enrollmentComboOptions(list) {
+  return (list || []).map(e => {
+    const student = (state.students || []).find(s => s.id === e.studentId);
+    return {
+      value: e.id,
+      label: [e.studentCode || student?.studentId, e.studentName || student?.fullName,
+        e.studentPhone || student?.phone || 'no phone'].filter(Boolean).join(' · '),
+      sub: [e.courseName, e.moduleName, e.intakeName, enrollmentSectionLabel(e),
+        num(e.remainingBalance) > 0 ? `balance ${money(e.remainingBalance)}` : '']
+        .filter(Boolean).join(' · '),
+      search: `${e.courseName || ''} ${e.intakeName || ''} ${e.branchName || ''}`
+    };
+  });
+}
+// Payment stage (Diploma: $15 per component + certificate stage). Prefers
+// backend stage fields; falls back to walking the fee structure with the
+// amount paid so far. Returns null when nothing is known.
+function isDiplomaCourse(name) { return /diploma/i.test(String(name || '')); }
+function stageInfo(source, courseId, totalPaid) {
+  if (source && (source.currentStageLabel || source.currentStageDue !== undefined ||
+      source.paidStages !== undefined || source.totalStages !== undefined)) {
+    return {
+      label: source.currentStageLabel || '',
+      due: source.currentStageDue !== undefined && source.currentStageDue !== null
+        ? num(source.currentStageDue) : null,
+      paidStages: source.paidStages, totalStages: source.totalStages
+    };
+  }
+  const items = [...(feeStructureFor(courseId)?.items || [])]
+    .sort((a, b) => num(a.sequenceOrder) - num(b.sequenceOrder));
+  if (!items.length) return null;
+  let paidLeft = num(totalPaid), paidStages = 0;
+  for (const item of items) {
+    if (paidLeft >= num(item.amount)) { paidLeft -= num(item.amount); paidStages++; }
+    else return { label: item.itemName, due: num(item.amount) - paidLeft, paidStages, totalStages: items.length };
+  }
+  return { label: 'All stages paid', due: 0, paidStages, totalStages: items.length };
+}
+function stageText(info) {
+  if (!info) return '';
+  const parts = [];
+  if (info.label) parts.push(info.label);
+  if (info.due !== null && info.due !== undefined) {
+    parts.push(num(info.due) > 0 ? `${money(info.due)} due` : 'nothing due');
+  }
+  if (info.totalStages) parts.push(`${num(info.paidStages)}/${num(info.totalStages)} stages paid`);
+  return parts.join(' · ');
+}
 function formButtons(submitLabel) {
   return `<button type="button" onclick="closeModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold">Cancel</button>
     <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow">${esc(submitLabel)}</button>`;
@@ -469,6 +934,14 @@ function formButtons(submitLabel) {
 async function submitForm(event, handler) {
   event.preventDefault();
   const form = event.target;
+  const missingCombo = [...form.querySelectorAll('.combo')].find(root =>
+    comboEntry(root)?.required && !root.querySelector('.combo-value').value);
+  if (missingCombo) {
+    showToast('Please choose an option from the list — type to search, then pick one.', 'error');
+    missingCombo.querySelector('.combo-text').focus();
+    openCombo(missingCombo);
+    return;
+  }
   const submit = form.querySelector('[type="submit"]');
   if (submit) { submit.disabled = true; submit.classList.add('opacity-60'); }
   try {
@@ -544,7 +1017,7 @@ function renderDashboard() {
   const stats = d.stats || {};
   const kpis = [
     ['fa-graduation-cap', 'Total Students', num(d.totalStudents), `${num(d.activeStudents)} active`],
-    ['fa-user-check', 'Active Enrollments', num(d.activeEnrollments), `${num(stats.newRegistrationsThisMonth)} new this month`],
+    ['fa-user-check', 'Students in Courses', num(d.activeEnrollments), `${num(stats.newRegistrationsThisMonth)} new this month`],
     ['fa-wallet', 'Collected This Month', money(d.monthlyRevenue), `${money(stats.todaysPayments)} today`],
     ['fa-scale-balanced', 'Outstanding Balance', money(d.outstandingBalance), `${money(stats.totalFeesExpected)} expected total`],
     ['fa-book-open', 'Active Courses', num(stats.activeCourses), `${num(stats.upcomingExams)} upcoming exams`],
@@ -565,7 +1038,7 @@ function renderDashboard() {
     </div>
     <div class="flex flex-wrap gap-2 mb-6">
       ${btn('Register Student', 'openStudentForm()', 'green', 'fa-user-plus')}
-      ${btn('New Enrollment', 'openEnrollmentForm()', 'dark', 'fa-user-check')}
+      ${btn('Enroll Student', 'openEnrollmentForm()', 'dark', 'fa-user-check')}
       ${btn('Record Payment', 'openPaymentForm()', 'dark', 'fa-dollar-sign')}
       ${btn('Live Timetable', "navigate('timetable')", 'slate', 'fa-calendar-clock')}
     </div>
@@ -610,37 +1083,102 @@ function renderDashboard() {
 }
 
 // ------------------------------------------------------------------ students
+function primaryEnrollmentForStudent(student) {
+  const list = (state.enrollments || []).filter(e => e.studentId === student.id);
+  return list.find(e => e.status === 'Active') || list[0] || null;
+}
 function renderStudents() {
   const term = ui.studentSearch.toLowerCase();
-  const rows = state.students.filter(s =>
-    (!ui.studentStatus || s.status === ui.studentStatus) &&
-    (!term || [s.fullName, s.studentId, s.phone, s.branchName].join(' ').toLowerCase().includes(term)));
+  const rows = state.students.filter(s => {
+    const e = primaryEnrollmentForStudent(s);
+    return (!ui.studentStatus || s.status === ui.studentStatus) &&
+      (!term || [s.fullName, s.studentId, s.phone, s.branchName, s.latestCourse,
+        s.latestIntake, s.moduleName, s.classTimeLabel, s.primarySectionLabel,
+        e?.courseName, e?.intakeName, e?.moduleName, enrollmentSectionLabel(e),
+        e && !studentHasTime(s, e) ? 'no time assigned' : '']
+        .join(' ').toLowerCase().includes(term));
+  });
+  ui.visibleEnrollmentIds = rows.map(s => primaryEnrollmentForStudent(s)?.id).filter(Boolean);
+  ui.visibleNoTimeEnrollmentIds = rows
+    .filter(s => { const e = primaryEnrollmentForStudent(s); return e && !studentHasTime(s, e); })
+    .map(s => primaryEnrollmentForStudent(s).id);
   return pageHeader('Students', `${rows.length} of ${state.students.length} students`,
       btn('Register Student', 'openStudentForm()', 'green', 'fa-user-plus')) + `
     <div class="flex flex-wrap gap-3 mb-4">
-      ${searchBox(ui.studentSearch, "ui.studentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search name, ID or phone…')}
+      ${searchBox(ui.studentSearch, "ui.studentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search name, ID, phone, course or batch…')}
+      <div class="flex-1 min-w-[220px]">${comboInput('studentJump', studentComboOptions(state.students), '',
+        { placeholder: 'Jump to student profile…', onchange: 'if (this.value) viewStudent(Number(this.value))' })}</div>
       <select onchange="ui.studentStatus=this.value;renderCurrentView()" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
         ${['', 'Active', 'Inactive', 'Suspended', 'Completed'].map(s =>
           `<option value="${s}" ${ui.studentStatus === s ? 'selected' : ''}>${s || 'All student statuses'}</option>`).join('')}
       </select>
     </div>
-    ${rows.length ? tableWrap(['Student', 'Contact', 'Branch', 'Latest Course', 'Fees', 'Balance', 'Student Status', 'Payment Status', 'Actions'],
-      rows.map(s => `<tr class="hover:bg-slate-50">
-        <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(s.fullName)}</span>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 mb-4">
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="flex items-center gap-2 text-sm font-bold text-slate-700 pb-2.5">
+          <input type="checkbox" onchange="selectAllEnrollments(this.checked)" class="w-4 h-4 accent-emerald-600">
+          Select all <span id="bulk-count" class="text-slate-400 font-semibold">${Object.keys(ui.enrollmentChecked).length} selected</span>
+        </label>
+        <div class="flex-1 min-w-[200px]">${field('Move selected to batch',
+          comboInput('bulkTargetIntake', batchComboOptions(state.intakes), ui.bulkTargetIntake,
+            { placeholder: 'Search target batch…', onchange: 'refreshBulkSections(this)' }))}</div>
+        <div class="flex-1 min-w-[220px]">${field('Target section (optional)',
+          `<span id="bulk-section-wrap">${bulkSectionOptions(ui.bulkTargetIntake, ui.bulkTargetSection)}</span>`)}</div>
+        <button type="button" onclick="bulkMoveEnrollments()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow">
+          <i class="fa-solid fa-arrow-right-arrow-left"></i> Move selected</button>
+      </div>
+      <p class="text-xs text-slate-400 mt-2">Tick students below, choose the target batch, then move. Payment history, stage balances and unpaid months move with each student.</p>
+      <div class="flex flex-wrap items-end gap-3 mt-4 pt-4 border-t border-slate-100">
+        <div class="flex-1 min-w-[200px]">${field('Assign class time to selected',
+          comboInput('bulkAssignTimeSlotId', timeSlotComboOptions(), ui.bulkAssignTimeSlotId,
+            { placeholder: 'Search time, e.g. 8:00 AM…', onchange: 'ui.bulkAssignTimeSlotId=this.value' }))}</div>
+        <button type="button" onclick="bulkAssignTime()" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold shadow">
+          <i class="fa-solid fa-clock"></i> Assign time</button>
+        ${ui.visibleNoTimeEnrollmentIds.length ? `<button type="button" onclick="selectNoTimeEnrollments()" class="px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-sm font-bold">
+          Select ${ui.visibleNoTimeEnrollmentIds.length} with no time</button>` : ''}
+      </div>
+      <p class="text-xs text-slate-400 mt-2">Students marked <strong class="text-amber-700">No time assigned</strong> are not in any class section yet, so they do not appear in Attendance. Tick them, pick a time, then Assign time.</p>
+    </div>
+    ${rows.length ? tableWrap(['Select', 'Student', 'Contact', 'Branch', 'Course', 'Batch', 'Time / Section', 'Current Payment Stage', 'Status', 'Actions'],
+      rows.map(s => {
+        const e = primaryEnrollmentForStudent(s);
+        const courseName = s.latestCourse || e?.courseName || '';
+        const moduleName = s.moduleName || e?.moduleName || '';
+        const hasTime = studentHasTime(s, e);
+        const timeSection = hasTime
+          ? ([s.classTimeLabel || enrollmentTimeLabel(e), moduleName].filter(Boolean).join(' · ') ||
+             enrollmentSectionLabel(e) ||
+             (s.primarySectionLabel && !/unassigned/i.test(s.primarySectionLabel) ? s.primarySectionLabel : ''))
+          : '';
+        const info = stageInfo(e || s, e?.courseId, e ? e.totalPaid : s.totalFeesPaid) ||
+          stageInfo(s, e?.courseId, s.totalFeesPaid);
+        const stageCell = info && (info.label || info.due !== null)
+          ? esc(stageText(info))
+          : (num(s.remainingBalance) > 0 ? `${money(s.remainingBalance)} balance` : 'Settled');
+        return `<tr class="hover:bg-slate-50">
+        <td class="px-4 py-3"><input type="checkbox" class="enrollment-check w-4 h-4 accent-emerald-600"
+          ${e ? '' : 'disabled title="No course yet — register the student in a course first"'}
+          ${e && ui.enrollmentChecked[e.id] ? 'checked' : ''}
+          ${e ? `onchange="toggleEnrollmentCheck(${e.id}, this.checked)"` : ''}
+          aria-label="Select ${esc(s.fullName)}"></td>
+        <td class="px-4 py-3"><button class="font-bold text-slate-900 hover:underline" onclick="viewStudent(${s.id})">${esc(s.fullName)}</button>
           <span class="block text-xs text-slate-400 font-mono">${esc(s.studentId)} · ${esc(s.gender || '')}</span></td>
         <td class="px-4 py-3">${esc(s.phone || '—')}</td>
         <td class="px-4 py-3">${esc(s.branchName || branchNameById(s.branchId) || '—')}${s.originalBranchName && s.originalBranchName !== s.branchName ? `<span class="block text-xs text-slate-400">from ${esc(s.originalBranchName)}</span>` : ''}</td>
-        <td class="px-4 py-3">${esc(s.latestCourse || '—')}<span class="block text-xs text-slate-400">${esc(s.latestIntake || '')}</span></td>
-        <td class="px-4 py-3">${money(s.totalFeesPaid)} <span class="text-slate-400">/ ${money(s.totalFeesExpected)}</span></td>
-        <td class="px-4 py-3 font-bold ${num(s.remainingBalance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(s.remainingBalance)}</td>
-        <td class="px-4 py-3">${statusBadge(s.status)}</td>
-        <td class="px-4 py-3">${statusBadge(s.paymentStatus || '—')}</td>
+        <td class="px-4 py-3">${esc(courseName || '—')}${moduleName ? `<span class="block text-xs text-slate-400">${esc(moduleName)}</span>` : ''}</td>
+        <td class="px-4 py-3">${esc(s.latestIntake || e?.intakeName || '—')}</td>
+        <td class="px-4 py-3">${e
+          ? (hasTime ? esc(timeSection || '—') : noTimeBadge())
+          : '<span class="text-slate-400">No course yet</span>'}</td>
+        <td class="px-4 py-3 font-semibold ${info && num(info.due) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${stageCell}</td>
+        <td class="px-4 py-3">${statusBadge(s.status)} ${statusBadge(s.paymentStatus || '—')}</td>
         <td class="px-4 py-3"><div class="flex flex-wrap gap-1.5 justify-end">
           ${btn('View', `viewStudent(${s.id})`)}
           ${btn('Edit', `openStudentForm(${s.id})`)}
           ${btn('Transfer', `openTransferBranch(${s.id})`, 'amber')}
           ${isAdmin() ? btn('Delete', `deleteStudent(${s.id})`, 'red') : ''}
-        </div></td></tr>`).join(''))
+        </div></td></tr>`;
+      }).join(''))
     : emptyState('fa-graduation-cap', 'No students found', 'Register the first student or clear the search.',
         `<div class="mt-4">${btn('Register Student', 'openStudentForm()', 'green', 'fa-user-plus')}</div>`)}`;
 }
@@ -684,6 +1222,32 @@ function refreshFirstPayment(form) {
   const input = form.querySelector('[name="firstPayment"]');
   if (input) input.value = firstPaymentDefault(form.querySelector('[name="courseId"]').value);
 }
+function moduleField(courseId, selectedModuleId = '') {
+  const course = state.courses.find(c => c.id === num(courseId));
+  if (!course?.modules?.length) return '';
+  const selected = selectedModuleId || course.modules[0].id;
+  return field('Component / Module *', comboInput('moduleId', moduleComboOptions(course), selected,
+    { placeholder: 'Search component…', required: true }));
+}
+function studentTimeField(selected = '') {
+  const options = timeSlotComboOptions();
+  if (!options.length) {
+    return field('Student time',
+      '<p class="text-sm text-slate-500 py-2">No time slots yet — add them in Rooms &amp; Faculty.</p><input type="hidden" name="timeSlotId" value="">');
+  }
+  return field('Student time *', comboInput('timeSlotId', options, selected,
+    { placeholder: 'Search time, e.g. 8:00 AM…', required: true }),
+    'The class section is found or created from the course, component, batch, branch and this time.');
+}
+function refreshCourseModules(form, wrapId) {
+  const courseId = form.querySelector('[name="courseId"]').value;
+  const wrap = document.getElementById(wrapId);
+  if (wrap) wrap.innerHTML = moduleField(courseId);
+}
+function refreshStudentCourse(form) {
+  refreshCourseModules(form, 'student-module-wrap');
+  refreshFirstPayment(form);
+}
 function openStudentForm(studentId = null) {
   const s = studentId ? state.students.find(x => x.id === studentId) : null;
   const user = currentUser();
@@ -704,17 +1268,13 @@ function openStudentForm(studentId = null) {
         (s || branchLocked) ? 'required disabled' : 'required'),
         s ? 'Use Transfer Branch on the student profile to move branches.' : (branchLocked ? 'Your branch.' : ''))}
       ${s ? '' : `
-      ${field('Course *', selectInput('courseId',
-        [{ value: '', label: 'Select course…' },
-         ...state.courses.filter(c => c.isActive)
-          .map(c => ({ value: c.id, label: `${c.name} — ${money(c.defaultFee)}` }))], courseId,
-        'required onchange="refreshStudentSections(this.form);refreshFirstPayment(this.form)"'))}
-      ${field('Intake *', selectInput('intakeId',
-        [{ value: '', label: 'Select intake…' },
-         ...sortedIntakes.map(i => ({ value: i.id, label: i.name + (i.registrationOpen ? ' (open)' : ' (closed)') }))],
-        intakeId, 'required onchange="refreshStudentSections(this.form)"'))}
-      <div class="sm:col-span-2">${field('Class section (optional)',
-        `<span id="student-section-wrap">${sectionOptions(courseId, intakeId, '')}</span>`)}</div>
+      ${field('Course *', comboInput('courseId',
+        courseComboOptions(state.courses.filter(c => c.isActive), true), courseId,
+        { placeholder: 'Search course…', required: true, onchange: 'refreshStudentCourse(this.form)' }))}
+      <div id="student-module-wrap" class="contents">${moduleField(courseId)}</div>
+      ${field('Batch *', comboInput('intakeId', batchComboOptions(sortedIntakes), intakeId,
+        { placeholder: 'Search batch…', required: true }))}
+      ${studentTimeField()}
       ${firstPaymentFields(courseId)}`}
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Register & Enroll')}</div>
     </form>`));
@@ -743,11 +1303,14 @@ function openStudentForm(studentId = null) {
       const enrolled = await apiJson('/api/enrollments', 'POST', {
         studentId: num(newStudentId), courseId: num(fd.get('courseId')),
         intakeId: num(fd.get('intakeId')),
-        primarySectionId: fd.get('primarySectionId') ? num(fd.get('primarySectionId')) : null,
+        moduleId: fd.get('moduleId') ? num(fd.get('moduleId')) : null,
+        timeSlotId: fd.get('timeSlotId') ? num(fd.get('timeSlotId')) : null,
+        branchId,
+        primarySectionId: null, // backend finds or creates the section from course/component/batch/branch/time
         scheduleType: course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal',
         startDate: todayInput(), expectedEndDate: todayInput(),
         tuitionFee: num(course?.defaultFee ?? 0),
-        certificateFee: 0, // certificate included in course total (Basic $42)
+        certificateFee: 0, // certificate is a fee-structure stage (Diploma Certificate Fee)
         discount: num(fd.get('discount'))
       });
       const enrollmentId = enrolled?.enrollmentId ?? enrolled?.enrollment?.id ?? enrolled?.id;
@@ -769,11 +1332,6 @@ function openStudentForm(studentId = null) {
     await reload(['students', 'enrollments', 'sections', 'dashboard', 'payments']);
     renderCurrentView();
   }));
-}
-function refreshStudentSections(form) {
-  const courseId = form.querySelector('[name="courseId"]').value;
-  const intakeId = form.querySelector('[name="intakeId"]').value;
-  document.getElementById('student-section-wrap').innerHTML = sectionOptions(courseId, intakeId);
 }
 
 async function deleteStudent(studentId) {
@@ -805,12 +1363,28 @@ async function viewStudent(studentId) {
   const payments = enrollments.flatMap(e => (e.payments || []).map(p => ({ ...p, courseName: p.courseName || e.courseName })));
   const exams = profile.examResults || [];
   const certificates = profile.certificates || [];
+  const hasDiploma = enrollments.some(e => isDiplomaCourse(e.courseName)) ||
+    isDiplomaCourse(s.latestCourse);
+  const primary = enrollments.find(e => e.status === 'Active') || enrollments[0] || null;
+  const primaryInfo = primary
+    ? stageInfo(primary.monthlyLedger || primary, primary.courseId, primary.totalPaid) ||
+      stageInfo(primary, primary.courseId, primary.totalPaid)
+    : null;
+  // Diploma is paid stage by stage ($15 per component + certificate stage):
+  // never show the whole-course total; show the current stage and its due.
+  const summaryCards = hasDiploma
+    ? [['Current stage', primaryInfo?.label || primary?.moduleName || s.moduleName || '—'],
+       ['Current stage due', primaryInfo && primaryInfo.due !== null ? money(primaryInfo.due) : '—'],
+       ['Stages paid', primaryInfo?.totalStages
+          ? `${num(primaryInfo.paidStages)} / ${num(primaryInfo.totalStages)}` : '—'],
+       ['Paid so far', money(fin.totalPaid)]]
+    : [['Expected', money(fin.totalExpected)], ['Paid', money(fin.totalPaid)],
+       ['Balance', money(fin.remainingBalance)], ['Payment status', fin.status || s.paymentStatus || '—']];
   openModal(modalShell(`${s.fullName || 'Student'} · ${s.studentId || ''}`, `
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
-      ${[['Expected', money(fin.totalExpected)], ['Paid', money(fin.totalPaid)],
-         ['Balance', money(fin.remainingBalance)], ['Payment status', fin.status || s.paymentStatus || '—']]
+      ${summaryCards
         .map(([label, value]) => `<div class="bg-slate-50 rounded-2xl p-4">
-          <p class="text-[11px] font-bold text-slate-500 uppercase">${label}</p>
+          <p class="text-[11px] font-bold text-slate-500 uppercase">${esc(label)}</p>
           <p class="text-lg font-black text-slate-900">${esc(value)}</p></div>`).join('')}
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm mb-6">
@@ -829,31 +1403,79 @@ async function viewStudent(studentId) {
       ${btn('Edit Student', `openStudentForm(${s.id})`)}
       ${btn('Transfer Branch', `openTransferBranch(${s.id})`, 'amber', 'fa-arrow-right-arrow-left')}
     </div>
-    <h4 class="font-black text-slate-900 mb-3">Enrollments</h4>
-    ${enrollments.length ? tableWrap(['Course', 'Intake', 'Section', 'Fees', 'Balance', 'Status'],
-      enrollments.map(e => `<tr>
-        <td class="px-4 py-3 font-bold">${esc(e.courseName)}<span class="block text-xs text-slate-400 font-normal">${esc(e.categoryName || '')}</span></td>
+    <h4 class="font-black text-slate-900 mb-3">Course &amp; Time / Study Details</h4>
+    ${enrollments.length ? tableWrap(['Course / Component', 'Batch', 'Time / Section', 'Payment Stage', 'Status', ''],
+      enrollments.map(e => {
+        const diploma = isDiplomaCourse(e.courseName);
+        const info = stageInfo(e.monthlyLedger || e, e.courseId, e.totalPaid) ||
+          stageInfo(e, e.courseId, e.totalPaid);
+        const stageCell = diploma
+          ? (info ? esc(stageText(info)) : '—')
+          : `${money(e.totalPaid)} / ${money(e.totalExpectedAmount)}<span class="block text-xs text-slate-400">balance ${money(e.remainingBalance)}</span>`;
+        const hasTime = enrollmentHasTime(e);
+        const timeSection = hasTime
+          ? ([enrollmentTimeLabel(e), e.moduleName].filter(Boolean).join(' · ') ||
+             enrollmentSectionLabel(e))
+          : '';
+        return `<tr>
+        <td class="px-4 py-3 font-bold">${esc(e.courseName)}<span class="block text-xs text-slate-400 font-normal">${esc(e.moduleName || e.categoryName || '')}</span></td>
         <td class="px-4 py-3">${esc(e.intakeName)}</td>
-        <td class="px-4 py-3">${esc(e.primarySectionName || 'Unassigned')}
+        <td class="px-4 py-3">${hasTime ? esc(timeSection || '—') : noTimeBadge()}
           ${(e.schedules || []).map(sc => `<span class="block text-xs text-slate-400">${esc(sc.dayOfWeek)} ${esc(sc.timeSlot)} · ${esc(sc.room)}</span>`).join('')}</td>
-        <td class="px-4 py-3">${money(e.totalPaid)} / ${money(e.totalExpectedAmount)}</td>
-        <td class="px-4 py-3 font-bold">${money(e.remainingBalance)}</td>
-        <td class="px-4 py-3">${statusBadge(e.status)} ${statusBadge(e.paymentStatus)}</td></tr>`).join(''))
-      : '<p class="text-sm text-slate-500 mb-4">No enrollments yet.</p>'}
+        <td class="px-4 py-3 font-semibold">${stageCell}</td>
+        <td class="px-4 py-3">${statusBadge(e.status)} ${statusBadge(e.paymentStatus)}</td>
+        <td class="px-4 py-3"><div class="flex flex-wrap gap-1.5 justify-end">
+          ${num(e.remainingBalance) > 0 ? btn('Pay', `openPaymentForm({enrollmentId:${e.id}})`, 'green') : ''}
+          ${btn('Edit', `openEnrollmentForm({enrollmentId:${e.id}})`)}
+        </div></td></tr>`;
+      }).join(''))
+      : '<p class="text-sm text-slate-500 mb-4">No course yet. Use Enroll in Course above.</p>'}
+    ${enrollments.filter(e => e.status === 'Active').map(e => {
+      const currentSlotId = (e.schedules || [])[0]?.timeSlotId || '';
+      if (ui.profileAssignTime[e.id] === undefined && currentSlotId) {
+        ui.profileAssignTime[e.id] = currentSlotId;
+      }
+      const slots = timeSlotComboOptions();
+      return `<div class="border ${enrollmentHasTime(e) ? 'border-slate-200' : 'border-amber-300 bg-amber-50/60'} rounded-2xl p-4 mb-4">
+        <div class="flex flex-wrap items-end gap-3">
+          <div class="flex-1 min-w-[220px]">
+            <p class="text-sm font-black text-slate-900 mb-1">Assign class time
+              <span class="font-semibold text-slate-500">· ${esc([e.courseName, e.moduleName, e.intakeName].filter(Boolean).join(' · '))}</span></p>
+            <p class="text-xs text-slate-500 mb-2">${enrollmentHasTime(e)
+              ? `Current time: <strong class="text-slate-800">${esc(enrollmentTimeLabel(e) || enrollmentSectionLabel(e))}</strong>. Pick a different time to move the student.`
+              : 'This student has <strong class="text-amber-800">no time assigned</strong>, so they are not in a class section or in Attendance yet. Pick their class time:'}</p>
+            ${slots.length
+              ? comboInput(`assignTime${e.id}`, slots, ui.profileAssignTime[e.id] || '',
+                  { placeholder: 'Search time, e.g. 8:00 AM…',
+                    onchange: `ui.profileAssignTime[${e.id}]=this.value` })
+              : '<p class="text-sm text-slate-500">No time slots yet — add them in Rooms &amp; Faculty.</p>'}
+          </div>
+          ${slots.length ? `<button type="button" onclick="assignTimeToEnrollment(${e.id}, ${s.id}, ${e.moduleId ? num(e.moduleId) : 0})"
+            class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow">
+            <i class="fa-solid fa-clock"></i> Assign time</button>` : ''}
+        </div>
+      </div>`;
+    }).join('')}
     ${enrollments.map(e => {
       const ledger = e.monthlyLedger || {};
       const months = ledger.months || [];
       if (!months.length && !(ledger.missingMonths || []).length) return '';
+      const info = stageInfo(ledger, e.courseId, e.totalPaid);
       return `<div class="mt-4">
-        <p class="text-sm font-bold text-slate-700 mb-2">${esc(e.courseName)}${e.intakeName ? ' · ' + esc(e.intakeName) : ''} — monthly fees
-          ${ledger.currentMonthOutstanding !== undefined && ledger.currentMonthOutstanding !== null
-            ? `<span class="font-normal text-slate-500">· current month outstanding <strong class="text-rose-600">${money(ledger.currentMonthOutstanding)}</strong></span>` : ''}</p>
+        <p class="text-sm font-bold text-slate-700 mb-2">${esc(e.courseName)}${e.intakeName ? ' · ' + esc(e.intakeName) : ''} — payment stages
+          ${info && (info.label || info.due !== null)
+            ? `<span class="font-normal text-slate-500">· current stage <strong class="text-slate-800">${esc(info.label || '—')}</strong>${info.due !== null ? `, due <strong class="text-rose-600">${money(info.due)}</strong>` : ''}${info.totalStages ? ` · ${num(info.paidStages)}/${num(info.totalStages)} stages paid` : ''}</span>`
+            : (ledger.currentMonthOutstanding !== undefined && ledger.currentMonthOutstanding !== null
+              ? `<span class="font-normal text-slate-500">· current month outstanding <strong class="text-rose-600">${money(ledger.currentMonthOutstanding)}</strong></span>` : '')}</p>
         ${(ledger.missingMonths || []).length ? `<div class="mb-2 flex flex-wrap items-center gap-2"><span class="text-xs font-bold text-rose-700">Missing:</span>${missingChips(ledger.missingMonths)}</div>` : ''}
-        ${months.length ? tableWrap(['Month', 'Expected', 'Paid', 'Balance', 'Status'],
+        ${months.length ? tableWrap(['Stage', 'Expected', 'Paid', 'Balance', 'Status'],
           months.map(m => {
-            const missing = /missing|unpaid|overdue/i.test(String(m.status || '')) || (num(m.balance) > 0 && !m.isCurrentMonth && /partial/i.test(String(m.status || '')));
-            return `<tr class="${missing ? 'bg-rose-50' : (m.isCurrentMonth ? 'bg-amber-50' : '')}">
-              <td class="px-4 py-2.5 font-bold">${esc(m.monthLabel || formatFeeMonth(m.month) || m.label || '—')}${m.label && m.monthLabel && m.label !== m.monthLabel ? `<span class="block text-xs text-slate-400 font-normal">${esc(m.label)}</span>` : ''}${m.isCurrentMonth ? ' ' + badge('Current', 'amber') : ''}</td>
+            const stageLabel = m.label || m.monthLabel || formatFeeMonth(m.month);
+            const isCurrent = m.isCurrentMonth ||
+              (ledger.currentStageLabel && stageLabel === ledger.currentStageLabel);
+            const missing = /missing|unpaid|overdue/i.test(String(m.status || '')) || (num(m.balance) > 0 && !isCurrent && /partial/i.test(String(m.status || '')));
+            return `<tr class="${missing ? 'bg-rose-50' : (isCurrent ? 'bg-amber-50' : '')}">
+              <td class="px-4 py-2.5 font-bold">${esc(stageLabel)}${m.isCertificate ? ' ' + badge('Certificate', 'amber') : ''}${m.monthLabel && m.label && m.monthLabel !== m.label ? `<span class="block text-xs text-slate-400 font-normal">${esc(m.monthLabel)}</span>` : ''}${isCurrent ? ' ' + badge('Current stage', 'amber') : ''}</td>
               <td class="px-4 py-2.5">${money(m.expected)}</td>
               <td class="px-4 py-2.5">${money(m.paid)}</td>
               <td class="px-4 py-2.5 font-bold ${num(m.balance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(m.balance)}</td>
@@ -898,7 +1520,7 @@ function openTransferBranch(studentId) {
   openModal(modalShell('Transfer Branch', `
     <form id="transfer-form" class="space-y-4">
       <p class="text-sm text-slate-600">Move <strong>${esc(s.fullName || 'this student')}</strong>${s.branchName ? ` from <strong>${esc(s.branchName)}</strong>` : ''} to another branch.
-      Enrollment, payment history, balances and unpaid months are preserved.</p>
+      Course, time, payment history, balances and unpaid stages are preserved.</p>
       ${field('Target branch *', selectInput('toBranchId',
         [{ value: '', label: 'Select branch…' }, ...targets], '', 'required'))}
       ${field('Notes', `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000"></textarea>`)}
@@ -909,23 +1531,20 @@ function openTransferBranch(studentId) {
       toBranchId: num(fd.get('toBranchId')), notes: fd.get('notes').trim()
     });
     closeModal();
-    showToast('Student transferred. History, balances and unpaid months preserved.', 'success');
+    showToast('Student transferred. History, balances and unpaid stages preserved.', 'success');
     await reload(['students', 'enrollments', 'payments', 'dashboard']);
     renderCurrentView();
   }));
 }
 
-// --------------------------------------------------------------- enrollments
+// ------------------------------------------- bulk batch move (Students page)
 function bulkSectionOptions(targetIntakeId, selected = '') {
-  const options = [{ value: '', label: 'No section (keep / unassigned)' }];
-  (state.sections || [])
-    .filter(sec => sec.status === 'Active' && (!targetIntakeId || sec.intakeId === num(targetIntakeId)))
-    .forEach(sec => options.push({
-      value: sec.id,
-      label: `${sec.sectionName} · ${sec.courseName} · ${sec.intakeName}`
-    }));
-  return selectInput('bulkTargetSection', options, selected,
-    'onchange="ui.bulkTargetSection=this.value"');
+  const options = [{ value: '', label: 'No section (keep current / unassigned)' },
+    ...(state.sections || [])
+      .filter(sec => sec.status === 'Active' && (!targetIntakeId || sec.intakeId === num(targetIntakeId)))
+      .map(sectionComboOption)];
+  return comboInput('bulkTargetSection', options, selected,
+    { placeholder: 'Search target section…', onchange: 'ui.bulkTargetSection=this.value' });
 }
 function toggleEnrollmentCheck(id, checked) {
   if (checked) ui.enrollmentChecked[id] = true; else delete ui.enrollmentChecked[id];
@@ -939,11 +1558,11 @@ function selectAllEnrollments(checked) {
   (ui.visibleEnrollmentIds || []).forEach(id => {
     if (checked) ui.enrollmentChecked[id] = true; else delete ui.enrollmentChecked[id];
   });
-  document.querySelectorAll('.enrollment-check').forEach(cb => { cb.checked = checked; });
+  document.querySelectorAll('.enrollment-check').forEach(cb => { if (!cb.disabled) cb.checked = checked; });
   updateBulkCount();
 }
-function refreshBulkSections(select) {
-  ui.bulkTargetIntake = select.value;
+function refreshBulkSections(hiddenInput) {
+  ui.bulkTargetIntake = hiddenInput.value;
   ui.bulkTargetSection = '';
   const wrap = document.getElementById('bulk-section-wrap');
   if (wrap) wrap.innerHTML = bulkSectionOptions(ui.bulkTargetIntake);
@@ -965,126 +1584,138 @@ async function bulkMoveEnrollments() {
     showToast(result?.message || `${moved.length || enrollmentIds.length} student(s) moved. Payment history preserved.`, 'success');
     openModal(modalShell('Batch Move Complete', `
       <p class="text-sm text-slate-600 mb-4">${esc(result?.message || 'Students moved. Payment history, balances and unpaid months preserved.')}
-      Current-month outstanding for the cashier:</p>
-      ${moved.length ? tableWrap(['Student', 'Course / Batch', 'Current Month Outstanding', 'Missing Months'],
+      Current stage due for the cashier:</p>
+      ${moved.length ? tableWrap(['Student', 'Course / Batch', 'Current Stage Due', 'Missing Stages'],
         moved.map(m => `<tr>
           <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(m.studentName || '—')}</span>
             <span class="block text-xs text-slate-400 font-mono">${esc(m.studentCode || '')}${m.studentPhone ? ' · ' + esc(m.studentPhone) : ''}</span></td>
-          <td class="px-4 py-3">${esc(m.courseName || '—')}<span class="block text-xs text-slate-400">${esc(m.intakeName || '')}</span></td>
-          <td class="px-4 py-3 font-black ${num(m.currentMonthOutstanding) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(m.currentMonthOutstanding)}</td>
+          <td class="px-4 py-3">${esc(m.courseName || '—')}<span class="block text-xs text-slate-400">${esc([m.moduleName, m.intakeName, m.primarySectionLabel || m.classTimeLabel].filter(Boolean).join(' · '))}</span></td>
+          <td class="px-4 py-3 font-black ${num(m.currentStageDue ?? m.currentMonthOutstanding) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${m.currentStageLabel ? `<span class="block text-xs font-semibold text-slate-500">${esc(m.currentStageLabel)}</span>` : ''}${money(m.currentStageDue ?? m.currentMonthOutstanding)}</td>
           <td class="px-4 py-3">${missingChips(m.missingMonths)}</td></tr>`).join(''))
       : '<p class="text-sm text-slate-500">Move completed.</p>'}`,
       btn('Close', 'closeModal()', 'green')), true);
   } catch (err) { showToast(err.message, 'error'); }
 }
-function renderEnrollments() {
-  const term = ui.enrollmentSearch.toLowerCase();
-  const rows = state.enrollments.filter(e =>
-    (!ui.enrollmentStatus || e.status === ui.enrollmentStatus) &&
-    (!term || [e.studentName, e.studentCode, e.courseName, e.intakeName, e.branchName].join(' ').toLowerCase().includes(term)));
-  ui.visibleEnrollmentIds = rows.map(e => e.id);
-  return pageHeader('Enrollments', `${rows.length} of ${state.enrollments.length} enrollments`,
-      btn('New Enrollment', 'openEnrollmentForm()', 'green', 'fa-user-check')) + `
-    <div class="flex flex-wrap gap-3 mb-4">
-      ${searchBox(ui.enrollmentSearch, "ui.enrollmentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search student, course or intake…')}
-      <select onchange="ui.enrollmentStatus=this.value;renderCurrentView()" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
-        ${['', 'Active', 'Suspended', 'Completed', 'Dropped'].map(s =>
-          `<option value="${s}" ${ui.enrollmentStatus === s ? 'selected' : ''}>${s || 'All statuses'}</option>`).join('')}
-      </select>
-    </div>
-    <div class="bg-white rounded-2xl border border-slate-200 p-4 mb-4">
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="flex items-center gap-2 text-sm font-bold text-slate-700 pb-2.5">
-          <input type="checkbox" onchange="selectAllEnrollments(this.checked)" class="w-4 h-4 accent-emerald-600">
-          Select all <span id="bulk-count" class="text-slate-400 font-semibold">${Object.keys(ui.enrollmentChecked).length} selected</span>
-        </label>
-        <div class="flex-1 min-w-[180px]">${field('Move to batch', selectInput('bulkTargetIntake',
-          [{ value: '', label: 'Select target batch…' }, ...state.intakes.map(i => ({ value: i.id, label: i.name }))],
-          ui.bulkTargetIntake, 'onchange="refreshBulkSections(this)"'))}</div>
-        <div class="flex-1 min-w-[180px]">${field('Target section (optional)',
-          `<span id="bulk-section-wrap">${bulkSectionOptions(ui.bulkTargetIntake, ui.bulkTargetSection)}</span>`)}</div>
-        <button type="button" onclick="bulkMoveEnrollments()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow">
-          <i class="fa-solid fa-arrow-right-arrow-left"></i> Move selected</button>
-      </div>
-      <p class="text-xs text-slate-400 mt-2">Payment history, outstanding balances and unpaid months move with each student.</p>
-    </div>
-    ${rows.length ? tableWrap(['Select', 'Student', 'Course / Intake', 'Section', 'Fees', 'Balance', 'Status', 'Actions'],
-      rows.map(e => `<tr class="hover:bg-slate-50">
-        <td class="px-4 py-3"><input type="checkbox" class="enrollment-check w-4 h-4 accent-emerald-600"
-          ${ui.enrollmentChecked[e.id] ? 'checked' : ''} onchange="toggleEnrollmentCheck(${e.id}, this.checked)"
-          aria-label="Select ${esc(e.studentName)}"></td>
-        <td class="px-4 py-3"><button class="font-bold text-slate-900 hover:underline" onclick="viewStudent(${e.studentId})">${esc(e.studentName)}</button>
-          <span class="block text-xs text-slate-400 font-mono">${esc(e.studentCode)}</span></td>
-        <td class="px-4 py-3">${esc(e.courseName)}<span class="block text-xs text-slate-400">${esc(e.intakeName)} · ${esc(e.scheduleType)}</span></td>
-        <td class="px-4 py-3">${esc(e.sectionName || 'Unassigned')}<span class="block text-xs text-slate-400">${esc(e.roomName || '')} ${esc(e.instructorName || '')}</span></td>
-        <td class="px-4 py-3">${money(e.totalPaid)} / ${money(e.totalExpectedAmount)}</td>
-        <td class="px-4 py-3 font-bold ${num(e.remainingBalance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(e.remainingBalance)}</td>
-        <td class="px-4 py-3">${statusBadge(e.status)} ${statusBadge(e.paymentStatus)}</td>
-        <td class="px-4 py-3"><div class="flex flex-wrap gap-1.5 justify-end">
-          ${num(e.remainingBalance) > 0 ? btn('Pay', `openPaymentForm({enrollmentId:${e.id}})`, 'green') : ''}
-          ${btn('Edit', `openEnrollmentForm({enrollmentId:${e.id}})`)}
-          ${btn('Section', `openAssignSection(${e.id})`)}
-          ${isAdmin() ? btn('Delete', `deleteEnrollment(${e.id})`, 'red') : ''}
-        </div></td></tr>`).join(''))
-    : emptyState('fa-user-check', 'No enrollments found', 'Create an enrollment or clear the search.',
-        `<div class="mt-4">${btn('New Enrollment', 'openEnrollmentForm()', 'green', 'fa-user-check')}</div>`)}`;
+
+
+// ---------------------------------------------------------- assign class time
+// Backend: POST /api/enrollments/{id}/assign-time { timeSlotId, moduleId? }
+//          POST /api/enrollments/bulk-assign-time { enrollmentIds, timeSlotId }
+// Assigning a time puts the student into the matching class section
+// (course + component + batch + branch + time), which is what makes
+// them appear in Class Sections and Attendance.
+function selectNoTimeEnrollments() {
+  (ui.visibleNoTimeEnrollmentIds || []).forEach(id => { ui.enrollmentChecked[id] = true; });
+  document.querySelectorAll('.enrollment-check').forEach(cb => {
+    const match = (cb.getAttribute('onchange') || '').match(/toggleEnrollmentCheck\((\d+)/);
+    if (match && ui.enrollmentChecked[match[1]]) cb.checked = true;
+  });
+  updateBulkCount();
+  showToast(`${(ui.visibleNoTimeEnrollmentIds || []).length} student(s) with no time selected. Now pick a time and press Assign time.`, 'info');
+}
+async function assignTimeRequest(enrollmentId, timeSlotId, moduleId) {
+  const body = { timeSlotId: num(timeSlotId) };
+  if (moduleId) body.moduleId = num(moduleId);
+  return apiJson(`/api/enrollments/${num(enrollmentId)}/assign-time`, 'POST', body);
+}
+async function assignTimeToEnrollment(enrollmentId, studentId, moduleId) {
+  const timeSlotId = ui.profileAssignTime[enrollmentId];
+  if (!timeSlotId) { showToast('Pick a class time first — type to search, then choose one.', 'error'); return; }
+  try {
+    const result = await assignTimeRequest(enrollmentId, timeSlotId, moduleId);
+    showToast(result?.message || 'Class time assigned. The student is now in that class section.', 'success');
+    await reload(['enrollments', 'students', 'sections', 'dashboard']);
+    renderCurrentView();
+    if (studentId) await viewStudent(studentId); // refresh the open profile
+  } catch (err) { showToast(err.message, 'error'); }
+}
+async function bulkAssignTime() {
+  const enrollmentIds = Object.keys(ui.enrollmentChecked).map(num).filter(Boolean);
+  if (!enrollmentIds.length) { showToast('Tick at least one student first.', 'error'); return; }
+  if (!ui.bulkAssignTimeSlotId) { showToast('Pick a class time first — type to search, then choose one.', 'error'); return; }
+  const timeSlotId = num(ui.bulkAssignTimeSlotId);
+  try {
+    let message = '';
+    try {
+      const result = await apiJson('/api/enrollments/bulk-assign-time', 'POST',
+        { enrollmentIds, timeSlotId });
+      message = result?.message || '';
+    } catch (err) {
+      // Older backend without the bulk endpoint: assign one by one.
+      if (err.status !== 404 && !/404|not found/i.test(err.message || '')) throw err;
+      const failures = [];
+      for (const id of enrollmentIds) {
+        const enrollment = (state.enrollments || []).find(e => e.id === id);
+        try { await assignTimeRequest(id, timeSlotId, enrollment?.moduleId); }
+        catch (oneErr) { failures.push(oneErr.message); }
+      }
+      if (failures.length === enrollmentIds.length) throw new Error(failures[0]);
+      message = failures.length
+        ? `Time assigned to ${enrollmentIds.length - failures.length} of ${enrollmentIds.length} student(s). ${failures.length} failed: ${failures[0]}`
+        : '';
+    }
+    ui.enrollmentChecked = {};
+    await reload(['enrollments', 'students', 'sections', 'dashboard']);
+    renderCurrentView();
+    showToast(message || `Class time assigned to ${enrollmentIds.length} student(s). They now appear in that class section and in Attendance.`, 'success');
+  } catch (err) { showToast(err.message, 'error'); }
 }
 
-function sectionOptions(courseId, intakeId, selected = '') {
-  const options = [{ value: '', label: 'No section yet' }];
-  state.sections
-    .filter(s => s.status === 'Active' && (!courseId || s.courseId === num(courseId)) && (!intakeId || s.intakeId === num(intakeId)))
-    .forEach(s => options.push({
-      value: s.id,
-      label: `${s.sectionName} · ${s.courseName} · ${s.intakeName} (${num(s.enrolledCount)}/${num(s.maxCapacity)})`
-    }));
-  return selectInput('primarySectionId', options, selected);
+function refreshEnrollmentCourse(form) {
+  refreshCourseModules(form, 'enrollment-module-wrap');
+  refreshFirstPayment(form);
 }
-
 function openEnrollmentForm(preset = {}) {
   const existing = preset.enrollmentId ? state.enrollments.find(e => e.id === preset.enrollmentId) : null;
   const studentId = existing?.studentId || preset.studentId || '';
   const courseId = existing?.courseId || preset.courseId || state.courses.find(c => c.isActive)?.id || '';
   const intakeId = existing?.intakeId || preset.intakeId || state.intakes.find(i => i.registrationOpen)?.id || '';
   const course = state.courses.find(c => c.id === num(courseId));
-  openModal(modalShell(existing ? 'Edit Enrollment' : 'New Enrollment', `
+  const students = state.students.filter(s => s.status === 'Active' || s.id === num(studentId));
+  openModal(modalShell(existing ? 'Edit Study Details' : 'Enroll in Course', `
     <form id="enrollment-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${field('Student *', selectInput('studentId',
-        [{ value: '', label: 'Select student…' }, ...state.students.filter(s => s.status === 'Active' || s.id === num(studentId))
-          .map(s => ({ value: s.id, label: `${s.fullName} (${s.studentId})` }))], studentId, 'required'))}
-      ${field('Course *', selectInput('courseId',
-        state.courses.filter(c => c.isActive || c.id === num(courseId))
-          .map(c => ({ value: c.id, label: `${c.name} — ${money(c.defaultFee)}` })), courseId,
-        'required onchange="refreshEnrollmentSections(this.form);refreshFirstPayment(this.form)"'))}
-      ${field('Intake *', selectInput('intakeId',
-        state.intakes.map(i => ({ value: i.id, label: i.name + (i.registrationOpen ? ' (open)' : ' (closed)') })),
-        intakeId, 'required onchange="refreshEnrollmentSections(this.form)"'))}
-      ${field('Class section', `<span id="enrollment-section-wrap">${sectionOptions(courseId, intakeId, existing?.primarySectionId || '')}</span>`)}
+      <div class="sm:col-span-2">${field('Student *', comboInput('studentId',
+        studentComboOptions(students), studentId,
+        { placeholder: 'Search student ID, name or phone…', required: true }))}</div>
+      ${field('Course *', comboInput('courseId',
+        courseComboOptions(state.courses.filter(c => c.isActive || c.id === num(courseId)), true), courseId,
+        { placeholder: 'Search course…', required: true, onchange: 'refreshEnrollmentCourse(this.form)' }))}
+      <div id="enrollment-module-wrap" class="contents">${moduleField(courseId, existing?.moduleId || '')}</div>
+      ${field('Batch *', comboInput('intakeId', batchComboOptions(state.intakes), intakeId,
+        { placeholder: 'Search batch…', required: true }))}
+      ${studentTimeField(existing?.timeSlotId || '')}
       ${field('Schedule type', selectInput('scheduleType', ['Normal', 'Weekend'],
         existing?.scheduleType || (course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal')))}
       ${field('Start date', dateInput('startDate', existing?.startDate || todayInput()))}
       ${existing
         ? field('Discount ($)', numberInput('discount', existing?.discount ?? 0, 'min="0" step="0.01"'))
         : firstPaymentFields(courseId)}
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(existing ? 'Save Changes' : 'Create Enrollment')}</div>
+      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(existing ? 'Save Changes' : 'Enroll Student')}</div>
     </form>`));
   document.getElementById('enrollment-form').addEventListener('submit', event => submitForm(event, async fd => {
     const chosenCourse = state.courses.find(c => c.id === num(fd.get('courseId')));
+    const student = state.students.find(s => s.id === num(fd.get('studentId')));
     const startDate = fd.get('startDate') || todayInput();
+    const timeSlotId = fd.get('timeSlotId') ? num(fd.get('timeSlotId')) : null;
     const body = {
       studentId: num(fd.get('studentId')), courseId: num(fd.get('courseId')),
       intakeId: num(fd.get('intakeId')),
-      primarySectionId: fd.get('primarySectionId') ? num(fd.get('primarySectionId')) : null,
+      moduleId: fd.get('moduleId') ? num(fd.get('moduleId')) : null,
+      timeSlotId,
+      branchId: student?.branchId ?? existing?.branchId ?? null,
+      // With a time chosen the backend finds or creates the matching section;
+      // without one, keep any section already assigned when editing.
+      primarySectionId: timeSlotId ? null : (existing?.primarySectionId ?? null),
       scheduleType: fd.get('scheduleType'), status: existing?.status || 'Active',
       startDate, expectedEndDate: existing?.expectedEndDate || startDate,
       tuitionFee: existing ? num(existing.tuitionFee) : num(chosenCourse?.defaultFee ?? 0),
-      certificateFee: 0, // certificate included in course total (Basic $42)
+      certificateFee: 0, // certificate is a fee-structure stage (Diploma Certificate Fee)
       discount: num(fd.get('discount'))
     };
     if (existing) {
       await apiJson(`/api/enrollments/${existing.id}`, 'PUT', body);
       closeModal();
-      showToast('Enrollment updated.', 'success');
+      showToast('Study details updated.', 'success');
     } else {
       const enrolled = await apiJson('/api/enrollments', 'POST', body);
       const enrollmentId = enrolled?.enrollmentId ?? enrolled?.enrollment?.id ?? enrolled?.id;
@@ -1101,78 +1732,131 @@ function openEnrollmentForm(preset = {}) {
     renderCurrentView();
   }));
 }
-function refreshEnrollmentSections(form) {
-  const courseId = form.querySelector('[name="courseId"]').value;
-  const intakeId = form.querySelector('[name="intakeId"]').value;
-  document.getElementById('enrollment-section-wrap').innerHTML = sectionOptions(courseId, intakeId);
-}
 
-function openAssignSection(enrollmentId) {
-  const e = state.enrollments.find(x => x.id === enrollmentId);
-  if (!e) return;
-  openModal(modalShell('Assign Class Section', `
-    <form id="assign-form" class="space-y-4">
-      <p class="text-sm text-slate-600">${esc(e.studentName)} · ${esc(e.courseName)} · ${esc(e.intakeName)}</p>
-      ${field('Section', sectionOptions(e.courseId, e.intakeId, e.primarySectionId || ''))}
-      <div class="flex gap-3 justify-end">${formButtons('Assign Section')}</div>
-    </form>`));
-  document.getElementById('assign-form').addEventListener('submit', event => submitForm(event, async fd => {
-    await apiJson(`/api/enrollments/${enrollmentId}/assign-section`, 'POST', {
-      classSectionId: fd.get('primarySectionId') ? num(fd.get('primarySectionId')) : null
-    });
-    closeModal();
-    showToast('Section assigned.', 'success');
-    await reload(['enrollments', 'sections']);
-    renderCurrentView();
-  }));
-}
-
-async function deleteEnrollment(enrollmentId) {
-  if (!await confirmAction('Delete Enrollment',
-    'Delete this enrollment? This only works if it has no payments, exam results or certificates.', 'Delete')) return;
-  try {
-    await apiJson(`/api/enrollments/${enrollmentId}`, 'DELETE');
-    showToast('Enrollment deleted.', 'success');
-    await reload(['enrollments', 'students', 'sections', 'dashboard']);
-    renderCurrentView();
-  } catch (err) { showToast(err.message, 'error'); }
-}
 
 // ------------------------------------------------------------- class sections
+// Cards are labelled time first · component/course · batch · branch ·
+// room/teacher, sorted by class time. Sections that would look identical
+// under that label (legacy duplicates differing only by an old
+// "Afternoon"/"Evening" name) are merged into one card with the combined
+// student count; the underlying sections stay listed in the card footer
+// so Admin can still edit/delete each one.
+function groupClassSections(sections) {
+  const groups = new Map();
+  for (const sec of sections || []) {
+    const parts = sectionDisplayParts(sec);
+    const key = [parts.time, parts.component || parts.course, parts.batch,
+      parts.branch, parts.room, parts.teacher, sec.status || '']
+      .join('|').toLowerCase();
+    if (!groups.has(key)) {
+      groups.set(key, { key, parts, sections: [], enrolledCount: 0, maxCapacity: 0, schedules: [] });
+    }
+    const group = groups.get(key);
+    group.sections.push(sec);
+    group.enrolledCount += num(sec.enrolledCount ?? sec.studentCount);
+    group.maxCapacity += num(sec.maxCapacity);
+    for (const sc of sec.schedules || []) {
+      const scheduleKey = [sc.dayOfWeek, scheduleTimeLabel(sc),
+        sc.roomName || '', sc.instructorName || ''].join('|').toLowerCase();
+      if (!group.schedules.some(x => x._key === scheduleKey)) {
+        group.schedules.push({ ...sc, _key: scheduleKey, _sectionId: sec.id });
+      }
+    }
+  }
+  return [...groups.values()].sort((a, b) =>
+    sectionTimeSortKey(a.sections[0]) - sectionTimeSortKey(b.sections[0]) ||
+    String(a.parts.component || a.parts.course).localeCompare(String(b.parts.component || b.parts.course)) ||
+    String(a.parts.batch).localeCompare(String(b.parts.batch)));
+}
+// "Saturday, Sunday, Monday · 8:00 AM – 9:00 AM · Room 1 · Teacher"
+function scheduleSummaryLines(schedules) {
+  const byTime = new Map();
+  for (const sc of schedules || []) {
+    const key = [scheduleTimeLabel(sc), sc.roomName || '', sc.instructorName || '']
+      .join('|').toLowerCase();
+    if (!byTime.has(key)) byTime.set(key, { sc, days: [] });
+    if (sc.dayOfWeek && !byTime.get(key).days.includes(sc.dayOfWeek)) {
+      byTime.get(key).days.push(sc.dayOfWeek);
+    }
+  }
+  return [...byTime.values()].map(({ sc, days }) => {
+    const orderedDays = [...days].sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
+    return [orderedDays.join(', '), scheduleTimeLabel(sc), sc.roomName, sc.instructorName]
+      .filter(Boolean).join(' · ');
+  });
+}
 function renderClasses() {
-  return pageHeader('Class Sections', `${state.sections.length} sections`,
-      isAdmin() ? btn('Add Section', 'openSectionForm()', 'green', 'fa-plus') : '') +
-    (state.sections.length ? `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      ${state.sections.map(s => `<section class="bg-white rounded-2xl border border-slate-200 p-5">
+  const term = ui.classSearch.toLowerCase();
+  const visible = (state.sections || []).filter(sec => !term ||
+    [sectionDisplayLabel(sec, true), sec.sectionName, sec.courseName, sec.moduleName,
+     sec.intakeName, sec.branchName].join(' ').toLowerCase().includes(term));
+  const groups = groupClassSections(visible);
+  const emptyGroups = groups.filter(g => g.enrolledCount === 0).length;
+  return pageHeader('Class Sections',
+      `${groups.length} class time${groups.length === 1 ? '' : 's'} · ${state.sections.length} sections` +
+      (emptyGroups ? ` · ${emptyGroups} with no students yet` : ''),
+      isAdmin() ? btn('Add Section', 'openSectionForm()', 'green', 'fa-plus') : '') + `
+    <div class="flex flex-wrap gap-3 mb-5">
+      ${searchBox(ui.classSearch, "ui.classSearch=this.value;renderCurrentViewKeepFocus(this)",
+        'Search by time, component, course or batch…')}
+    </div>
+    ${groups.length ? `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      ${groups.map(group => {
+        const sec = group.sections[0];
+        const parts = group.parts;
+        const merged = group.sections.length > 1;
+        const ids = group.sections.map(x => x.id).join(',');
+        return `<section class="bg-white rounded-2xl border ${group.enrolledCount === 0 ? 'border-amber-300' : 'border-slate-200'} p-5">
         <div class="flex items-start justify-between gap-3">
-          <div><h4 class="font-black text-slate-900">${esc(s.sectionName)}</h4>
-          <p class="text-sm text-slate-500">${esc(s.courseName)}${s.moduleName ? ' · ' + esc(s.moduleName) : ''}</p>
-          <p class="text-xs text-slate-400">${esc(s.intakeName)} · ${esc(s.roomName || 'No room')} · ${esc(s.instructorName || 'No instructor')}</p>
-          ${s.branchName ? `<p class="mt-1.5">${branchBadge(s.branchName)}</p>` : ''}</div>
-          ${statusBadge(s.status)}
+          <div class="min-w-0">
+            <h4 class="font-black text-slate-900 text-lg leading-tight">${esc(parts.time || 'No time set')}</h4>
+            <p class="text-sm font-bold text-slate-700">${esc(parts.component || parts.course || sec.sectionName)}${parts.component && parts.course ? ` <span class="font-semibold text-slate-400">· ${esc(parts.course)}</span>` : ''}</p>
+            <p class="text-xs text-slate-500 mt-0.5">${esc([parts.batch, parts.branch, parts.room, parts.teacher].filter(Boolean).join(' · ') || '—')}</p>
+            <p class="flex flex-wrap gap-1.5 mt-2">
+              ${group.enrolledCount > 0
+                ? badge(`${group.enrolledCount} student${group.enrolledCount === 1 ? '' : 's'}`, 'green')
+                : badge('0 students — no one assigned to this time yet', 'amber')}
+              ${merged ? badge(`${group.sections.length} duplicate sections merged`, 'blue') : ''}
+              ${parts.branch ? branchBadge(parts.branch) : ''}
+            </p>
+          </div>
+          ${statusBadge(sec.status)}
         </div>
-        <div class="mt-4">
+        ${group.maxCapacity ? `<div class="mt-4">
           <div class="flex justify-between text-xs font-bold text-slate-500 mb-1">
-            <span>${num(s.enrolledCount)} enrolled</span><span>${num(s.availableSeats)} seats left of ${num(s.maxCapacity)}</span></div>
+            <span>${group.enrolledCount} enrolled</span><span>${Math.max(0, group.maxCapacity - group.enrolledCount)} seats left of ${group.maxCapacity}</span></div>
           <div class="h-2 bg-slate-100 rounded-full overflow-hidden">
-            <div class="h-full bg-emerald-500" style="width:${s.maxCapacity ? Math.min(100, num(s.enrolledCount) / num(s.maxCapacity) * 100) : 0}%"></div></div>
-        </div>
+            <div class="h-full bg-emerald-500" style="width:${Math.min(100, group.enrolledCount / group.maxCapacity * 100)}%"></div></div>
+        </div>` : ''}
         <div class="mt-4 space-y-2">
-          ${(s.schedules || []).length ? s.schedules.map(sc => `
-            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-xl px-3 py-2 text-sm">
-              <span><strong>${esc(sc.dayOfWeek)}</strong> · ${esc(sc.timeSlot)} · ${esc(sc.roomName || '—')} · ${esc(sc.instructorName || '—')}</span>
-              ${isAdmin() ? `<span class="flex gap-1.5">${btn('Edit', `openScheduleForm(${s.id}, ${sc.id})`)}${btn('Delete', `deleteSchedule(${sc.id})`, 'red')}</span>` : ''}
-            </div>`).join('') : '<p class="text-sm text-slate-500">No schedule yet.</p>'}
+          ${scheduleSummaryLines(group.schedules).length
+            ? scheduleSummaryLines(group.schedules).map(line => `
+            <div class="bg-slate-50 rounded-xl px-3 py-2 text-sm font-semibold text-slate-700">${esc(line)}</div>`).join('')
+            : '<p class="text-sm text-slate-500">No schedule yet.</p>'}
         </div>
         <div class="flex flex-wrap gap-2 mt-4">
-          ${btn('Students', `viewSectionStudents(${s.id})`)}
-          ${isAdmin() ? btn('Add Schedule', `openScheduleForm(${s.id})`, 'dark', 'fa-calendar-plus') : ''}
-          ${isAdmin() ? btn('Edit', `openSectionForm(${s.id})`) : ''}
-          ${isAdmin() ? btn('Delete', `deleteSection(${s.id})`, 'red') : ''}
+          ${btn('Students', `viewSectionStudents('${ids}')`)}
+          ${group.enrolledCount === 0 ? btn('Assign student times', "navigate('students')", 'amber', 'fa-clock') : ''}
+          ${!merged && isAdmin() ? btn('Add Schedule', `openScheduleForm(${sec.id})`, 'dark', 'fa-calendar-plus') : ''}
+          ${!merged && isAdmin() ? btn('Edit', `openSectionForm(${sec.id})`) : ''}
+          ${!merged && isAdmin() ? btn('Delete', `deleteSection(${sec.id})`, 'red') : ''}
         </div>
-      </section>`).join('')}</div>`
-    : emptyState('fa-presentation', 'No class sections yet', 'Create a section, then add its weekly schedule.',
-        isAdmin() ? `<div class="mt-4">${btn('Add Section', 'openSectionForm()', 'green', 'fa-plus')}</div>` : ''));
+        ${merged ? `<div class="mt-4 pt-3 border-t border-slate-100 space-y-1.5">
+          <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Sections in this class time</p>
+          ${group.sections.map(x => `<div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span class="font-semibold text-slate-600">${esc(x.sectionName)}
+              <span class="text-xs text-slate-400">· ${num(x.enrolledCount ?? x.studentCount)} students</span></span>
+            ${isAdmin() ? `<span class="flex gap-1.5">
+              ${btn('Add Schedule', `openScheduleForm(${x.id})`)}
+              ${btn('Edit', `openSectionForm(${x.id})`)}
+              ${btn('Delete', `deleteSection(${x.id})`, 'red')}</span>` : ''}
+          </div>`).join('')}
+        </div>` : ''}
+      </section>`;
+      }).join('')}</div>`
+    : emptyState('fa-presentation', term ? 'No class sections match your search' : 'No class sections yet',
+        term ? 'Clear the search to see every class time.' : 'Assign a student a class time from Students and their section is created here automatically.',
+        isAdmin() && !term ? `<div class="mt-4">${btn('Add Section', 'openSectionForm()', 'green', 'fa-plus')}</div>` : '')}`;
 }
 
 function openSectionForm(sectionId = null) {
@@ -1182,19 +1866,21 @@ function openSectionForm(sectionId = null) {
   openModal(modalShell(s ? 'Edit Class Section' : 'Add Class Section', `
     <form id="section-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       ${field('Section name *', textInput('sectionName', s?.sectionName || '', 'required maxlength="80" placeholder="Section A"'))}
-      ${field('Course *', selectInput('courseId',
-        state.courses.filter(c => c.isActive || c.id === num(courseId)).map(c => ({ value: c.id, label: c.name })),
-        courseId, 'required onchange="refreshSectionModules(this.form)"'))}
-      ${field('Module', `<span id="section-module-wrap">${selectInput('moduleId',
-        [{ value: '', label: 'Whole course' }, ...modules.map(m => ({ value: m.id, label: m.name }))], s?.moduleId || '')}</span>`)}
-      ${field('Intake *', selectInput('intakeId', state.intakes.map(i => ({ value: i.id, label: i.name })), s?.intakeId || '', 'required'))}
+      ${field('Course *', comboInput('courseId',
+        courseComboOptions(state.courses.filter(c => c.isActive || c.id === num(courseId))), courseId,
+        { placeholder: 'Search course…', required: true, onchange: 'refreshSectionModules(this.form)' }))}
+      ${field('Component / Module', `<span id="section-module-wrap">${sectionModuleCombo(modules, s?.moduleId || '')}</span>`)}
+      ${field('Batch *', comboInput('intakeId', batchComboOptions(state.intakes), s?.intakeId || '',
+        { placeholder: 'Search batch…', required: true }))}
       ${field('Max capacity *', numberInput('maxCapacity', s?.maxCapacity ?? 30, 'required min="1" max="10000"'))}
-      ${field('Room', selectInput('roomId',
-        [{ value: '', label: 'No default room' }, ...state.rooms.filter(r => r.status === 'Available' || r.id === s?.roomId)
-          .map(r => ({ value: r.id, label: `${r.name} (${r.capacity} seats)` }))], s?.roomId || ''))}
-      ${field('Instructor', selectInput('instructorId',
-        [{ value: '', label: 'No default instructor' }, ...state.instructors.filter(i => i.status === 'Active' || i.id === s?.instructorId)
-          .map(i => ({ value: i.id, label: i.name }))], s?.instructorId || ''))}
+      ${field('Room', comboInput('roomId',
+        [{ value: '', label: 'No default room' },
+         ...roomComboOptions(state.rooms.filter(r => r.status === 'Available' || r.id === s?.roomId))],
+        s?.roomId || '', { placeholder: 'Search room…' }))}
+      ${field('Instructor', comboInput('instructorId',
+        [{ value: '', label: 'No default instructor' },
+         ...instructorComboOptions(state.instructors.filter(i => i.status === 'Active' || i.id === s?.instructorId))],
+        s?.instructorId || '', { placeholder: 'Search instructor…' }))}
       ${field('Status *', selectInput('status', ['Active', 'Inactive', 'Completed', 'Cancelled'], s?.status || 'Active', 'required'))}
       ${field('Branch', selectInput('branchId', branchOptions('Shared / all branches'), s?.branchId ?? ''))}
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Create Section')}</div>
@@ -1216,10 +1902,16 @@ function openSectionForm(sectionId = null) {
     renderCurrentView();
   }));
 }
+function sectionModuleCombo(modules, selected = '') {
+  return comboInput('moduleId',
+    [{ value: '', label: 'Whole course' },
+     ...(modules || []).map(m => ({ value: m.id, label: m.name,
+       sub: m.sequenceOrder ? `Component ${num(m.sequenceOrder)}` : '' }))],
+    selected, { placeholder: 'Search component…' });
+}
 function refreshSectionModules(form) {
   const course = state.courses.find(c => c.id === num(form.querySelector('[name="courseId"]').value));
-  document.getElementById('section-module-wrap').innerHTML = selectInput('moduleId',
-    [{ value: '', label: 'Whole course' }, ...(course?.modules || []).map(m => ({ value: m.id, label: m.name }))]);
+  document.getElementById('section-module-wrap').innerHTML = sectionModuleCombo(course?.modules || []);
 }
 async function deleteSection(sectionId) {
   if (!await confirmAction('Delete Section',
@@ -1231,18 +1923,27 @@ async function deleteSection(sectionId) {
     renderCurrentView();
   } catch (err) { showToast(err.message, 'error'); }
 }
-async function viewSectionStudents(sectionId) {
+async function viewSectionStudents(sectionIds) {
+  const ids = String(sectionIds).split(',').map(num).filter(Boolean);
   try {
-    const section = await api(`/api/classsections/${sectionId}`);
-    const students = section.students || [];
-    openModal(modalShell(`${section.sectionName} Students`, students.length
+    const sections = await Promise.all(ids.map(id => api(`/api/classsections/${id}`)));
+    const seen = new Set();
+    const students = sections.flatMap(section => section.students || []).filter(st => {
+      const key = st.id ?? st.studentId ?? `${st.studentCode}|${st.fullName}`;
+      if (seen.has(key)) return false;
+      seen.add(key); return true;
+    });
+    const titleSection = sections[0] || sectionById(ids[0]) || {};
+    openModal(modalShell(`${sectionDisplayLabel(titleSection, true) || titleSection.sectionName || 'Class'} — Students`,
+      students.length
       ? tableWrap(['Student', 'Phone', 'Status', 'Enrolled'],
-          students.map(s => `<tr><td class="px-4 py-3"><span class="font-bold">${esc(s.fullName)}</span>
-            <span class="block text-xs text-slate-400 font-mono">${esc(s.studentCode)}</span></td>
-            <td class="px-4 py-3">${esc(s.phone || '—')}</td>
-            <td class="px-4 py-3">${statusBadge(s.status)}</td>
-            <td class="px-4 py-3">${fmtDate(s.enrolledAt)}</td></tr>`).join(''))
-      : '<p class="text-sm text-slate-500">No students enrolled in this section yet.</p>'), true);
+          students.map(st => `<tr><td class="px-4 py-3"><span class="font-bold">${esc(st.fullName)}</span>
+            <span class="block text-xs text-slate-400 font-mono">${esc(st.studentCode)}</span></td>
+            <td class="px-4 py-3">${esc(st.phone || '—')}</td>
+            <td class="px-4 py-3">${statusBadge(st.status)}</td>
+            <td class="px-4 py-3">${fmtDate(st.enrolledAt)}</td></tr>`).join(''))
+      : `<p class="text-sm text-slate-600 mb-4">No students assigned to this time yet — assign student times from Students.</p>
+         ${btn('Go to Students', "closeModal();navigate('students')", 'green', 'fa-graduation-cap')}`), true);
   } catch (err) { showToast(err.message, 'error'); }
 }
 
@@ -1251,19 +1952,20 @@ function openScheduleForm(sectionId, scheduleId = null) {
   const schedule = scheduleId ? (section?.schedules || []).find(sc => sc.id === scheduleId) : null;
   openModal(modalShell(schedule ? 'Edit Schedule' : 'Add Schedule', `
     <form id="schedule-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <p class="sm:col-span-2 text-sm text-slate-600">${esc(section?.sectionName || '')} · ${esc(section?.courseName || '')} · ${esc(section?.intakeName || '')}</p>
+      <p class="sm:col-span-2 text-sm text-slate-600">${esc(sectionDisplayLabel(section, true) || section?.sectionName || '')}</p>
       ${field('Day *', selectInput('dayOfWeek', DAYS, schedule?.dayOfWeek || 'Saturday', 'required'))}
-      ${field('Time slot *', selectInput('timeSlotId',
-        state.slots.filter(t => t.isActive).map(t => ({ value: t.id, label: `${t.name} (${t.sessionType})` })),
-        schedule?.timeSlotId || '', 'required'))}
-      ${field('Room', selectInput('roomId',
+      ${field('Time slot *', comboInput('timeSlotId', timeSlotComboOptions(),
+        schedule?.timeSlotId || '', { placeholder: 'Search time…', required: true }))}
+      ${field('Room', comboInput('roomId',
         [{ value: '', label: `Section default (${section?.roomName || 'none'})` },
-         ...state.rooms.filter(r => r.status === 'Available').map(r => ({ value: r.id, label: `${r.name} (${r.capacity})` }))],
-        schedule && schedule.roomId !== section?.roomId ? schedule.roomId : ''))}
-      ${field('Instructor', selectInput('instructorId',
+         ...roomComboOptions(state.rooms.filter(r => r.status === 'Available'))],
+        schedule && schedule.roomId !== section?.roomId ? schedule.roomId : '',
+        { placeholder: 'Search room…' }))}
+      ${field('Instructor', comboInput('instructorId',
         [{ value: '', label: `Section default (${section?.instructorName || 'none'})` },
-         ...state.instructors.filter(i => i.status === 'Active').map(i => ({ value: i.id, label: i.name }))],
-        schedule && schedule.instructorId !== section?.instructorId ? schedule.instructorId : ''))}
+         ...instructorComboOptions(state.instructors.filter(i => i.status === 'Active'))],
+        schedule && schedule.instructorId !== section?.instructorId ? schedule.instructorId : '',
+        { placeholder: 'Search instructor…' }))}
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(schedule ? 'Save Schedule' : 'Add Schedule')}</div>
     </form>`));
   document.getElementById('schedule-form').addEventListener('submit', event => submitForm(event, async fd => {
@@ -1317,7 +2019,7 @@ function renderTimetable() {
           ${(slot.classes || []).map(c => `<div class="border border-slate-100 bg-slate-50/60 rounded-2xl p-4">
             <p class="font-black text-slate-900">${esc(c.courseName)}</p>
             <p class="text-sm text-slate-500">${esc(c.moduleName || c.categoryName || '')}</p>
-            <p class="text-xs text-slate-500 mt-2">${esc(c.sectionName)} · ${esc(c.intakeName)}</p>
+            <p class="text-xs text-slate-500 mt-2">${esc(c.sectionName)} · ${esc(c.intakeName)}${c.branchName ? ' · ' + esc(c.branchName) : ''}</p>
             <p class="text-xs text-slate-500">${esc(c.roomName)} · ${esc(c.instructorName)}</p>
           </div>`).join('')}
         </div>
@@ -1327,144 +2029,631 @@ function renderTimetable() {
 
 
 // ---------------------------------------------------------------- attendance
+// Sheets-style grid, Diploma in ICT sections only: students are rows,
+// dates are columns (college week Saturday-Friday, or a whole month).
+// Click a cell to cycle P -> A -> L -> E; blank means not marked yet.
+// Only changed cells are sent on Save, grouped by date, through the
+// existing POST /api/attendance/mark.
+//
+// Data loading is defensive about the backend shape:
+//   1. Preferred: GET /api/attendance/grid?sectionId=&from=&to= returning
+//      students plus records by date (top-level records/marks array, or
+//      per-student records/marks/byDate/statusByDate maps or arrays).
+//   2. Fallback (older backend, single-date grid only): fetch the grid
+//      per date in the visible range. That API defaults unmarked
+//      students to "Present", so the sections endpoint's markedCount
+//      for the date decides whether a day is really marked (week view);
+//      in month view an all-Present day with no other marks is treated
+//      as unmarked. Either way blank cells are never invented marks.
 let attendanceSeq = 0;
+let attModel = null; // { section, dates, students, cells: Map }
+let attPendingMarkAll = false;
+const ATT_STATUSES = ['Present', 'Absent', 'Late', 'Excused'];
+const ATT_LETTER = { Present: 'P', Absent: 'A', Late: 'L', Excused: 'E' };
+const ATT_CELL_CLASS = {
+  Present: 'att-p', Absent: 'att-a', Late: 'att-l', Excused: 'att-e', '': 'att-blank'
+};
+
+function attNormalizeStatus(raw) {
+  if (raw === null || raw === undefined) return '';
+  const value = String(raw).trim();
+  if (!value) return '';
+  const byLetter = { P: 'Present', A: 'Absent', L: 'Late', E: 'Excused' };
+  if (byLetter[value.toUpperCase()] && value.length === 1) return byLetter[value.toUpperCase()];
+  return ATT_STATUSES.find(st => st.toLowerCase() === value.toLowerCase()) || '';
+}
+function attKey(studentId, date) { return `${studentId}|${date}`; }
+function isoDateOf(date) { return date.toISOString().slice(0, 10); }
+function dateFromIso(iso) {
+  const [y, m, d] = String(iso).split('-').map(num);
+  return new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+}
+function addDaysIso(iso, days) {
+  const date = dateFromIso(iso);
+  date.setUTCDate(date.getUTCDate() + days);
+  return isoDateOf(date);
+}
+// Visible range for the current mode/anchor. Week = Saturday..Friday
+// (the college week), month = the calendar month of the anchor.
+function attendanceRange() {
+  const anchor = ui.attendanceDate || todayInput();
+  const dates = [];
+  if (ui.attendanceMode === 'month') {
+    const first = anchor.slice(0, 8) + '01';
+    const start = dateFromIso(first);
+    const daysInMonth = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+    for (let i = 0; i < daysInMonth; i++) dates.push(addDaysIso(first, i));
+    return {
+      from: dates[0], to: dates[dates.length - 1], dates,
+      label: start.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    };
+  }
+  const dow = dateFromIso(anchor).getUTCDay(); // 0 Sun .. 6 Sat
+  const saturday = addDaysIso(anchor, -((dow + 1) % 7));
+  for (let i = 0; i < 7; i++) dates.push(addDaysIso(saturday, i));
+  return {
+    from: dates[0], to: dates[6], dates,
+    label: `${fmtDate(dates[0])} – ${fmtDate(dates[6])}`
+  };
+}
+function attDayName(iso) {
+  return dateFromIso(iso).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
+}
+function attStudentTotals(model, studentId) {
+  const totals = { Present: 0, Absent: 0, Late: 0, Excused: 0, marked: 0 };
+  for (const date of model.dates) {
+    const status = model.cells.get(attKey(studentId, date))?.status || '';
+    if (status) { totals[status]++; totals.marked++; }
+  }
+  totals.percent = totals.marked
+    ? Math.round(((totals.Present + totals.Late) / totals.marked) * 100) : null;
+  return totals;
+}
+function attDirtyCells(model) {
+  if (!model) return [];
+  const dirty = [];
+  for (const [key, cell] of model.cells) {
+    if (cell.status !== cell.original) {
+      const [studentId, date] = key.split('|');
+      dirty.push({ studentId: num(studentId), date, status: cell.status, enrollmentId: cell.enrollmentId });
+    }
+  }
+  return dirty;
+}
+function attBlankModel(section, dates, students) {
+  const cells = new Map();
+  for (const st of students) {
+    for (const date of dates) {
+      cells.set(attKey(st.studentId, date),
+        { status: '', original: '', enrollmentId: st.enrollmentId ?? null });
+    }
+  }
+  return { section: section || {}, dates, students, cells };
+}
+function attSetCell(model, studentId, date, rawStatus) {
+  const cell = model.cells.get(attKey(studentId, date));
+  if (!cell) return;
+  cell.status = attNormalizeStatus(rawStatus);
+  cell.original = cell.status;
+}
+// Parse a range-shaped grid response; returns null when the response is
+// the legacy single-date shape so the caller can fall back per date.
+function parseAttendanceRange(data, dates) {
+  const students = (data?.students || data?.rows || []).map(st => ({
+    studentId: st.studentId ?? st.id,
+    studentCode: st.studentCode || st.studentIdCode || '',
+    studentName: st.studentName || st.fullName || '',
+    enrollmentId: st.enrollmentId ?? null,
+    _raw: st
+  })).filter(st => st.studentId !== undefined && st.studentId !== null);
+  const topRecords = data?.records || data?.marks || data?.attendanceRecords || null;
+  const perStudent = students.some(st =>
+    st._raw.records || st._raw.marks || st._raw.byDate ||
+    st._raw.statusByDate || st._raw.recordsByDate || st._raw.attendance);
+  const rangeShaped = Array.isArray(data?.dates) || Array.isArray(topRecords) ||
+    !!(data?.from || data?.to) || perStudent;
+  if (!rangeShaped) return null;
+  const model = attBlankModel(data?.section || {}, dates, students);
+  const dateSet = new Set(dates);
+  const applyRecord = (studentId, date, status) => {
+    const day = String(date || '').slice(0, 10);
+    if (dateSet.has(day)) attSetCell(model, studentId, day, status);
+  };
+  for (const record of topRecords || []) {
+    applyRecord(record.studentId ?? record.id, record.date, record.status);
+  }
+  for (const st of students) {
+    const raw = st._raw;
+    for (const source of [raw.records, raw.marks, raw.attendance]) {
+      if (Array.isArray(source)) {
+        source.forEach(r => applyRecord(st.studentId, r.date, r.status));
+      } else if (source && typeof source === 'object') {
+        Object.entries(source).forEach(([date, status]) =>
+          applyRecord(st.studentId, date, typeof status === 'object' ? status?.status : status));
+      }
+    }
+    for (const source of [raw.byDate, raw.statusByDate, raw.recordsByDate]) {
+      if (source && typeof source === 'object' && !Array.isArray(source)) {
+        Object.entries(source).forEach(([date, status]) =>
+          applyRecord(st.studentId, date, typeof status === 'object' ? status?.status : status));
+      }
+    }
+    delete st._raw;
+  }
+  return model;
+}
+// Build a model from legacy single-date grids: { isoDate: gridResponse },
+// with markedCountByDate from the sections endpoint when available.
+function modelFromDailyGrids(gridsByDate, dates, markedCountByDate = {}) {
+  const studentsById = new Map();
+  let section = {};
+  for (const date of dates) {
+    const grid = gridsByDate[date];
+    if (grid?.section) section = grid.section;
+    for (const st of grid?.students || []) {
+      if (!studentsById.has(st.studentId)) {
+        studentsById.set(st.studentId, {
+          studentId: st.studentId, studentCode: st.studentCode || '',
+          studentName: st.studentName || '', enrollmentId: st.enrollmentId ?? null
+        });
+      }
+    }
+  }
+  const students = [...studentsById.values()]
+    .sort((a, b) => String(a.studentName).localeCompare(String(b.studentName)));
+  const model = attBlankModel(section, dates, students);
+  for (const date of dates) {
+    const rows = gridsByDate[date]?.students || [];
+    const markedCount = markedCountByDate[date];
+    // Legacy grid defaults unmarked students to Present. A day nobody
+    // marked must stay blank, not become a column of invented P's.
+    const unmarkedDay = markedCount !== undefined && markedCount !== null
+      ? num(markedCount) === 0
+      : rows.length > 0 && rows.every(st => attNormalizeStatus(st.status) === 'Present');
+    if (unmarkedDay) continue;
+    for (const st of rows) {
+      if (st.status === null || st.status === undefined) continue;
+      attSetCell(model, st.studentId, date, st.status);
+    }
+  }
+  return model;
+}
+// Section picker options: time · component · batch · branch, sorted by
+// time. Identical-looking labels get a distinguishing suffix so the
+// searchable picker never hides a section.
+function attendanceSectionOptions(sections) {
+  const sorted = [...(sections || [])].sort((a, b) =>
+    sectionTimeSortKey(a) - sectionTimeSortKey(b) ||
+    sectionDisplayLabel(a).localeCompare(sectionDisplayLabel(b)));
+  const labelCounts = new Map();
+  sorted.forEach(sec => {
+    const label = sectionDisplayLabel(sec);
+    labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
+  });
+  const used = new Set();
+  return sorted.map(sec => {
+    let label = sectionDisplayLabel(sec);
+    if (labelCounts.get(label) > 1) {
+      const parts = sectionDisplayParts(sec);
+      const extra = [parts.room, parts.teacher].filter(Boolean).join(' · ') ||
+        sec.sectionName || `${num(sec.studentCount)} students`;
+      label = `${label} · ${extra}`;
+      if (used.has(label.toLowerCase())) label = `${label} · #${sec.sectionId ?? sec.id}`;
+    }
+    used.add(label.toLowerCase());
+    return {
+      value: sec.sectionId ?? sec.id,
+      label,
+      sub: [`${num(sec.studentCount)} students`, sec.sectionName,
+        num(sec.markedCount) ? `${num(sec.markedCount)} marked today` : '']
+        .filter(Boolean).join(' · '),
+      search: [sec.sectionName, sec.courseName, sec.moduleName, sec.intakeName,
+        sec.branchName, timeLabelForSection(sec)].filter(Boolean).join(' ')
+    };
+  });
+}
+
 function renderAttendance() {
   if (!ui.attendanceDate) ui.attendanceDate = todayInput();
-  return pageHeader('Attendance', 'Diploma in ICT sections only — mark the whole class, then save') + `
-    <div class="flex flex-wrap items-end gap-3 mb-5">
-      <div>${field('Date', `<input type="date" value="${esc(ui.attendanceDate)}"
-        onchange="ui.attendanceDate=this.value;ui.attendanceSectionId='';loadAttendance()" class="${inputCls}">`)}</div>
-      <div class="flex-1 min-w-[220px]">${field('Class section',
-        `<span id="attendance-section-select"><select class="${inputCls}" disabled><option>Loading sections…</option></select></span>`)}</div>
-    </div>
-    <div id="attendance-sections" class="mb-5"><p class="text-sm text-slate-500">Loading Diploma in ICT sections…</p></div>
+  return pageHeader('Attendance', 'Diploma in ICT only — like a spreadsheet: students down the side, dates across the top') + `
+    <div id="attendance-toolbar"><p class="text-sm text-slate-500">Loading Diploma in ICT sections…</p></div>
     <div id="attendance-grid"></div>`;
 }
+function renderAttendanceToolbar() {
+  const box = document.getElementById('attendance-toolbar');
+  if (!box) return;
+  const sections = state.attendanceSections || [];
+  const range = attendanceRange();
+  box.innerHTML = `
+    <div class="flex flex-wrap items-end gap-3 mb-3">
+      <div class="flex-1 min-w-[260px]">${field('Class time · component · batch · branch',
+        sections.length
+          ? comboInput('attendanceSectionId', attendanceSectionOptions(sections),
+              ui.attendanceSectionId,
+              { placeholder: 'Search by time, component or batch…',
+                onchange: 'attendancePickSection(this.value)' })
+          : `<input class="${inputCls}" disabled placeholder="No Diploma in ICT sections">`)}</div>
+      <div>${field('Jump to date', `<input type="date" value="${esc(ui.attendanceDate || todayInput())}"
+        onchange="attendanceJumpToDate(this.value)" class="${inputCls}">`)}</div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 mb-4">
+      <div class="inline-flex rounded-xl border border-slate-300 overflow-hidden">
+        ${['week', 'month'].map(mode => `<button type="button" onclick="attendanceSetMode('${mode}')"
+          class="px-4 py-2 text-sm font-bold ${ui.attendanceMode === mode ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}">${mode === 'week' ? 'Week' : 'Month'}</button>`).join('')}
+      </div>
+      <button type="button" onclick="attendanceShift(-1)" aria-label="Previous ${ui.attendanceMode}"
+        class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50"><i class="fa-solid fa-chevron-left"></i></button>
+      <button type="button" onclick="attendanceGoToday()"
+        class="px-4 py-2 rounded-xl bg-white border border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50">Today</button>
+      <button type="button" onclick="attendanceShift(1)" aria-label="Next ${ui.attendanceMode}"
+        class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50"><i class="fa-solid fa-chevron-right"></i></button>
+      <span class="text-sm font-black text-slate-900">${esc(range.label)}</span>
+      <span class="text-xs text-slate-400">${ui.attendanceMode === 'week' ? 'College week: Saturday to Friday.' : 'Whole calendar month — scroll sideways for later dates.'}</span>
+    </div>`;
+}
+async function attendanceGuardUnsaved() {
+  if (!attDirtyCells(attModel).length) return true;
+  return confirmAction('Unsaved attendance',
+    'You have attendance changes that are not saved yet. Leave this view and lose them?',
+    'Discard changes');
+}
+async function attendancePickSection(sectionId) {
+  if (!sectionId) { renderAttendanceToolbar(); return; } // cleared picker: keep current sheet
+  if (!(await attendanceGuardUnsaved())) { renderAttendanceToolbar(); return; }
+  ui.attendanceSectionId = sectionId;
+  loadAttendanceGrid();
+}
+async function attendanceSetMode(mode) {
+  if (ui.attendanceMode === mode) return;
+  if (!(await attendanceGuardUnsaved())) return;
+  ui.attendanceMode = mode;
+  renderAttendanceToolbar();
+  loadAttendanceGrid();
+}
+async function attendanceShift(direction) {
+  if (!(await attendanceGuardUnsaved())) return;
+  const anchor = ui.attendanceDate || todayInput();
+  if (ui.attendanceMode === 'month') {
+    const date = dateFromIso(anchor);
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() + direction);
+    ui.attendanceDate = isoDateOf(date);
+  } else {
+    ui.attendanceDate = addDaysIso(anchor, direction * 7);
+  }
+  renderAttendanceToolbar();
+  loadAttendanceGrid();
+}
+async function attendanceGoToday() {
+  if (!(await attendanceGuardUnsaved())) return;
+  ui.attendanceDate = todayInput();
+  renderAttendanceToolbar();
+  loadAttendanceGrid();
+}
+async function attendanceJumpToDate(value) {
+  if (!value) return;
+  if (!(await attendanceGuardUnsaved())) { renderAttendanceToolbar(); return; }
+  ui.attendanceDate = value;
+  renderAttendanceToolbar();
+  loadAttendanceGrid();
+}
+
 async function loadAttendance() {
   const seq = ++attendanceSeq;
-  const date = ui.attendanceDate || todayInput();
   let sections;
   try {
-    const data = await api(`/api/attendance/sections?date=${encodeURIComponent(date)}`);
+    const data = await api(`/api/attendance/sections?date=${encodeURIComponent(todayInput())}`);
     sections = Array.isArray(data) ? data : (data?.sections || data?.items || []);
   } catch (err) {
     if (seq !== attendanceSeq || currentView() !== 'attendance') return;
-    const box = document.getElementById('attendance-sections');
+    const box = document.getElementById('attendance-toolbar');
     if (box) box.innerHTML = `<p class="text-sm text-rose-700 font-semibold">Attendance sections could not be loaded: ${esc(err.message)}</p>`;
     return;
   }
   if (seq !== attendanceSeq || currentView() !== 'attendance') return;
   state.attendanceSections = sections;
-  if (!sections.some(sec => String(sec.sectionId) === String(ui.attendanceSectionId))) {
-    ui.attendanceSectionId = sections[0]?.sectionId ?? '';
+  if (!sections.some(sec => String(sec.sectionId ?? sec.id) === String(ui.attendanceSectionId))) {
+    // Open on the first class time that actually has students.
+    const firstWithStudents = [...sections]
+      .sort((a, b) => sectionTimeSortKey(a) - sectionTimeSortKey(b))
+      .find(sec => num(sec.studentCount) > 0);
+    ui.attendanceSectionId = (firstWithStudents || sections[0])?.sectionId ??
+      (firstWithStudents || sections[0])?.id ?? '';
   }
-  const selectWrap = document.getElementById('attendance-section-select');
-  if (selectWrap) {
-    selectWrap.innerHTML = `<select class="${inputCls}" onchange="ui.attendanceSectionId=this.value;loadAttendanceGrid();renderAttendanceSections()">
-      ${sections.length ? sections.map(sec =>
-        `<option value="${esc(sec.sectionId)}" ${String(sec.sectionId) === String(ui.attendanceSectionId) ? 'selected' : ''}>${esc(sec.sectionName)} · ${esc(sec.courseName || '')}${sec.intakeName ? ' · ' + esc(sec.intakeName) : ''}</option>`).join('')
-        : '<option value="">No Diploma in ICT sections</option>'}
-    </select>`;
-  }
-  renderAttendanceSections();
+  renderAttendanceToolbar();
   await loadAttendanceGrid(seq);
 }
-function renderAttendanceSections() {
-  const box = document.getElementById('attendance-sections');
-  if (!box) return;
-  const sections = state.attendanceSections || [];
-  box.innerHTML = sections.length ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-    ${sections.map(sec => `<button type="button" onclick="ui.attendanceSectionId='${esc(sec.sectionId)}';loadAttendanceGrid();renderAttendanceSections();syncAttendanceSelect()"
-      class="text-left bg-white rounded-2xl border p-4 transition ${String(sec.sectionId) === String(ui.attendanceSectionId) ? 'border-emerald-500 ring-2 ring-emerald-100' : 'border-slate-200 hover:border-emerald-300'}">
-      <p class="font-black text-slate-900">${esc(sec.sectionName)}</p>
-      <p class="text-sm text-slate-500">${esc(sec.courseName || '')}${sec.moduleName ? ' · ' + esc(sec.moduleName) : ''}</p>
-      <p class="text-xs text-slate-400">${esc(sec.intakeName || '')}${sec.branchName ? ' · ' + esc(sec.branchName) : ''}</p>
-      ${(sec.schedules || []).map(sc => `<p class="text-xs text-slate-500 mt-1.5"><strong>${esc(sc.dayOfWeek || '')}</strong> ${esc(sc.timeSlot || '')}${sc.roomName ? ' · ' + esc(sc.roomName) : ''}${sc.instructorName ? ' · ' + esc(sc.instructorName) : ''}</p>`).join('')}
-      <p class="flex flex-wrap gap-1.5 mt-3">
-        ${badge(`${num(sec.studentCount)} students`, 'slate')}
-        ${badge(`${num(sec.presentCount)} present`, 'green')}
-        ${badge(`${num(sec.absentCount)} absent`, 'red')}
-        ${badge(`${num(sec.lateCount)} late`, 'amber')}
-        ${badge(`${num(sec.markedCount)} marked`, 'blue')}
-      </p>
-    </button>`).join('')}</div>`
-    : emptyState('fa-clipboard-check', 'No Diploma in ICT sections', 'Attendance is only for Diploma in ICT. Create an ICT class section to mark attendance.');
+
+async function fetchAttendanceModel(sectionId, range) {
+  // 1) Range grid (newer backend).
+  let legacyFirst = null;
+  try {
+    const data = await api(`/api/attendance/grid?sectionId=${encodeURIComponent(sectionId)}` +
+      `&from=${range.from}&to=${range.to}&date=${range.from}`);
+    const model = parseAttendanceRange(data, range.dates);
+    if (model) {
+      if (!model.section || !Object.keys(model.section).length) {
+        model.section = (state.attendanceSections || [])
+          .find(sec => String(sec.sectionId ?? sec.id) === String(sectionId)) || {};
+      }
+      return model;
+    }
+    legacyFirst = data; // single-date shape; reuse it below
+  } catch (err) {
+    if (err.status && err.status !== 400 && err.status !== 404) throw err;
+  }
+  // 2) Legacy per-date grids.
+  const gridsByDate = {};
+  if (legacyFirst && String(legacyFirst.date || '').slice(0, 10) === range.from) {
+    gridsByDate[range.from] = legacyFirst;
+  }
+  const missingDates = range.dates.filter(date => !gridsByDate[date]);
+  const batchSize = 8;
+  for (let i = 0; i < missingDates.length; i += batchSize) {
+    const batch = missingDates.slice(i, i + batchSize);
+    const results = await Promise.all(batch.map(date =>
+      api(`/api/attendance/grid?sectionId=${encodeURIComponent(sectionId)}&date=${date}`)));
+    batch.forEach((date, j) => { gridsByDate[date] = results[j]; });
+  }
+  // Week view: ask the sections endpoint how many were really marked
+  // each day, so unmarked days stay blank instead of default-Present.
+  const markedCountByDate = {};
+  if (ui.attendanceMode === 'week') {
+    const results = await Promise.all(range.dates.map(date =>
+      api(`/api/attendance/sections?date=${date}`).catch(() => null)));
+    range.dates.forEach((date, i) => {
+      const list = Array.isArray(results[i]) ? results[i] : (results[i]?.sections || []);
+      const mine = list.find(sec => String(sec.sectionId ?? sec.id) === String(sectionId));
+      if (mine) markedCountByDate[date] = num(mine.markedCount);
+    });
+  }
+  return modelFromDailyGrids(gridsByDate, range.dates, markedCountByDate);
 }
-function syncAttendanceSelect() {
-  const select = document.querySelector('#attendance-section-select select');
-  if (select) select.value = String(ui.attendanceSectionId);
-}
+
 async function loadAttendanceGrid(parentSeq) {
   const seq = parentSeq ?? ++attendanceSeq;
   const box = document.getElementById('attendance-grid');
   if (!box) return;
+  const sections = state.attendanceSections || [];
+  if (!sections.length) {
+    attModel = null;
+    box.innerHTML = emptyState('fa-clipboard-check', 'No Diploma in ICT sections yet',
+      'Attendance is only for Diploma in ICT. Assign students a class time from Students and their section will appear here.',
+      `<div class="mt-4">${btn('Go to Students', "navigate('students')", 'green', 'fa-graduation-cap')}</div>`);
+    return;
+  }
   if (!ui.attendanceSectionId) { box.innerHTML = ''; return; }
-  box.innerHTML = '<p class="text-sm text-slate-500">Loading students…</p>';
-  let grid;
+  box.innerHTML = '<p class="text-sm text-slate-500">Loading attendance sheet…</p>';
+  const range = attendanceRange();
+  let model;
   try {
-    grid = await api(`/api/attendance/grid?sectionId=${encodeURIComponent(ui.attendanceSectionId)}&date=${encodeURIComponent(ui.attendanceDate || todayInput())}`);
+    model = await fetchAttendanceModel(ui.attendanceSectionId, range);
   } catch (err) {
     if (seq !== attendanceSeq || currentView() !== 'attendance') return;
-    box.innerHTML = `<p class="text-sm text-rose-700 font-semibold">Attendance grid could not be loaded: ${esc(err.message)}</p>`;
+    box.innerHTML = `<p class="text-sm text-rose-700 font-semibold">Attendance sheet could not be loaded: ${esc(err.message)}</p>`;
     return;
   }
   if (seq !== attendanceSeq || currentView() !== 'attendance') return;
-  state.attendanceGrid = grid;
-  const students = grid?.students || [];
-  const section = grid?.section || {};
-  box.innerHTML = `
-    <section class="bg-white rounded-2xl border border-slate-200 p-5">
-      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div>
-          <h4 class="font-black text-slate-900">${esc(section.sectionName || 'Class')} · ${fmtDate(grid?.date || ui.attendanceDate)}</h4>
+  attModel = model;
+  state.attendanceGrid = model;
+  renderAttendanceSheet();
+  if (attPendingMarkAll) {
+    attPendingMarkAll = false;
+    markAllPresentToday();
+  }
+}
+
+function attCellHtml(student, date) {
+  const cell = attModel.cells.get(attKey(student.studentId, date)) || { status: '', original: '' };
+  const dirty = cell.status !== cell.original;
+  const isToday = date === todayInput();
+  return `<td class="att-td ${isToday ? 'att-today-col' : ''}">
+    <button type="button" class="att-cell ${ATT_CELL_CLASS[cell.status]} ${dirty ? 'att-dirty' : ''}"
+      data-student-id="${esc(student.studentId)}" data-date="${esc(date)}"
+      onclick="attCycleCell(${num(student.studentId)}, '${esc(date)}')"
+      title="${esc(student.studentName)} · ${esc(fmtDate(date))}: ${cell.status || 'not marked'} — click to change"
+      aria-label="${esc(student.studentName)}, ${esc(fmtDate(date))}, ${cell.status || 'not marked'}">${ATT_LETTER[cell.status] || ''}</button></td>`;
+}
+function attTotalsHtml(student) {
+  const totals = attStudentTotals(attModel, student.studentId);
+  return `<td class="att-td att-total" data-totals-for="${esc(student.studentId)}">
+    <span class="font-black ${totals.percent === null ? 'text-slate-300' : totals.percent >= 80 ? 'text-emerald-700' : totals.percent >= 60 ? 'text-amber-700' : 'text-rose-700'}">${totals.percent === null ? '—' : totals.percent + '%'}</span>
+    <span class="block text-[10px] text-slate-400 font-semibold">${totals.Present}P · ${totals.Absent}A · ${totals.Late}L · ${totals.Excused}E</span></td>`;
+}
+function renderAttendanceSheet() {
+  const box = document.getElementById('attendance-grid');
+  if (!box || !attModel) return;
+  const range = attendanceRange();
+  const section = (state.attendanceSections || [])
+    .find(sec => String(sec.sectionId ?? sec.id) === String(ui.attendanceSectionId)) ||
+    attModel.section || {};
+  const students = attModel.students;
+  const today = todayInput();
+  const header = `
+    <section class="bg-white rounded-2xl border border-slate-200 p-4 md:p-5">
+      <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div class="min-w-0">
+          <h4 class="font-black text-slate-900">${esc(sectionDisplayLabel(section, true) || section.sectionName || 'Class')}</h4>
           <p id="attendance-summary" class="text-sm text-slate-500 mt-1"></p>
         </div>
         <div class="flex flex-wrap gap-2">
-          ${btn('Mark all Present', 'markAllPresent()', 'slate', 'fa-check-double')}
-          ${btn('Save Attendance', 'saveAttendance()', 'green', 'fa-floppy-disk')}
+          ${btn('Mark all present (today)', 'markAllPresentToday()', 'slate', 'fa-check-double')}
+          <button type="button" id="attendance-save" onclick="saveAttendance()"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition bg-emerald-600 hover:bg-emerald-700 text-white">
+            <i class="fa-solid fa-floppy-disk"></i><span id="attendance-save-label">Save</span></button>
         </div>
       </div>
-      ${students.length ? tableWrap(['Student Code', 'Student', 'Status'],
-        students.map(st => `<tr class="hover:bg-slate-50">
-          <td class="px-4 py-2.5 font-mono text-xs font-bold">${esc(st.studentCode || '—')}</td>
-          <td class="px-4 py-2.5 font-bold text-slate-900">${esc(st.studentName || '—')}</td>
-          <td class="px-4 py-2.5"><select class="attendance-status border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white"
-            data-student-id="${esc(st.studentId)}" data-enrollment-id="${esc(st.enrollmentId ?? '')}"
-            onchange="updateAttendanceSummary()">
-            ${['Present', 'Absent', 'Late', 'Excused'].map(status =>
-              `<option ${status === (st.status || 'Present') ? 'selected' : ''}>${status}</option>`).join('')}
-          </select></td></tr>`).join(''))
-      : '<p class="text-sm text-slate-500">No students enrolled in this section.</p>'}
+      <p class="text-sm text-slate-600 bg-emerald-50 border border-emerald-100 rounded-xl px-3.5 py-2.5 mb-4">
+        <strong>How it works:</strong> click a cell to change it —
+        <strong class="text-emerald-700">P</strong> = Present,
+        <strong class="text-rose-700">A</strong> = Absent,
+        <strong class="text-amber-700">L</strong> = Late,
+        <strong class="text-blue-700">E</strong> = Excused.
+        Blank = not marked yet. When you finish, press <strong>Save</strong>.
+        The % counts Present + Late out of the days marked.</p>`;
+  if (!students.length) {
+    box.innerHTML = header + `
+      <div class="text-center py-12 px-6">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-amber-50 text-amber-500 flex items-center justify-center text-2xl"><i class="fa-solid fa-clock"></i></div>
+        <h3 class="mt-4 font-bold text-slate-800">No students assigned to this time yet — assign student times from Students</h3>
+        <p class="text-sm text-slate-500 mt-1">Tick the students there, pick this class time, and press Assign time. They will appear on this sheet.</p>
+        <div class="mt-4">${btn('Go to Students', "navigate('students')", 'green', 'fa-graduation-cap')}</div>
+      </div>
+    </section>`;
+    updateAttendanceSummary();
+    return;
+  }
+  box.innerHTML = header + `
+      <div class="att-wrap custom-scrollbar">
+        <table class="att-sheet">
+          <thead><tr>
+            <th class="att-student att-corner" scope="col">Student</th>
+            ${attModel.dates.map(date => `<th scope="col" class="att-date ${date === today ? 'att-today-head' : ''}">
+              <span class="block text-[10px] uppercase tracking-wide ${date === today ? 'text-amber-700' : 'text-slate-400'}">${date === today ? 'Today' : attDayName(date)}</span>
+              <span class="block">${num(date.slice(8, 10))} ${dateFromIso(date).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })}</span>
+            </th>`).join('')}
+            <th scope="col" class="att-date att-total-head">Total</th>
+          </tr></thead>
+          <tbody>
+            ${students.map((student, index) => `<tr>
+              <td class="att-student">
+                <span class="text-slate-300 font-black mr-1.5">${index + 1}</span>
+                <span class="font-bold text-slate-900">${esc(student.studentName || '—')}</span>
+                <span class="block text-[11px] text-slate-400 font-mono ml-6">${esc(student.studentCode || '')}</span>
+              </td>
+              ${attModel.dates.map(date => attCellHtml(student, date)).join('')}
+              ${attTotalsHtml(student)}
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+      <p class="text-xs text-slate-400 mt-3">${esc(range.label)} · ${students.length} students · scroll sideways to see ${ui.attendanceMode === 'month' ? 'the rest of the month' : 'all days'}; student names stay fixed on the left.</p>
     </section>`;
   updateAttendanceSummary();
+  // Bring today's column into view in month mode.
+  const todayHead = box.querySelector('.att-today-head');
+  const wrap = box.querySelector('.att-wrap');
+  if (todayHead && wrap && ui.attendanceMode === 'month') {
+    wrap.scrollLeft = Math.max(0, todayHead.offsetLeft - 260);
+  }
 }
 function updateAttendanceSummary() {
-  const selects = [...document.querySelectorAll('.attendance-status')];
-  const counts = { Present: 0, Absent: 0, Late: 0, Excused: 0 };
-  selects.forEach(sel => { if (counts[sel.value] !== undefined) counts[sel.value]++; });
   const el = document.getElementById('attendance-summary');
-  if (el) el.textContent = `${selects.length} students · ${counts.Present} present · ${counts.Absent} absent · ${counts.Late} late · ${counts.Excused} excused`;
+  const saveLabel = document.getElementById('attendance-save-label');
+  const saveButton = document.getElementById('attendance-save');
+  if (!attModel) return;
+  const dirtyCount = attDirtyCells(attModel).length;
+  if (saveLabel) saveLabel.textContent = dirtyCount ? `Save (${dirtyCount} change${dirtyCount === 1 ? '' : 's'})` : 'Save';
+  if (saveButton) saveButton.classList.toggle('opacity-60', dirtyCount === 0);
+  if (!el) return;
+  const today = todayInput();
+  const counts = { Present: 0, Absent: 0, Late: 0, Excused: 0, blank: 0 };
+  if (attModel.dates.includes(today)) {
+    for (const student of attModel.students) {
+      const status = attModel.cells.get(attKey(student.studentId, today))?.status || '';
+      if (status) counts[status]++; else counts.blank++;
+    }
+    el.textContent = `${attModel.students.length} students · today: ${counts.Present} present · ` +
+      `${counts.Absent} absent · ${counts.Late} late · ${counts.Excused} excused · ${counts.blank} not marked` +
+      (dirtyCount ? ` · ${dirtyCount} unsaved change${dirtyCount === 1 ? '' : 's'}` : '');
+  } else {
+    el.textContent = `${attModel.students.length} students · ${attendanceRange().label}` +
+      (dirtyCount ? ` · ${dirtyCount} unsaved change${dirtyCount === 1 ? '' : 's'}` : '');
+  }
 }
-function markAllPresent() {
-  document.querySelectorAll('.attendance-status').forEach(sel => { sel.value = 'Present'; });
+function refreshAttCellButton(studentId, date) {
+  const button = document.querySelector(
+    `.att-cell[data-student-id="${studentId}"][data-date="${date}"]`);
+  const cell = attModel?.cells.get(attKey(studentId, date));
+  if (!button || !cell) return;
+  button.textContent = ATT_LETTER[cell.status] || '';
+  button.className = `att-cell ${ATT_CELL_CLASS[cell.status]} ${cell.status !== cell.original ? 'att-dirty' : ''}`;
+}
+function refreshAttRowTotals(studentId) {
+  const cell = document.querySelector(`[data-totals-for="${studentId}"]`);
+  const student = attModel?.students.find(st => String(st.studentId) === String(studentId));
+  if (cell && student) cell.outerHTML = attTotalsHtml(student);
+}
+function attCycleCell(studentId, date) {
+  const cell = attModel?.cells.get(attKey(studentId, date));
+  if (!cell) return;
+  // Blank -> P -> A -> L -> E -> back to P. A cell that was blank when
+  // loaded can cycle back to blank (undo before saving); a saved mark
+  // cannot be deleted through the mark API, so it cycles P..E only.
+  const cycle = cell.original ? ATT_STATUSES : ['', ...ATT_STATUSES];
+  const next = cycle[(cycle.indexOf(cell.status) + 1) % cycle.length];
+  cell.status = next;
+  refreshAttCellButton(studentId, date);
+  refreshAttRowTotals(studentId);
   updateAttendanceSummary();
 }
+async function markAllPresentToday() {
+  if (!attModel) return;
+  const today = todayInput();
+  if (!attModel.dates.includes(today)) {
+    if (!(await attendanceGuardUnsaved())) return;
+    attPendingMarkAll = true;
+    ui.attendanceDate = today;
+    renderAttendanceToolbar();
+    loadAttendanceGrid();
+    return;
+  }
+  for (const student of attModel.students) {
+    const cell = attModel.cells.get(attKey(student.studentId, today));
+    if (cell && cell.status !== 'Present') {
+      cell.status = 'Present';
+      refreshAttCellButton(student.studentId, today);
+      refreshAttRowTotals(student.studentId);
+    }
+  }
+  updateAttendanceSummary();
+  showToast('Everyone marked Present for today. Press Save to keep it.', 'info');
+}
 async function saveAttendance() {
-  const marks = [...document.querySelectorAll('.attendance-status')].map(sel => ({
-    studentId: num(sel.dataset.studentId),
-    enrollmentId: sel.dataset.enrollmentId ? num(sel.dataset.enrollmentId) : null,
-    status: sel.value
-  }));
-  if (!ui.attendanceSectionId || !marks.length) { showToast('Nothing to save.', 'error'); return; }
-  try {
-    await apiJson('/api/attendance/mark', 'POST', {
-      classSectionId: num(ui.attendanceSectionId),
-      date: ui.attendanceDate || todayInput(),
-      marks
+  if (!attModel || !ui.attendanceSectionId) { showToast('Nothing to save.', 'error'); return; }
+  const dirty = attDirtyCells(attModel).filter(cell => cell.status);
+  if (!dirty.length) { showToast('No changes to save. Click cells to mark attendance first.', 'info'); return; }
+  const byDate = new Map();
+  for (const cell of dirty) {
+    if (!byDate.has(cell.date)) byDate.set(cell.date, []);
+    byDate.get(cell.date).push({
+      studentId: cell.studentId,
+      enrollmentId: cell.enrollmentId ? num(cell.enrollmentId) : null,
+      status: cell.status
     });
-    showToast('Attendance saved.', 'success');
-    await loadAttendance();
-  } catch (err) { showToast(err.message, 'error'); }
+  }
+  const saveButton = document.getElementById('attendance-save');
+  if (saveButton) saveButton.disabled = true;
+  let savedCount = 0;
+  const failures = [];
+  for (const [date, marks] of [...byDate.entries()].sort()) {
+    try {
+      await apiJson('/api/attendance/mark', 'POST', {
+        classSectionId: num(ui.attendanceSectionId), date, marks
+      });
+      savedCount += marks.length;
+      for (const mark of marks) {
+        const cell = attModel.cells.get(attKey(mark.studentId, date));
+        if (cell) cell.original = cell.status;
+        refreshAttCellButton(mark.studentId, date);
+      }
+    } catch (err) {
+      failures.push(`${fmtDate(date)}: ${err.message}`);
+    }
+  }
+  if (saveButton) saveButton.disabled = false;
+  updateAttendanceSummary();
+  if (failures.length) {
+    showToast(`Saved ${savedCount} mark(s), but some failed — ${failures.join('; ')}`, 'error');
+    return;
+  }
+  showToast(`Attendance saved (${savedCount} mark${savedCount === 1 ? '' : 's'}).`, 'success');
+  // Refresh section counts (students/marked today) without losing place.
+  try {
+    const data = await api(`/api/attendance/sections?date=${encodeURIComponent(todayInput())}`);
+    state.attendanceSections = Array.isArray(data) ? data : (data?.sections || state.attendanceSections);
+    renderAttendanceToolbar();
+  } catch { /* counts refresh is best-effort; the marks are saved */ }
 }
 
 // ------------------------------------------------------------------- courses
@@ -1501,7 +2690,7 @@ function renderCourses() {
         <div class="flex flex-wrap gap-2 mt-3">
           ${badge(money(c.defaultFee), 'green')}
           ${badge(c.defaultScheduleType, 'slate')}${badge(c.hasExams ? 'Exams' : 'No exams', c.hasExams ? 'blue' : 'amber')}
-          ${badge(`${num(c.totalEnrollments)} enrollments`, 'slate')}${branchBadge(c.branchName)}
+          ${badge(`${num(c.totalEnrollments)} students`, 'slate')}${branchBadge(c.branchName)}
         </div>
         <div class="mt-4 space-y-2">
           ${(c.modules || []).map(m => `<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-xl px-3 py-2 text-sm">
@@ -1557,8 +2746,9 @@ function openCourseForm(courseId = null) {
     <form id="course-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       ${field('Course name *', textInput('name', c?.name || '', 'required maxlength="120"'))}
       ${field('Code', textInput('code', c?.code || '', 'maxlength="30" placeholder="Auto-generated if blank"'))}
-      ${field('Category *', selectInput('categoryId',
-        state.categories.map(cat => ({ value: cat.id, label: cat.name })), c?.categoryId || '', 'required'))}
+      ${field('Category *', comboInput('categoryId',
+        state.categories.map(cat => ({ value: cat.id, label: cat.name, sub: cat.code || '' })),
+        c?.categoryId || '', { placeholder: 'Search category…', required: true }))}
       ${field('Duration (months) *', numberInput('durationMonths', c?.durationMonths ?? 2, 'required min="1" max="60"'))}
       ${field('Default fee ($) *', numberInput('defaultFee', c?.defaultFee ?? 15, 'required min="0" step="0.01"'))}
       ${field('Schedule type', selectInput('defaultScheduleType', ['Normal', 'Weekend', 'Both'], c?.defaultScheduleType || 'Normal'))}
@@ -1716,20 +2906,29 @@ function renderMonthlyResults() {
   if (!box) return;
   const rows = filteredMonthlyLedgers();
   box.innerHTML = rows.length ? tableWrap(
-    ['Student', 'Course / Batch', 'Branch', 'Expected / Paid / Balance', 'Payment Status', 'Missing Months', 'Current Month Outstanding', ''],
-    rows.map(l => `<tr class="hover:bg-slate-50">
+    ['Student', 'Course / Batch', 'Branch', 'Current Stage', 'Current Stage Due', 'Stages Paid', 'Paid', 'Payment Status', 'Missing Stages', ''],
+    rows.map(l => {
+      const diploma = isDiplomaCourse(l.courseName);
+      const info = stageInfo(l, l.courseId, l.totalPaid);
+      const stageLabel = info?.label || l.currentStageLabel || '—';
+      const stageDue = info && info.due !== null ? info.due : l.currentMonthOutstanding;
+      return `<tr class="hover:bg-slate-50">
       <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(l.studentName || '—')}</span>
         <span class="block text-xs text-slate-400 font-mono">${esc(l.studentCode || '')}${l.studentPhone ? ' · ' + esc(l.studentPhone) : ''}</span></td>
-      <td class="px-4 py-3">${esc(l.courseName || '—')}<span class="block text-xs text-slate-400">${esc(l.intakeName || '')}</span></td>
+      <td class="px-4 py-3">${esc(l.courseName || '—')}<span class="block text-xs text-slate-400">${esc([l.moduleName, l.intakeName, l.primarySectionLabel || l.classTimeLabel].filter(Boolean).join(' · '))}</span></td>
       <td class="px-4 py-3">${esc(l.branchName || '—')}</td>
-      <td class="px-4 py-3 whitespace-nowrap">${money(l.totalExpected)} / <span class="text-emerald-700 font-bold">${money(l.totalPaid)}</span> /
-        <span class="font-black ${num(l.remainingBalance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(l.remainingBalance)}</span></td>
+      <td class="px-4 py-3 font-semibold">${esc(stageLabel)}${/certificate/i.test(stageLabel) ? ' ' + badge('Certificate', 'amber') : ''}</td>
+      <td class="px-4 py-3 font-black ${num(stageDue) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(stageDue)}</td>
+      <td class="px-4 py-3">${info?.totalStages ? `${num(info.paidStages)} / ${num(info.totalStages)}` : '—'}</td>
+      <td class="px-4 py-3 whitespace-nowrap">${diploma
+        ? `<span class="text-emerald-700 font-bold">${money(l.totalPaid)}</span>`
+        : `${money(l.totalExpected)} / <span class="text-emerald-700 font-bold">${money(l.totalPaid)}</span> / <span class="font-black ${num(l.remainingBalance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(l.remainingBalance)}</span>`}</td>
       <td class="px-4 py-3">${statusBadge(l.paymentStatus || '—')}</td>
       <td class="px-4 py-3">${missingChips(l.missingMonths)}</td>
-      <td class="px-4 py-3 font-black ${num(l.currentMonthOutstanding) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(l.currentMonthOutstanding)}</td>
       <td class="px-4 py-3 text-right">${num(l.remainingBalance) > 0 && l.enrollmentId ? btn('Pay', `openPaymentForm({enrollmentId:${num(l.enrollmentId)}})`, 'green') : ''}</td>
-    </tr>`).join(''))
-    : '<p class="text-sm text-slate-500">No monthly records match these filters.</p>';
+    </tr>`;
+    }).join(''))
+    : '<p class="text-sm text-slate-500">No payment records match these filters.</p>';
 }
 function renderPayments() {
   const term = ui.paymentSearch.toLowerCase();
@@ -1748,8 +2947,8 @@ function renderPayments() {
   return pageHeader('Payments Ledger', `${rows.length} payments · ${money(collected)} collected (excluding voided)`,
       btn('Record Payment', 'openPaymentForm()', 'green', 'fa-dollar-sign')) + `
     <section class="bg-white rounded-2xl border border-slate-200 p-5 mb-6">
-      <h4 class="font-black text-slate-900 mb-1">Monthly Tracking</h4>
-      <p class="text-sm text-slate-500 mb-4">Missing months and current-month outstanding per student.</p>
+      <h4 class="font-black text-slate-900 mb-1">Payment Stages &amp; Monthly Tracking</h4>
+      <p class="text-sm text-slate-500 mb-4">Current stage (component or certificate), stage due and missing stages per student.</p>
       <div class="flex flex-wrap gap-3 mb-4">
         <div class="relative flex-1 min-w-[200px]">
           <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
@@ -1757,14 +2956,12 @@ function renderPayments() {
             placeholder="Search student ID, name or phone…"
             class="w-full border border-slate-300 rounded-xl pl-10 pr-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
         </div>
-        <select onchange="ui.monthlyCourse=this.value;loadMonthlyLedgers()" class="${filterCls}">
-          <option value="">All courses</option>
-          ${state.courses.map(c => `<option value="${c.id}" ${String(ui.monthlyCourse) === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-        </select>
-        <select onchange="ui.monthlyIntake=this.value;loadMonthlyLedgers()" class="${filterCls}">
-          <option value="">All batches</option>
-          ${state.intakes.map(i => `<option value="${i.id}" ${String(ui.monthlyIntake) === String(i.id) ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}
-        </select>
+        <div class="min-w-[200px]">${comboInput('monthlyCourse',
+          [{ value: '', label: 'All courses' }, ...courseComboOptions(state.courses)], ui.monthlyCourse,
+          { placeholder: 'Search course…', onchange: 'ui.monthlyCourse=this.value;loadMonthlyLedgers()' })}</div>
+        <div class="min-w-[200px]">${comboInput('monthlyIntake',
+          [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], ui.monthlyIntake,
+          { placeholder: 'Search batch…', onchange: 'ui.monthlyIntake=this.value;loadMonthlyLedgers()' })}</div>
         <input type="month" value="${esc(ui.monthlyMonth)}" onchange="ui.monthlyMonth=this.value;loadMonthlyLedgers()" class="${filterCls}">
         <label class="flex items-center gap-2 text-sm font-bold text-slate-700">
           <input type="checkbox" ${ui.monthlyMissingOnly ? 'checked' : ''}
@@ -1776,14 +2973,12 @@ function renderPayments() {
     <h4 class="font-black text-slate-900 mb-3">Payments Ledger</h4>
     <div class="flex flex-wrap gap-3 mb-4">
       ${searchBox(ui.paymentSearch, "ui.paymentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search receipt, student, phone or course…')}
-      <select onchange="ui.paymentCourse=this.value;renderCurrentView()" class="${filterCls}">
-        <option value="">All courses</option>
-        ${state.courses.map(c => `<option value="${c.id}" ${String(ui.paymentCourse) === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-      </select>
-      <select onchange="ui.paymentIntake=this.value;renderCurrentView()" class="${filterCls}">
-        <option value="">All batches</option>
-        ${state.intakes.map(i => `<option value="${i.id}" ${String(ui.paymentIntake) === String(i.id) ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}
-      </select>
+      <div class="min-w-[200px]">${comboInput('paymentCourse',
+        [{ value: '', label: 'All courses' }, ...courseComboOptions(state.courses)], ui.paymentCourse,
+        { placeholder: 'Search course…', onchange: 'ui.paymentCourse=this.value;renderCurrentView()' })}</div>
+      <div class="min-w-[200px]">${comboInput('paymentIntake',
+        [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], ui.paymentIntake,
+        { placeholder: 'Search batch…', onchange: 'ui.paymentIntake=this.value;renderCurrentView()' })}</div>
       <input type="month" value="${esc(ui.paymentMonth)}" onchange="ui.paymentMonth=this.value;renderCurrentView()" class="${filterCls}">
       <select onchange="ui.paymentMethod=this.value;renderCurrentView()" class="${filterCls}">
         <option value="">All methods</option>
@@ -1823,16 +3018,16 @@ function openPaymentForm(preset = {}) {
   const selected = options.find(e => e.id === preset.enrollmentId) || options[0];
   if (!options.length) {
     openModal(modalShell('Record Payment',
-      '<p class="text-sm text-slate-600">There is no enrollment with an outstanding balance to pay. Enroll a student first, or check that fees are not already settled.</p>',
+      '<p class="text-sm text-slate-600">There is no student with an outstanding balance to pay. Enroll a student first, or check that fees are not already settled.</p>',
       btn('Close', 'closeModal()')));
     return;
   }
   const idempotencyKey = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
   openModal(modalShell('Record Payment', `
     <form id="payment-form" class="space-y-4">
-      ${field('Enrollment *', selectInput('enrollmentId',
-        options.map(e => ({ value: e.id, label: `${e.studentName} (${e.studentCode}) · ${e.courseName} · balance ${money(e.remainingBalance)}` })),
-        selected.id, 'required onchange="refreshPaymentBalance(this.form)"'))}
+      ${field('Student *', comboInput('enrollmentId', enrollmentComboOptions(options), selected.id,
+        { placeholder: 'Search student ID, name or phone…', required: true,
+          onchange: 'refreshPaymentBalance(this.form)' }))}
       <div id="payment-balance" class="bg-slate-50 rounded-2xl px-4 py-3 text-sm"></div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         ${field('Amount ($) *', numberInput('amount', '', 'required min="0.01" step="0.01"'))}
@@ -1847,7 +3042,9 @@ function openPaymentForm(preset = {}) {
     const enrollment = state.enrollments.find(e => e.id === num(fd.get('enrollmentId')));
     const amount = num(fd.get('amount'));
     if (amount > num(enrollment.remainingBalance)) {
-      throw new Error(`Amount is more than the remaining balance of ${money(enrollment.remainingBalance)}.`);
+      throw new Error(isDiplomaCourse(enrollment.courseName)
+        ? 'Amount is more than the total still to pay for this student.'
+        : `Amount is more than the remaining balance of ${money(enrollment.remainingBalance)}.`);
     }
     const result = await apiJson('/api/payments', 'POST', {
       studentId: enrollment.studentId, enrollmentId: enrollment.id, amount,
@@ -1866,11 +3063,18 @@ function refreshPaymentBalance(form) {
   const box = document.getElementById('payment-balance');
   if (!enrollment || !box) return;
   const ledger = (state.monthlyLedgers || []).find(l => num(l.enrollmentId) === num(enrollment.id));
-  box.innerHTML = `Expected <strong>${money(enrollment.totalExpectedAmount)}</strong> ·
+  const info = stageInfo(ledger || enrollment, enrollment.courseId, enrollment.totalPaid) ||
+    stageInfo(enrollment, enrollment.courseId, enrollment.totalPaid);
+  const stageLine = info && (info.label || info.due !== null)
+    ? `<span class="block mt-2">Current stage <strong>${esc(info.label || '—')}</strong>${info.due !== null ? ` · due <strong class="text-rose-600">${money(info.due)}</strong>` : ''}${info.totalStages ? ` · ${num(info.paidStages)}/${num(info.totalStages)} stages paid` : ''}</span>`
+    : (ledger ? `<span class="block mt-2">Current month outstanding <strong class="text-rose-600">${money(ledger.currentMonthOutstanding)}</strong></span>` : '');
+  box.innerHTML = (isDiplomaCourse(enrollment.courseName)
+    ? `Paid so far <strong class="text-emerald-700">${money(enrollment.totalPaid)}</strong>`
+    : `Expected <strong>${money(enrollment.totalExpectedAmount)}</strong> ·
     Paid <strong class="text-emerald-700">${money(enrollment.totalPaid)}</strong> ·
-    Remaining <strong class="text-rose-600">${money(enrollment.remainingBalance)}</strong>
-    ${ledger ? `<span class="block mt-2">Current month outstanding <strong class="text-rose-600">${money(ledger.currentMonthOutstanding)}</strong></span>
-      ${(ledger.missingMonths || []).length ? `<span class="flex flex-wrap items-center gap-2 mt-1.5"><span class="text-xs font-bold text-rose-700">Missing:</span>${missingChips(ledger.missingMonths)}</span>` : ''}` : ''}`;
+    Remaining <strong class="text-rose-600">${money(enrollment.remainingBalance)}</strong>`) +
+    stageLine +
+    `${ledger && (ledger.missingMonths || []).length ? `<span class="flex flex-wrap items-center gap-2 mt-1.5"><span class="text-xs font-bold text-rose-700">Missing:</span>${missingChips(ledger.missingMonths)}</span>` : ''}`;
   const amount = form.querySelector('[name="amount"]');
   amount.max = enrollment.remainingBalance;
 }
@@ -1972,9 +3176,15 @@ function renderExams() {
         isAdmin() ? `<div class="mt-4">${btn('Schedule Exam', 'openExamForm()', 'green', 'fa-file-circle-plus')}</div>` : '')}`;
 }
 
-function examCourseOptions(selected) {
-  return state.courses.filter(c => c.isActive && c.hasExams)
-    .map(c => ({ value: c.id, label: c.name }));
+function examCourseOptions() {
+  return courseComboOptions(state.courses.filter(c => c.isActive && c.hasExams));
+}
+function examModuleCombo(modules, selected = '') {
+  return comboInput('moduleId',
+    [{ value: '', label: 'Whole course' },
+     ...(modules || []).map(m => ({ value: m.id, label: m.name,
+       sub: m.sequenceOrder ? `Component ${num(m.sequenceOrder)}` : '' }))],
+    selected, { placeholder: 'Search component…' });
 }
 function openExamForm(examId = null) {
   const e = examId ? state.exams.find(x => x.id === examId) : null;
@@ -1983,11 +3193,11 @@ function openExamForm(examId = null) {
   openModal(modalShell(e ? 'Edit Exam' : 'Schedule Exam', `
     <form id="exam-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div class="sm:col-span-2">${field('Exam title *', textInput('title', e?.title || '', 'required maxlength="120"'))}</div>
-      ${field('Course *', selectInput('courseId', examCourseOptions(), courseId,
-        'required onchange="refreshExamModules(this.form)"'))}
-      ${field('Module', `<span id="exam-module-wrap">${selectInput('moduleId',
-        [{ value: '', label: 'Whole course' }, ...modules.map(m => ({ value: m.id, label: m.name }))], e?.moduleId || '')}</span>`)}
-      ${field('Intake *', selectInput('intakeId', state.intakes.map(i => ({ value: i.id, label: i.name })), e?.intakeId || '', 'required'))}
+      ${field('Course *', comboInput('courseId', examCourseOptions(), courseId,
+        { placeholder: 'Search course…', required: true, onchange: 'refreshExamModules(this.form)' }))}
+      ${field('Component / Module', `<span id="exam-module-wrap">${examModuleCombo(modules, e?.moduleId || '')}</span>`)}
+      ${field('Batch *', comboInput('intakeId', batchComboOptions(state.intakes), e?.intakeId || '',
+        { placeholder: 'Search batch…', required: true }))}
       ${field('Exam date *', dateInput('examDate', e?.examDate || todayInput(), 'required'))}
       ${field('Max marks *', numberInput('maxMarks', e?.maxMarks ?? 100, 'required min="0.01" step="0.01"'))}
       ${field('Pass marks *', numberInput('passMarks', e?.passMarks ?? 50, 'required min="0" step="0.01"'))}
@@ -2012,9 +3222,8 @@ function openExamForm(examId = null) {
 }
 function refreshExamModules(form) {
   const course = state.courses.find(c => c.id === num(form.querySelector('[name="courseId"]').value));
-  document.getElementById('exam-module-wrap').innerHTML = selectInput('moduleId',
-    [{ value: '', label: 'Whole course' },
-     ...(course?.modules || []).filter(m => m.examRequired).map(m => ({ value: m.id, label: m.name }))]);
+  document.getElementById('exam-module-wrap').innerHTML =
+    examModuleCombo((course?.modules || []).filter(m => m.examRequired));
 }
 async function deleteExam(examId) {
   if (!await confirmAction('Delete Exam', 'Delete this exam? This only works if no marks are recorded.', 'Delete')) return;
@@ -2038,8 +3247,8 @@ async function openExamResults(examId) {
     <p class="text-sm text-slate-500 mb-4">${esc(exam.courseName)}${exam.moduleName ? ' · ' + esc(exam.moduleName) : ''} ·
       ${esc(exam.intakeName)} · ${fmtDate(exam.examDate)} · pass ${num(exam.passMarks)} / ${num(exam.maxMarks)}</p>
     <form id="marks-form" class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 bg-slate-50 rounded-2xl p-4">
-      ${field('Student enrollment *', selectInput('enrollmentId',
-        candidates.map(en => ({ value: en.id, label: `${en.studentName} (${en.studentCode})` })), '', 'required'))}
+      ${field('Student *', comboInput('enrollmentId', enrollmentComboOptions(candidates), '',
+        { placeholder: 'Search student ID, name or phone…', required: true }))}
       ${field(`Marks (0–${num(exam.maxMarks)}) *`, numberInput('marksObtained', '', `required min="0" max="${num(exam.maxMarks)}" step="0.01"`))}
       ${field('Remarks', textInput('remarks', '', 'maxlength="2000"'))}
       <div class="sm:col-span-3 flex justify-end">
@@ -2059,7 +3268,7 @@ async function openExamResults(examId) {
   `), true);
   document.getElementById('marks-form').addEventListener('submit', event => submitForm(event, async fd => {
     const enrollment = candidates.find(en => en.id === num(fd.get('enrollmentId')));
-    if (!enrollment) throw new Error('Select a student enrollment.');
+    if (!enrollment) throw new Error('Select a student.');
     await apiJson(`/api/exams/${examId}/record-marks`, 'POST', {
       studentId: enrollment.studentId, enrollmentId: enrollment.id,
       marksObtained: num(fd.get('marksObtained')), remarks: fd.get('remarks').trim()
@@ -2107,7 +3316,7 @@ function renderCertificates() {
         </div>
       </section>`).join('')}</div>`
     : emptyState('fa-award', 'No certificates found',
-        'Certificates can be issued when an enrollment is Completed, fees are settled and exams are passed.',
+        'Certificates can be issued when a student has Completed their course, fees are settled and exams are passed.',
         isAdmin() ? `<div class="mt-4">${btn('Issue Certificate', 'openCertificateForm()', 'green', 'fa-award')}</div>` : '')}`;
 }
 
@@ -2115,15 +3324,15 @@ function openCertificateForm() {
   const eligible = state.enrollments.filter(e => e.status === 'Completed' && num(e.remainingBalance) <= 0);
   if (!eligible.length) {
     openModal(modalShell('Issue Certificate',
-      '<p class="text-sm text-slate-600">No enrollment is ready for a certificate yet. The enrollment must be <strong>Completed</strong> with <strong>zero balance</strong> (and passed exams for exam courses). Complete the enrollment from the Enrollments page first.</p>',
+      '<p class="text-sm text-slate-600">No student is ready for a certificate yet. Their course must be <strong>Completed</strong> with <strong>zero balance</strong> (and passed exams for exam courses).</p>',
       btn('Close', 'closeModal()')));
     return;
   }
   openModal(modalShell('Issue Certificate', `
     <form id="certificate-form" class="space-y-4">
-      ${field('Completed enrollment *', selectInput('enrollmentId',
-        eligible.map(e => ({ value: e.id, label: `${e.studentName} (${e.studentCode}) · ${e.courseName} · ${e.intakeName}` })),
-        '', 'required'))}
+      ${field('Student (completed course) *', comboInput('enrollmentId',
+        enrollmentComboOptions(eligible), '',
+        { placeholder: 'Search student ID, name or phone…', required: true }))}
       <p class="text-xs text-slate-500">Classification and fee-paid status are calculated by the system from exam results and the ledger.</p>
       ${field('Notes', `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000"></textarea>`)}
       <div class="flex gap-3 justify-end">${formButtons('Issue Certificate')}</div>
@@ -2395,7 +3604,7 @@ function renderReports() {
     ['balances', 'Student Balances'], ['exams', 'Exam Performance'],
     ['rooms', 'Room Utilization'], ['instructors', 'Instructor Schedules']
   ];
-  const header = pageHeader('Reports & Analytics', 'Live figures from enrollments, payments, exams and schedules',
+  const header = pageHeader('Reports & Analytics', 'Live figures from students, payments, exams and schedules',
     btn('Refresh Reports', 'loadReports(true)', 'dark', 'fa-rotate')) + `
     <div class="flex flex-wrap gap-2 mb-5">
       ${tabs.map(([key, label]) => `<button onclick="ui.reportTab='${key}';renderCurrentView()"
@@ -2408,7 +3617,7 @@ function renderReports() {
   const r = state.reports;
   let body = '';
   if (ui.reportTab === 'revenue-course') {
-    body = (r.revenueByCourse || []).length ? tableWrap(['Course', 'Category', 'Enrollments', 'Expected', 'Collected', 'Outstanding'],
+    body = (r.revenueByCourse || []).length ? tableWrap(['Course', 'Category', 'Students', 'Expected', 'Collected', 'Outstanding'],
       r.revenueByCourse.map(c => `<tr><td class="px-4 py-3 font-bold">${esc(c.name)}</td>
         <td class="px-4 py-3">${esc(c.category)}</td><td class="px-4 py-3">${num(c.enrollmentsCount)}</td>
         <td class="px-4 py-3">${money(c.totalExpected)}</td>
@@ -2430,7 +3639,7 @@ function renderReports() {
         <td class="px-4 py-3">${money(b.totalExpected)}</td><td class="px-4 py-3">${money(b.totalPaid)}</td>
         <td class="px-4 py-3 font-black text-rose-600">${money(b.remainingBalance)}</td>
         <td class="px-4 py-3">${statusBadge(b.status)} ${statusBadge(b.paymentStatus)}</td></tr>`).join(''))
-      : emptyState('fa-scale-balanced', 'No outstanding balances', 'Every enrollment is fully paid.');
+      : emptyState('fa-scale-balanced', 'No outstanding balances', 'Every student is fully paid.');
   } else if (ui.reportTab === 'exams') {
     body = (r.examPerformance || []).length ? tableWrap(['Exam', 'Course', 'Candidates', 'Passed', 'Failed', 'Average %', 'Pass Rate'],
       r.examPerformance.map(e => `<tr><td class="px-4 py-3 font-bold">${esc(e.title)}<span class="block text-xs text-slate-400 font-normal">${fmtDate(e.examDate)}</span></td>
@@ -2622,8 +3831,16 @@ function renderSettings() {
             ${badge(money(f.totalAmount ?? (f.items || []).reduce((s, i) => s + num(i.amount), 0)), 'green')}
           </div>
           <div class="mt-3 space-y-1.5 text-sm">
-            ${(f.items || []).map(item => `<p class="flex justify-between"><span>${esc(item.itemName)} <span class="text-slate-400">(month ${num(item.dueMonth)})</span></span><strong>${money(item.amount)}</strong></p>`).join('')}
+            ${(f.items || []).map(item => {
+              const isCertificate = item.isCertificate || /certificate/i.test(item.itemName || '');
+              return `<p class="flex justify-between ${isCertificate ? 'bg-amber-50 border border-amber-200 rounded-lg px-2 py-1' : ''}"><span>${esc(isCertificate ? 'Certificate Fee' : item.itemName)}${isCertificate ? ' ' + badge('editable', 'amber') : ''} <span class="text-slate-400">(stage ${num(item.dueMonth)})</span></span><strong>${money(item.amount)}</strong></p>`;
+            }).join('')}
           </div>
+          ${isDiplomaCourse(f.courseName || state.courses.find(c => c.id === f.courseId)?.name) ? `<p class="text-xs text-slate-500 mt-3 bg-slate-50 rounded-xl px-3 py-2">
+            Diploma is paid stage by stage: $15 per component, then the <strong>Certificate Fee</strong>
+            ($65). Edit this fee structure to change the Certificate Fee if it ever changes.
+            ${(f.items || []).some(item => item.isCertificate || /certificate/i.test(item.itemName || ''))
+              ? '' : '<strong class="text-rose-600">No Certificate Fee item yet — add one named “Certificate Fee”.</strong>'}</p>` : ''}
           ${isAdmin() ? `<div class="flex gap-2 mt-4">${btn('Edit', `openFeeStructureForm(${f.id})`)}${btn('Delete', `deleteFeeStructure(${f.id})`, 'red')}</div>` : ''}
         </div>`).join('')}</div>`
       : '<p class="text-sm text-slate-500">No fee structures yet.</p>'}
@@ -2670,11 +3887,15 @@ async function deleteGradeScale(scaleId) {
   } catch (err) { showToast(err.message, 'error'); }
 }
 function feeItemRow(item = {}) {
-  return `<div class="fee-item grid grid-cols-2 sm:grid-cols-4 gap-2">
+  const isCertificate = item.isCertificate || /certificate/i.test(item.itemName || '');
+  return `<div>
+  <div class="fee-item grid grid-cols-2 sm:grid-cols-4 gap-2">
     <input name="itemName" value="${esc(item.itemName || '')}" placeholder="Item name" required class="${inputCls}">
     <input name="itemAmount" type="number" value="${esc(item.amount ?? '')}" placeholder="Amount" required min="0" step="0.01" class="${inputCls}">
     <input name="itemDueMonth" type="number" value="${esc(item.dueMonth ?? 1)}" placeholder="Due month" required min="1" max="60" class="${inputCls}">
-    <button type="button" onclick="this.closest('.fee-item').remove()" class="px-3 py-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">Remove</button>
+    <button type="button" onclick="this.closest('.fee-item').parentElement.remove()" class="px-3 py-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">Remove</button>
+  </div>
+  ${isCertificate ? '<p class="text-[11px] text-amber-700 font-semibold mt-1">Certificate Fee — $65. Change the amount here if it ever changes.</p>' : ''}
   </div>`;
 }
 function openFeeStructureForm(feeId = null) {
@@ -2683,13 +3904,16 @@ function openFeeStructureForm(feeId = null) {
     <form id="fee-form" class="space-y-4">
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         ${field('Name *', textInput('name', f?.name || '', 'required maxlength="100"'))}
-        ${field('Course *', selectInput('courseId',
-          state.courses.map(c => ({ value: c.id, label: c.name })), f?.courseId || '', 'required'))}
-        ${field('Intake (optional)', selectInput('intakeId',
-          [{ value: '', label: 'All intakes' }, ...state.intakes.map(i => ({ value: i.id, label: i.name }))], f?.intakeId || ''))}
+        ${field('Course *', comboInput('courseId', courseComboOptions(state.courses), f?.courseId || '',
+          { placeholder: 'Search course…', required: true }))}
+        ${field('Batch (optional)', comboInput('intakeId',
+          [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], f?.intakeId || '',
+          { placeholder: 'Search batch…' }))}
       </div>
+      <p class="text-xs text-slate-500 bg-slate-50 rounded-xl px-3 py-2">For Diploma, keep one stage per component ($15 each) plus an item named
+        <strong>Certificate Fee</strong> — $65; change it here if it ever changes.</p>
       <div>
-        <p class="text-xs font-bold text-slate-600 mb-2">Fee items (name · amount · due month)</p>
+        <p class="text-xs font-bold text-slate-600 mb-2">Fee items (name · amount · due stage/month)</p>
         <div id="fee-items" class="space-y-2">
           ${(f?.items?.length ? f.items : [{}]).map(item => feeItemRow(item)).join('')}
         </div>

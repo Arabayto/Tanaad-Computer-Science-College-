@@ -73,7 +73,9 @@ namespace TanaadCollege.Tests
             var basic = await _db.Courses.Include(c => c.Modules).FirstAsync(c => c.Code == "BCA-01");
             Assert.Contains(basic.Modules, m => m.Name == "MS Access & MS PowerPoint");
             Assert.Contains(basic.Modules, m => m.Name == "Computer Ethics & Internet Training");
-            var items = await _db.FeeStructureItems.OrderBy(i => i.SequenceOrder).ToListAsync();
+            var items = await _db.FeeStructureItems
+                .Where(i => i.FeeStructure != null && i.FeeStructure.CourseId == basic.Id)
+                .OrderBy(i => i.SequenceOrder).ToListAsync();
             Assert.Equal(new[] { 10m, 7m, 25m }, items.Select(i => i.Amount).ToArray());
         }
 

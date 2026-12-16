@@ -1,0 +1,482 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IdentityModel.Tokens.Jwt;
+using System.IO;
+using System.Linq;
+using System.Security.Claims;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using TanaadCollege.Api.Controllers;
+using TanaadCollege.Api.Data;
+using TanaadCollege.Api.DTOs;
+using TanaadCollege.Api.Models;
+using TanaadCollege.Api.Services;
+using Xunit;
+
+namespace TanaadCollege.Tests
+{
+    // Diploma in ICT stage fees ($15 x 8 components + $65 certificate)
+    // and find-or-create class sections by time slot + component.
+    public class StageScheduleTests : IDisposable
+    {
+        private readonly TanaadDbContext _db;
+        private readonly string _dbPath;
+
+        public StageScheduleTests()
+        {
+            Environment.SetEnvironmentVariable("ADMIN_INITIAL_PASSWORD", "TestAdminPassword123!");
+            Environment.SetEnvironmentVariable("STAFF_INITIAL_PASSWORD", "TestStaffPassword123!");
+            _dbPath = Path.Combine(Path.GetTempPath(), "TanaadStages_" + Guid.NewGuid().ToString("N") + ".db");
+            var options = new DbContextOptionsBuilder<TanaadDbContext>()
+                .UseSqlite($"Data Source={_dbPath}")
+                .Options;
+            _db = new TanaadDbContext(options);
+            DbInitializer.Initialize(_db);
+        }
+
+        public void Dispose()
+        {
+            _db.Dispose();
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(_dbPath); } catch { }
+        }
+
+        private async Task<ControllerContext> ContextForAsync(string username)
+        {
+            var user = await _db.Users.Include(u => u.Role).FirstAsync(u => u.Username == username);
+            var identity = new ClaimsIdentity(new[]
+            {
+                new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+                new Claim(ClaimTypes.Role, user.Role!.Name)
+            }, "test");
+            return new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) }
+            };
+        }
+
+        private async Task<EnrollmentsController> EnrollmentsAsync(string username = "admin") =>
+            new EnrollmentsController(_db, new SchedulingConflictService(_db),
+                new BranchScopeService(_db), new MonthlyLedgerService(_db))
+            { ControllerContext = await ContextForAsync(username) };
+
+        private async Task<Student> SeedStudentAsync(int? branchId = null)
+        {
+            branchId ??= (await _db.Branches.OrderBy(b => b.Id).FirstAsync()).Id;
+            var student = new Student
+            {
+                StudentId = "TC-STG-" + Guid.NewGuid().ToString("N")[..6],
+                FullName = "Stage Test", Gender = "Female", Phone = "0634000000",
+                Status = "Active", BranchId = branchId, OriginalBranchId = branchId
+            };
+            _db.Students.Add(student);
+            await _db.SaveChangesAsync();
+            return student;
+        }
+
+        private async Task<Course> DiplomaAsync() =>
+            await _db.Courses.FirstAsync(c => c.Code == "DIP-ICT");
+
+        private async Task<Intake> IntakeAsync() =>
+            await _db.Intakes.Where(i => i.RegistrationOpen)
+                .OrderBy(i => i.StartDate).FirstAsync();
+
+        [Fact]
+        public async Task Diploma_Stage_Schedule_Seeded_DefaultFee_15_Certificate_Preserved()
+        {
+            var diploma = await DiplomaAsync();
+            Assert.Equal(15m, diploma.DefaultFee);
+
+            var structure = await _db.FeeStructures.Include(f => f.Items)
+                .FirstAsync(f => f.CourseId == diploma.Id
+                                 && f.Name == "Diploma in ICT Stage Schedule");
+            var items = structure.Items.OrderBy(i => i.SequenceOrder).ToList();
+            Assert.Equal(new[]
+            {
+                "A+ Month 1", "A+ Month 2", "Multimedia", "Web Design",
+                "Web Development (JavaScript)", "Networking", "Database",
+                "Programming", "Certificate Fee"
+            }, items.Select(i => i.ItemName).ToArray());
+            Assert.Equal(new[] { 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 65m },
+                items.Select(i => i.Amount).ToArray());
+            Assert.Equal(Enumerable.Range(1, 9).ToArray(),
+                items.Select(i => i.DueMonth).ToArray());
+            Assert.Equal(Enumerable.Range(1, 9).ToArray(),
+                items.Select(i => i.SequenceOrder).ToArray());
+
+            // Admin edits the certificate amount and the course fee is
+            // back at the legacy $180: restart reconciles $180 -> $15
+            // but preserves the edited certificate amount.
+            items[^1].Amount = 75m;
+            diploma.DefaultFee = 180m;
+            await _db.SaveChangesAsync();
+            DbInitializer.Initialize(_db);
+
+            var reloaded = await _db.Courses.AsNoTracking()
+                .FirstAsync(c => c.Code == "DIP-ICT");
+            Assert.Equal(15m, reloaded.DefaultFee);
+            var certificate = await _db.FeeStructureItems.AsNoTracking()
+                .FirstAsync(i => i.ItemName == "Certificate Fee"
+                                 && i.FeeStructure!.CourseId == diploma.Id);
+            Assert.Equal(75m, certificate.Amount);
+        }
+
+        [Fact]
+        public async Task Diploma_Enrollment_Defaults_To_Stage_Fees_And_Ledger_Allocates()
+        {
+            var diploma = await DiplomaAsync();
+            var intake = await IntakeAsync();
+            var module = await _db.CurriculumModules
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+            var slot8 = await _db.TimeSlots
+                .FirstAsync(t => t.StartTime == new TimeSpan(8, 0, 0));
+            var student = await SeedStudentAsync();
+
+            var controller = await EnrollmentsAsync();
+            var result = await controller.CreateEnrollment(new CreateEnrollmentRequest
+            {
+                StudentId = student.Id,
+                CourseId = diploma.Id,
+                IntakeId = intake.Id,
+                ModuleId = module.Id,
+                TimeSlotId = slot8.Id,
+                ScheduleType = "Normal"
+                // TuitionFee / CertificateFee deliberately not supplied.
+            });
+            Assert.IsType<OkObjectResult>(result);
+
+            var enrollment = await _db.Enrollments.AsNoTracking()
+                .FirstAsync(e => e.StudentId == student.Id);
+            Assert.Equal(120m, enrollment.TuitionFee);
+            Assert.Equal(65m, enrollment.CertificateFee);
+            Assert.Equal(185m, enrollment.TotalExpectedAmount);
+            Assert.NotNull(enrollment.PrimarySectionId);
+
+            var section = await _db.ClassSections.AsNoTracking()
+                .Include(cs => cs.Schedules)
+                .FirstAsync(cs => cs.Id == enrollment.PrimarySectionId);
+            Assert.Equal("A+ Month 1 · 8:00 AM", section.SectionName);
+            Assert.Equal(module.Id, section.ModuleId);
+            Assert.Equal(
+                new[] { "Monday", "Saturday", "Sunday", "Tuesday", "Wednesday" },
+                section.Schedules.Select(s => s.DayOfWeek).OrderBy(d => d).ToArray());
+            Assert.All(section.Schedules, s => Assert.Equal(slot8.Id, s.TimeSlotId));
+
+            var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
+            Assert.NotNull(ledger);
+            Assert.Equal(9, ledger!.Months.Count);
+            Assert.Equal(new[] { 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 65m },
+                ledger.Months.Select(m => m.Expected).ToArray());
+            Assert.Equal("A+ Month 1", ledger.Months[0].Label);
+            Assert.Equal("Programming", ledger.Months[7].Label);
+            Assert.Equal("Certificate Fee", ledger.Months[8].Label);
+            Assert.True(ledger.Months[8].IsCertificate);
+            Assert.All(ledger.Months.Take(8), m => Assert.False(m.IsCertificate));
+            Assert.Equal(9, ledger.TotalStages);
+            Assert.Equal(0, ledger.PaidStages);
+            Assert.Equal("A+ Month 1", ledger.CurrentStageLabel);
+            Assert.Equal(15m, ledger.CurrentStageDue);
+
+            // $30 pays stages 1-2 exactly; next stage is Multimedia.
+            var fees = new FeeLedgerService(_db);
+            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 30m, "Cash", "Admin", "");
+            ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
+            Assert.Equal("Paid", ledger!.Months[0].Status);
+            Assert.Equal("Paid", ledger.Months[1].Status);
+            Assert.Equal(2, ledger.PaidStages);
+            Assert.Equal("Multimedia", ledger.CurrentStageLabel);
+            Assert.Equal(15m, ledger.CurrentStageDue);
+            Assert.Equal(155m, ledger.RemainingBalance);
+
+            // Paying the remaining $90 of tuition leaves only the
+            // $65 certificate stage.
+            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 90m, "Cash", "Admin", "");
+            ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
+            Assert.Equal(8, ledger!.PaidStages);
+            Assert.Equal("Certificate Fee", ledger.CurrentStageLabel);
+            Assert.Equal(65m, ledger.CurrentStageDue);
+            Assert.Equal(65m, ledger.RemainingBalance);
+        }
+
+        [Fact]
+        public async Task Legacy_Diploma_Total_Difference_Lands_On_Certificate_Only()
+        {
+            var diploma = await DiplomaAsync();
+            var intake = await IntakeAsync();
+            var branch = await _db.Branches.OrderBy(b => b.Id).FirstAsync();
+
+            async Task<MonthlyLedgerDto> LedgerForTotalAsync(decimal total)
+            {
+                var student = await SeedStudentAsync(branch.Id);
+                var enrollment = new Enrollment
+                {
+                    StudentId = student.Id, CourseId = diploma.Id, IntakeId = intake.Id,
+                    BranchId = branch.Id, ScheduleType = "Normal",
+                    StartDate = DateTime.UtcNow, ExpectedEndDate = DateTime.UtcNow.AddMonths(9),
+                    TuitionFee = total, TotalExpectedAmount = total, Status = "Active"
+                };
+                _db.Enrollments.Add(enrollment);
+                await _db.SaveChangesAsync();
+                return (await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id))!;
+            }
+
+            // Legacy $177 total: $15 stages untouched, certificate $57.
+            var legacy = await LedgerForTotalAsync(177m);
+            Assert.Equal(new[] { 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 57m },
+                legacy.Months.Select(m => m.Expected).ToArray());
+
+            // $15 discount (total $165): certificate absorbs it.
+            var discounted = await LedgerForTotalAsync(165m);
+            Assert.Equal(new[] { 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 45m },
+                discounted.Months.Select(m => m.Expected).ToArray());
+        }
+
+        [Fact]
+        public async Task FindOrCreate_Two_Times_Same_Batch_Component_Coexist_And_Reuse()
+        {
+            var diploma = await DiplomaAsync();
+            var intake = await IntakeAsync();
+            var module = await _db.CurriculumModules
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+            var slot8 = await _db.TimeSlots
+                .FirstAsync(t => t.StartTime == new TimeSpan(8, 0, 0));
+            var slot9 = await _db.TimeSlots
+                .FirstAsync(t => t.StartTime == new TimeSpan(9, 0, 0));
+            var controller = await EnrollmentsAsync();
+
+            async Task<Enrollment> EnrollAtAsync(TimeSlot slot)
+            {
+                var student = await SeedStudentAsync();
+                var result = await controller.CreateEnrollment(new CreateEnrollmentRequest
+                {
+                    StudentId = student.Id,
+                    CourseId = diploma.Id,
+                    IntakeId = intake.Id,
+                    ModuleId = module.Id,
+                    TimeSlotId = slot.Id,
+                    ScheduleType = "Normal"
+                });
+                Assert.IsType<OkObjectResult>(result);
+                return await _db.Enrollments.AsNoTracking()
+                    .FirstAsync(e => e.StudentId == student.Id);
+            }
+
+            var at8 = await EnrollAtAsync(slot8);
+            var at9 = await EnrollAtAsync(slot9);
+            var alsoAt8 = await EnrollAtAsync(slot8);
+
+            Assert.NotNull(at8.PrimarySectionId);
+            Assert.NotNull(at9.PrimarySectionId);
+            Assert.NotEqual(at8.PrimarySectionId, at9.PrimarySectionId);
+            Assert.Equal(at8.PrimarySectionId, alsoAt8.PrimarySectionId);
+            Assert.Equal(2, await _db.ClassSections.CountAsync(cs =>
+                cs.CourseId == diploma.Id && cs.ModuleId == module.Id
+                && cs.IntakeId == intake.Id));
+
+            var names = await _db.ClassSections.AsNoTracking()
+                .Where(cs => cs.CourseId == diploma.Id && cs.ModuleId == module.Id)
+                .OrderBy(cs => cs.Id)
+                .Select(cs => cs.SectionName)
+                .ToListAsync();
+            Assert.Equal(new[] { "A+ Month 1 · 8:00 AM", "A+ Month 1 · 9:00 AM" }, names);
+
+            // Enrollment DTO carries the contract labels.
+            var list = Assert.IsType<OkObjectResult>(
+                await controller.GetEnrollments(null, diploma.Id, intake.Id, null, null));
+            var rows = ((IEnumerable)list.Value!).Cast<object>().ToList();
+            var row8 = rows.First(r =>
+                (int)r.GetType().GetProperty("Id")!.GetValue(r)! == at8.Id);
+            Assert.Equal("A+ Month 1 · 8:00 AM",
+                row8.GetType().GetProperty("PrimarySectionLabel")!.GetValue(row8));
+            Assert.Equal("8:00 AM–9:00 AM",
+                row8.GetType().GetProperty("ClassTimeLabel")!.GetValue(row8));
+            Assert.Equal("A+ Month 1",
+                row8.GetType().GetProperty("ModuleName")!.GetValue(row8));
+        }
+
+        [Fact]
+        public async Task Branch_Locked_User_Cannot_Create_Section_In_Other_Branch()
+        {
+            var diploma = await DiplomaAsync();
+            var intake = await IntakeAsync();
+            var module = await _db.CurriculumModules
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+            var slot8 = await _db.TimeSlots
+                .FirstAsync(t => t.StartTime == new TimeSpan(8, 0, 0));
+            var branches = await _db.Branches.OrderBy(b => b.Id).ToListAsync();
+            // Staff belongs to the first branch; the student to the second.
+            var student = await SeedStudentAsync(branches[1].Id);
+
+            var controller = await EnrollmentsAsync("staff");
+            var result = await controller.CreateEnrollment(new CreateEnrollmentRequest
+            {
+                StudentId = student.Id,
+                CourseId = diploma.Id,
+                IntakeId = intake.Id,
+                ModuleId = module.Id,
+                TimeSlotId = slot8.Id,
+                ScheduleType = "Normal"
+            });
+            Assert.IsType<NotFoundObjectResult>(result);
+            Assert.Equal(0, await _db.ClassSections.CountAsync(
+                cs => cs.BranchId == branches[1].Id));
+            Assert.Equal(0, await _db.Enrollments.CountAsync(
+                e => e.StudentId == student.Id));
+        }
+
+        private async Task<Enrollment> EnrollWithoutTimeAsync(
+            EnrollmentsController controller, Course diploma, Intake intake)
+        {
+            var student = await SeedStudentAsync();
+            var result = await controller.CreateEnrollment(new CreateEnrollmentRequest
+            {
+                StudentId = student.Id, CourseId = diploma.Id, IntakeId = intake.Id,
+                ScheduleType = "Normal"
+            });
+            Assert.IsType<OkObjectResult>(result);
+            return await _db.Enrollments.AsNoTracking()
+                .FirstAsync(e => e.StudentId == student.Id);
+        }
+
+        [Fact]
+        public async Task AssignTime_Existing_Enrollment_Preserves_Payments()
+        {
+            var diploma = await DiplomaAsync();
+            var intake = await IntakeAsync();
+            var module = await _db.CurriculumModules
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+            var slot8 = await _db.TimeSlots
+                .FirstAsync(t => t.StartTime == new TimeSpan(8, 0, 0));
+            var controller = await EnrollmentsAsync();
+
+            var enrollment = await EnrollWithoutTimeAsync(controller, diploma, intake);
+            Assert.Null(enrollment.PrimarySectionId);
+            await new FeeLedgerService(_db).RecordPaymentAsync(
+                enrollment.StudentId, enrollment.Id, 15m, "Cash", "Admin", "");
+
+            var result = await controller.AssignTime(enrollment.Id,
+                new AssignTimeRequest { TimeSlotId = slot8.Id, ModuleId = module.Id });
+            Assert.IsType<OkObjectResult>(result);
+
+            var updated = await _db.Enrollments.AsNoTracking()
+                .FirstAsync(e => e.Id == enrollment.Id);
+            Assert.NotNull(updated.PrimarySectionId);
+            Assert.Equal(185m, updated.TotalExpectedAmount);
+            Assert.Equal(1, await _db.Payments.CountAsync(
+                p => p.EnrollmentId == enrollment.Id && !p.IsVoided));
+            Assert.Equal(1, await _db.EnrollmentSections.CountAsync(
+                es => es.EnrollmentId == enrollment.Id
+                      && es.ClassSectionId == updated.PrimarySectionId));
+            var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
+            Assert.Equal(170m, ledger!.RemainingBalance);
+            Assert.Equal(1, ledger.PaidStages);
+
+            // Section DTO carries classTimeLabel + clear label.
+            var sectionsController = new ClassSectionsController(_db,
+                new SchedulingConflictService(_db), new BranchScopeService(_db))
+            { ControllerContext = await ContextForAsync("admin") };
+            var list = Assert.IsType<OkObjectResult>(
+                await sectionsController.GetSections(diploma.Id, intake.Id));
+            var row = ((IEnumerable)list.Value!).Cast<object>().First(r =>
+                (int)r.GetType().GetProperty("Id")!.GetValue(r)!
+                == updated.PrimarySectionId!.Value);
+            Assert.Equal("8:00 AM–9:00 AM",
+                row.GetType().GetProperty("ClassTimeLabel")!.GetValue(row));
+            var label = (string)row.GetType().GetProperty("Label")!.GetValue(row)!;
+            Assert.StartsWith("8:00 AM–9:00 AM · A+ Month 1 · ", label);
+            Assert.Contains(intake.Name, label);
+        }
+
+        [Fact]
+        public async Task BulkAssignTime_Shares_Section_And_Attendance_Grid_Range()
+        {
+            var diploma = await DiplomaAsync();
+            var intake = await IntakeAsync();
+            var module = await _db.CurriculumModules
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+            var slot9 = await _db.TimeSlots
+                .FirstAsync(t => t.StartTime == new TimeSpan(9, 0, 0));
+            var controller = await EnrollmentsAsync();
+
+            var first = await EnrollWithoutTimeAsync(controller, diploma, intake);
+            var second = await EnrollWithoutTimeAsync(controller, diploma, intake);
+
+            var result = await controller.BulkAssignTime(new BulkAssignTimeRequest
+            {
+                EnrollmentIds = new List<int> { first.Id, second.Id },
+                TimeSlotId = slot9.Id,
+                ModuleId = module.Id
+            });
+            Assert.IsType<OkObjectResult>(result);
+
+            var assigned = await _db.Enrollments.AsNoTracking()
+                .Where(e => e.Id == first.Id || e.Id == second.Id)
+                .ToListAsync();
+            Assert.All(assigned, e => Assert.NotNull(e.PrimarySectionId));
+            Assert.Equal(assigned[0].PrimarySectionId, assigned[1].PrimarySectionId);
+            var sectionId = assigned[0].PrimarySectionId!.Value;
+
+            // Mark two days, then read the range grid.
+            var attendance = new AttendanceController(_db, new BranchScopeService(_db))
+            { ControllerContext = await ContextForAsync("admin") };
+            var day1 = new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
+            var day2 = day1.AddDays(2);
+            foreach (var (day, status) in new[] { (day1, "Absent"), (day2, "Late") })
+            {
+                var marked = await attendance.Mark(new AttendanceMarkRequest
+                {
+                    ClassSectionId = sectionId,
+                    Date = day,
+                    Marks = new List<AttendanceMarkItem>
+                    {
+                        new() { StudentId = first.StudentId, EnrollmentId = first.Id, Status = status }
+                    }
+                });
+                Assert.IsType<OkObjectResult>(marked);
+            }
+
+            var grid = Assert.IsType<OkObjectResult>(await attendance.GetGrid(
+                sectionId, null, "2026-12-14", "2026-12-16"));
+            var value = grid.Value!;
+            Assert.Equal("2026-12-14",
+                value.GetType().GetProperty("From")!.GetValue(value));
+            Assert.Equal("2026-12-16",
+                value.GetType().GetProperty("To")!.GetValue(value));
+            var dates = ((IEnumerable)value.GetType().GetProperty("Dates")!
+                .GetValue(value)!).Cast<string>().ToList();
+            Assert.Equal(new[] { "2026-12-14", "2026-12-15", "2026-12-16" }, dates);
+
+            var students = ((IEnumerable)value.GetType().GetProperty("Students")!
+                .GetValue(value)!).Cast<object>().ToList();
+            Assert.Equal(2, students.Count);
+            var row = students.First(r =>
+                (int)r.GetType().GetProperty("EnrollmentId")!.GetValue(r)! == first.Id);
+            var records = (Dictionary<string, string>)row.GetType()
+                .GetProperty("Records")!.GetValue(row)!;
+            Assert.Equal("Absent", records["2026-12-14"]);
+            Assert.Equal("Late", records["2026-12-16"]);
+            Assert.False(records.ContainsKey("2026-12-15"));
+        }
+
+        [Theory]
+        [InlineData("Saturday to Wednesday",
+            new[] { "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday" })]
+        [InlineData("Sat-Wed",
+            new[] { "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday" })]
+        [InlineData("Thu-Fri", new[] { "Thursday", "Friday" })]
+        [InlineData("Thursday and Friday", new[] { "Thursday", "Friday" })]
+        [InlineData("",
+            new[] { "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday" })]
+        [InlineData("whenever",
+            new[] { "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday" })]
+        public void ParseDefaultDays_Handles_Ranges_Lists_And_Fallback(
+            string input, string[] expected)
+        {
+            Assert.Equal(expected, SectionLabels.ParseDefaultDays(input).ToArray());
+        }
+    }
+}

@@ -21,6 +21,9 @@ namespace TanaadCollege.Api.Services
         // Paid | Partial | Missing | Upcoming
         public string Status { get; set; } = "Upcoming";
         public bool IsCurrentMonth { get; set; }
+        // True for the certificate-fee stage (e.g. Diploma stage 9,
+        // Basic Month 3).
+        public bool IsCertificate { get; set; }
     }
 
     public class MonthlyLedgerDto
@@ -41,6 +44,15 @@ namespace TanaadCollege.Api.Services
         public decimal RemainingBalance { get; set; }
         public string PaymentStatus { get; set; } = "Unpaid"; // Paid | Partial | Unpaid
         public decimal CurrentMonthOutstanding { get; set; }
+        // Stage view of the same schedule: the first due/unpaid stage
+        // (or the next upcoming stage when nothing is due yet), its
+        // outstanding balance, and paid/total stage counts. Label is
+        // empty and due 0 once every stage is paid.
+        public string CurrentStageLabel { get; set; } = string.Empty;
+        public decimal CurrentStageDue { get; set; }
+        public int? CurrentStageSequence { get; set; }
+        public int PaidStages { get; set; }
+        public int TotalStages { get; set; }
         public List<MonthlyLedgerMonthDto> MissingMonths { get; set; } = new List<MonthlyLedgerMonthDto>();
         public List<MonthlyLedgerMonthDto> Months { get; set; } = new List<MonthlyLedgerMonthDto>();
     }
@@ -54,11 +66,16 @@ namespace TanaadCollege.Api.Services
     /// <summary>
     /// Per-enrollment monthly fee ledger. The schedule comes from the
     /// course fee structure (an intake-specific structure wins over the
-    /// generic one) grouped by due month and adjusted so it sums to the
-    /// enrollment's TotalExpectedAmount, with the difference on the last
-    /// month. Without a fee structure the total is split evenly over the
-    /// course duration. Non-voided payments are allocated FIFO across
-    /// the months, so the earliest unpaid month is always the missing one.
+    /// generic one) grouped by due month, labelled with the fee item
+    /// names (component / certificate stage), and adjusted so it sums
+    /// to the enrollment's TotalExpectedAmount. The whole adjustment
+    /// difference lands on the certificate stage (or the last stage
+    /// when there is no certificate item), so fixed stages such as the
+    /// Diploma $15 components are never distorted; only a discount
+    /// larger than the certificate stage walks backwards. Without a fee
+    /// structure the total is split evenly over the course duration.
+    /// Non-voided payments are allocated FIFO across the months, so the
+    /// earliest unpaid month is always the missing one.
     /// </summary>
     public class MonthlyLedgerService : IMonthlyLedgerService
     {
@@ -129,12 +146,12 @@ namespace TanaadCollege.Api.Services
 
             var months = new List<MonthlyLedgerMonthDto>();
             decimal unallocated = totalPaid;
-            foreach (var (sequence, expected) in schedule)
+            foreach (var stage in schedule)
             {
-                decimal paid = Math.Min(expected, Math.Max(0m, unallocated));
+                decimal paid = Math.Min(stage.Expected, Math.Max(0m, unallocated));
                 unallocated -= paid;
-                decimal balance = Money(expected - paid);
-                var dueMonth = startMonth.AddMonths(sequence - 1);
+                decimal balance = Money(stage.Expected - paid);
+                var dueMonth = startMonth.AddMonths(stage.Sequence - 1);
                 bool isDue = dueMonth <= currentMonth;
                 bool isCurrent = dueMonth == currentMonth;
 
@@ -146,17 +163,24 @@ namespace TanaadCollege.Api.Services
 
                 months.Add(new MonthlyLedgerMonthDto
                 {
-                    Sequence = sequence,
-                    Label = $"Month {sequence}",
+                    Sequence = stage.Sequence,
+                    Label = stage.Label,
                     Month = dueMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture),
                     MonthLabel = dueMonth.ToString("MMMM yyyy", CultureInfo.InvariantCulture),
-                    Expected = expected,
+                    Expected = stage.Expected,
                     Paid = Money(paid),
                     Balance = balance,
                     Status = status,
-                    IsCurrentMonth = isCurrent
+                    IsCurrentMonth = isCurrent,
+                    IsCertificate = stage.IsCertificate
                 });
             }
+
+            // Current stage: first due stage still owing money; if none
+            // is due yet, the next upcoming unpaid stage.
+            var currentStage = months.FirstOrDefault(m =>
+                                   m.Balance > 0m && (m.Status == "Missing" || m.Status == "Partial"))
+                               ?? months.FirstOrDefault(m => m.Balance > 0m);
 
             decimal remaining = Math.Max(0m, Money(totalExpected - totalPaid));
             int? branchId = enrollment.BranchId ?? enrollment.Student?.BranchId;
@@ -184,6 +208,11 @@ namespace TanaadCollege.Api.Services
                     .Where(m => m.IsCurrentMonth)
                     .Select(m => m.Balance)
                     .FirstOrDefault(),
+                CurrentStageLabel = currentStage?.Label ?? string.Empty,
+                CurrentStageDue = currentStage?.Balance ?? 0m,
+                CurrentStageSequence = currentStage?.Sequence,
+                PaidStages = months.Count(m => m.Balance <= 0m),
+                TotalStages = months.Count,
                 MissingMonths = months
                     .Where(m => m.Balance > 0m && (m.Status == "Missing" || m.Status == "Partial"))
                     .ToList(),
@@ -191,8 +220,19 @@ namespace TanaadCollege.Api.Services
             };
         }
 
-        // (sequence/due-month number, expected amount) pairs, ascending.
-        private static List<(int Sequence, decimal Expected)> BuildSchedule(
+        private sealed class ScheduleStage
+        {
+            public int Sequence { get; set; }
+            public string Label { get; set; } = string.Empty;
+            public decimal Expected { get; set; }
+            public bool IsCertificate { get; set; }
+        }
+
+        private static bool IsCertificateItem(string? itemName) =>
+            (itemName ?? string.Empty).IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        // Stages ascending by due month, labelled from the fee items.
+        private static List<ScheduleStage> BuildSchedule(
             Enrollment enrollment, List<FeeStructure> structures, decimal totalExpected)
         {
             var structure = structures
@@ -218,32 +258,60 @@ namespace TanaadCollege.Api.Services
                 var grouped = structure.Items
                     .GroupBy(i => Math.Max(1, i.DueMonth))
                     .OrderBy(g => g.Key)
-                    .Select(g => (Sequence: g.Key, Expected: Money(g.Sum(i => i.Amount))))
+                    .Select(g => new ScheduleStage
+                    {
+                        Sequence = g.Key,
+                        Label = string.Join(" + ", g
+                            .OrderBy(i => i.SequenceOrder).ThenBy(i => i.Id)
+                            .Select(i => i.ItemName.Trim())
+                            .Where(n => n.Length > 0)),
+                        Expected = Money(g.Sum(i => i.Amount)),
+                        IsCertificate = g.Any(i => IsCertificateItem(i.ItemName))
+                    })
                     .ToList();
+                foreach (var stage in grouped)
+                {
+                    if (stage.Label.Length == 0)
+                        stage.Label = $"Month {stage.Sequence}";
+                }
 
                 if (grouped.Count > 0)
                 {
                     // Adjust so the schedule sums to what this enrollment
-                    // actually owes (discounts, certificate fee, ...);
-                    // the whole difference lands on the last month.
+                    // actually owes (discounts, legacy totals such as
+                    // $177, ...). The whole difference lands on the
+                    // certificate stage (last stage when there is no
+                    // certificate item) so fixed $15 component stages
+                    // stay exact.
                     decimal difference = Money(totalExpected - grouped.Sum(g => g.Expected));
-                    var last = grouped[grouped.Count - 1];
-                    decimal adjusted = Money(last.Expected + difference);
+                    int targetIndex = grouped.FindLastIndex(g => g.IsCertificate);
+                    if (targetIndex < 0) targetIndex = grouped.Count - 1;
+                    var target = grouped[targetIndex];
+                    decimal adjusted = Money(target.Expected + difference);
                     if (adjusted >= 0m)
                     {
-                        grouped[grouped.Count - 1] = (last.Sequence, adjusted);
+                        target.Expected = adjusted;
                     }
                     else
                     {
-                        // Pathological discount bigger than the last month:
-                        // keep every month non-negative, walking backwards,
-                        // while preserving the exact total.
-                        grouped[grouped.Count - 1] = (last.Sequence, 0m);
+                        // Pathological discount bigger than the
+                        // certificate stage: keep every stage
+                        // non-negative, walking backwards from the
+                        // certificate stage, preserving the exact total.
+                        target.Expected = 0m;
                         decimal excess = -adjusted;
-                        for (int i = grouped.Count - 2; i >= 0 && excess > 0m; i--)
+                        for (int i = targetIndex - 1; i >= 0 && excess > 0m; i--)
                         {
                             decimal cut = Math.Min(grouped[i].Expected, excess);
-                            grouped[i] = (grouped[i].Sequence, Money(grouped[i].Expected - cut));
+                            grouped[i].Expected = Money(grouped[i].Expected - cut);
+                            excess = Money(excess - cut);
+                        }
+                        // Certificate stage not last and still short:
+                        // continue with any stages after it.
+                        for (int i = grouped.Count - 1; i > targetIndex && excess > 0m; i--)
+                        {
+                            decimal cut = Math.Min(grouped[i].Expected, excess);
+                            grouped[i].Expected = Money(grouped[i].Expected - cut);
                             excess = Money(excess - cut);
                         }
                     }
@@ -252,7 +320,7 @@ namespace TanaadCollege.Api.Services
             }
 
             int duration = Math.Max(1, enrollment.Course?.DurationMonths ?? 1);
-            var split = new List<(int, decimal)>();
+            var split = new List<ScheduleStage>();
             decimal each = duration > 0
                 ? Math.Floor(totalExpected * 100m / duration) / 100m
                 : totalExpected;
@@ -261,7 +329,12 @@ namespace TanaadCollege.Api.Services
             {
                 decimal amount = i == duration ? Money(totalExpected - allocated) : each;
                 allocated = Money(allocated + amount);
-                split.Add((i, amount));
+                split.Add(new ScheduleStage
+                {
+                    Sequence = i,
+                    Label = $"Month {i}",
+                    Expected = amount
+                });
             }
             return split;
         }

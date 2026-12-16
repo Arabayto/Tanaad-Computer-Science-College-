@@ -349,6 +349,9 @@ namespace TanaadCollege.Api.Controllers
                 cs.Status,
                 cs.BranchId,
                 BranchName = cs.Branch?.Name,
+                ClassTimeLabel = SectionLabels.ClassTimeLabel(cs),
+                Label = SectionLabels.ClearLabel(cs),
+                SectionLabel = SectionLabels.ClearLabel(cs),
                 Schedules = BuildScheduleDtos(cs)
             };
         }
@@ -541,6 +544,9 @@ namespace TanaadCollege.Api.Controllers
                 cs.Status,
                 cs.BranchId,
                 BranchName = cs.Branch?.Name,
+                ClassTimeLabel = SectionLabels.ClassTimeLabel(cs),
+                Label = SectionLabels.ClearLabel(cs),
+                SectionLabel = SectionLabels.ClearLabel(cs),
                 Schedules = BuildScheduleDtos(cs),
                 Students = students
             });

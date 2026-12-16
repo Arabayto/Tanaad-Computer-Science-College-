@@ -168,15 +168,37 @@ namespace TanaadCollege.Api.DTOs
         [Range(1, int.MaxValue)] public int CourseId { get; set; }
         [Range(1, int.MaxValue)] public int IntakeId { get; set; }
         public int? PrimarySectionId { get; set; }
+        // When PrimarySectionId is null and TimeSlotId is set, the server
+        // find-or-creates the section for course + ModuleId (null ok) +
+        // intake + branch that runs at this time slot.
+        public int? TimeSlotId { get; set; }
+        public int? ModuleId { get; set; }
         [StringLength(30)] public string ScheduleType { get; set; } = "Normal";
         public DateTime StartDate { get; set; }
         public DateTime ExpectedEndDate { get; set; }
         [Range(typeof(decimal), "0", "99999999")] public decimal? TuitionFee { get; set; }
         [Range(typeof(decimal), "0", "99999999")] public decimal Discount { get; set; } = 0;
-        [Range(typeof(decimal), "0", "99999999")] public decimal CertificateFee { get; set; } = 0;
+        // Null = not supplied: Diploma in ICT defaults to the stage
+        // schedule's certificate amount, other courses to 0. An explicit
+        // 0 is honoured.
+        [Range(typeof(decimal), "0", "99999999")] public decimal? CertificateFee { get; set; }
         [StringLength(30)] public string Status { get; set; } = "Active";
     }
     public class AssignSectionRequest { public int? ClassSectionId { get; set; } }
+    // Assign a class time to an existing enrollment: the server
+    // find-or-creates the section for course + module (inferred from
+    // the current section when omitted) + batch + branch at this slot.
+    public class AssignTimeRequest
+    {
+        [Range(1, int.MaxValue)] public int TimeSlotId { get; set; }
+        public int? ModuleId { get; set; }
+    }
+    public class BulkAssignTimeRequest
+    {
+        [Required] public List<int> EnrollmentIds { get; set; } = new List<int>();
+        [Range(1, int.MaxValue)] public int TimeSlotId { get; set; }
+        public int? ModuleId { get; set; }
+    }
     public class RecordPaymentRequest
     {
         [Range(1, int.MaxValue)] public int StudentId { get; set; }

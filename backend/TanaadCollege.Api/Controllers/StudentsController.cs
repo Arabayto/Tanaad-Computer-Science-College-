@@ -119,6 +119,7 @@ namespace TanaadCollege.Api.Controllers
                 })
                 .ToListAsync();
 
+            await ApplyLatestSectionLabelsAsync(rows);
             var branchNames = await _branchScope.BranchNamesAsync();
             return Ok(rows.Select(row => MapStudentSummary(row, branchNames)).ToList());
         }
@@ -151,6 +152,9 @@ namespace TanaadCollege.Api.Controllers
                 .Include(s => s.Enrollments)
                     .ThenInclude(e => e.PrimarySection)
                         .ThenInclude(sec => sec!.Instructor)
+                .Include(s => s.Enrollments)
+                    .ThenInclude(e => e.PrimarySection)
+                        .ThenInclude(sec => sec!.Module)
                 .Include(s => s.Enrollments)
                     .ThenInclude(e => e.PrimarySection)
                         .ThenInclude(sec => sec!.Schedules)
@@ -272,6 +276,10 @@ namespace TanaadCollege.Api.Controllers
                         IntakeName = e.Intake?.Name ?? "",
                         e.PrimarySectionId,
                         PrimarySectionName = e.PrimarySection?.SectionName ?? "Unassigned",
+                        PrimarySectionLabel = SectionLabels.PrimarySectionLabel(e.PrimarySection),
+                        ClassTimeLabel = SectionLabels.ClassTimeLabel(e.PrimarySection),
+                        ModuleId = e.PrimarySection?.ModuleId,
+                        ModuleName = SectionLabels.ModuleName(e.PrimarySection),
                         e.ScheduleType,
                         e.StartDate,
                         e.ExpectedEndDate,
@@ -732,6 +740,7 @@ namespace TanaadCollege.Api.Controllers
 
             if (row == null) return null;
             if (scope != null && !scope.CanAccess(row.BranchId)) return null;
+            await ApplyLatestSectionLabelsAsync(new List<StudentSummaryRow> { row });
             var branchNames = await _branchScope.BranchNamesAsync();
             return MapStudentSummary(row, branchNames);
         }
@@ -859,6 +868,11 @@ namespace TanaadCollege.Api.Controllers
                 PaymentStatus = PaymentStatus(row.TotalFeesExpected, row.TotalFeesPaid),
                 LatestCourse = row.LatestCourse ?? "",
                 LatestIntake = row.LatestIntake ?? "",
+                row.PrimarySectionId,
+                PrimarySectionLabel = row.PrimarySectionLabel ?? "",
+                ClassTimeLabel = row.ClassTimeLabel ?? "",
+                row.ModuleId,
+                ModuleName = row.ModuleName ?? "",
                 row.BranchId,
                 BranchName = NameOf(row.BranchId),
                 row.OriginalBranchId,
@@ -894,8 +908,57 @@ namespace TanaadCollege.Api.Controllers
             public decimal TotalFeesPaid { get; set; }
             public string? LatestCourse { get; set; }
             public string? LatestIntake { get; set; }
+            // Section labels of the latest enrollment (same enrollment
+            // LatestCourse/LatestIntake come from); empty when the
+            // student has no enrollment or no section.
+            public int? PrimarySectionId { get; set; }
+            public string? PrimarySectionLabel { get; set; }
+            public string? ClassTimeLabel { get; set; }
+            public int? ModuleId { get; set; }
+            public string? ModuleName { get; set; }
             public int? BranchId { get; set; }
             public int? OriginalBranchId { get; set; }
+        }
+
+        /// <summary>
+        /// Fills each row's section labels from the student's latest
+        /// enrollment (StartDate, then Id, descending — matching
+        /// LatestCourse). One extra query for the whole list.
+        /// </summary>
+        private async Task ApplyLatestSectionLabelsAsync(List<StudentSummaryRow> rows)
+        {
+            if (rows.Count == 0) return;
+            var studentIds = rows.Select(r => r.Id).ToList();
+            var enrollments = await _db.Enrollments
+                .AsNoTracking()
+                .Include(e => e.PrimarySection)
+                    .ThenInclude(sec => sec!.Module)
+                .Include(e => e.PrimarySection)
+                    .ThenInclude(sec => sec!.Schedules)
+                        .ThenInclude(sch => sch.TimeSlot)
+                .Where(e => studentIds.Contains(e.StudentId))
+                .OrderByDescending(e => e.StartDate)
+                .ThenByDescending(e => e.Id)
+                .ToListAsync();
+
+            var latestByStudent = new Dictionary<int, Enrollment>();
+            foreach (var enrollment in enrollments)
+            {
+                if (!latestByStudent.ContainsKey(enrollment.StudentId))
+                    latestByStudent[enrollment.StudentId] = enrollment;
+            }
+
+            foreach (var row in rows)
+            {
+                if (!latestByStudent.TryGetValue(row.Id, out var latest)
+                    || latest.PrimarySection == null)
+                    continue;
+                row.PrimarySectionId = latest.PrimarySectionId;
+                row.PrimarySectionLabel = SectionLabels.PrimarySectionLabel(latest.PrimarySection);
+                row.ClassTimeLabel = SectionLabels.ClassTimeLabel(latest.PrimarySection);
+                row.ModuleId = latest.PrimarySection.ModuleId;
+                row.ModuleName = SectionLabels.ModuleName(latest.PrimarySection);
+            }
         }
     }
 }

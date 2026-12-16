@@ -41,8 +41,15 @@ namespace TanaadCollege.Api.Data
                 true, "Saturday to Wednesday");
             context.SaveChanges();
 
-            var courseDiploma = EnsureCourse(context, "Diploma in ICT", "DIP-ICT", catDiploma.Id, 8, 180.00m,
+            // DefaultFee is the per-stage (per-component) fee shown for
+            // Diploma in ICT: $15 per component, certificate separate.
+            // The old $180 whole-course default is reconciled to $15 so
+            // no screen displays $180 as the fee; any other value an
+            // admin set deliberately is left alone.
+            var courseDiploma = EnsureCourse(context, "Diploma in ICT", "DIP-ICT", catDiploma.Id, 8, 15.00m,
                 true, "Normal", "8-Month Professional Information and Communications Technology Diploma");
+            if (courseDiploma.DefaultFee == 180.00m)
+                courseDiploma.DefaultFee = 15.00m;
             context.SaveChanges();
             ReconcileDiplomaModules(context, courseDiploma);
 
@@ -77,6 +84,7 @@ namespace TanaadCollege.Api.Data
 
             EnsureIntakes(context);
             EnsureGradeScales(context);
+            EnsureDiplomaFeeStructure(context, courseDiploma.Id);
             EnsureFeeStructure(context, courseBasic.Id);
             context.SaveChanges();
             BackfillBranches(context);
@@ -566,6 +574,83 @@ namespace TanaadCollege.Api.Data
                     });
                 }
             }
+        }
+
+        // Diploma in ICT stage schedule: the 8 components at $15 each
+        // (DueMonth/Sequence 1-8) plus a Certificate Fee stage
+        // (DueMonth/Sequence 9, default $65). Component stages are
+        // reconciled to $15 on every start; a certificate amount an
+        // admin already edited in this structure is preserved and the
+        // $65 default is only created when the item is absent.
+        // Existing enrollments are never touched.
+        public const string DiplomaStageScheduleName = "Diploma in ICT Stage Schedule";
+
+        private static void EnsureDiplomaFeeStructure(TanaadDbContext context, int diplomaCourseId)
+        {
+            var components = new[]
+            {
+                "A+ Month 1", "A+ Month 2", "Multimedia", "Web Design",
+                "Web Development (JavaScript)", "Networking", "Database", "Programming"
+            };
+            var structure = context.FeeStructures
+                .Include(f => f.Items)
+                .FirstOrDefault(f => f.CourseId == diplomaCourseId
+                                     && f.Name == DiplomaStageScheduleName
+                                     && f.IntakeId == null);
+            if (structure == null)
+            {
+                structure = new FeeStructure
+                {
+                    CourseId = diplomaCourseId,
+                    Name = DiplomaStageScheduleName
+                };
+                context.FeeStructures.Add(structure);
+            }
+
+            var desiredNames = components.Concat(new[] { "Certificate Fee" }).ToList();
+            foreach (var stale in structure.Items
+                         .Where(i => !desiredNames.Any(n =>
+                             string.Equals(n, i.ItemName, StringComparison.OrdinalIgnoreCase)))
+                         .Concat(structure.Items
+                             .GroupBy(i => i.ItemName, StringComparer.OrdinalIgnoreCase)
+                             .SelectMany(g => g.Skip(1)))
+                         .Distinct().ToList())
+            {
+                structure.Items.Remove(stale);
+                context.FeeStructureItems.Remove(stale);
+            }
+
+            for (int i = 0; i < components.Length; i++)
+            {
+                var item = structure.Items.FirstOrDefault(x =>
+                    string.Equals(x.ItemName, components[i], StringComparison.OrdinalIgnoreCase));
+                if (item == null)
+                {
+                    item = new FeeStructureItem { ItemName = components[i] };
+                    structure.Items.Add(item);
+                }
+                item.ItemName = components[i];
+                item.Amount = 15.00m;
+                item.SequenceOrder = i + 1;
+                item.DueMonth = i + 1;
+            }
+
+            var certificate = structure.Items.FirstOrDefault(x =>
+                string.Equals(x.ItemName, "Certificate Fee", StringComparison.OrdinalIgnoreCase));
+            if (certificate == null)
+            {
+                certificate = new FeeStructureItem
+                {
+                    ItemName = "Certificate Fee",
+                    Amount = 65.00m
+                };
+                structure.Items.Add(certificate);
+            }
+            // Amount deliberately not reset: an admin-edited certificate
+            // fee survives restarts.
+            certificate.ItemName = "Certificate Fee";
+            certificate.SequenceOrder = 9;
+            certificate.DueMonth = 9;
         }
 
         private static void EnsureFeeStructure(TanaadDbContext context, int basicCourseId)

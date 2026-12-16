@@ -217,6 +217,207 @@ namespace TanaadCollege.Api.Controllers
             return null;
         }
 
+        private static bool IsDiploma(Course course) =>
+            string.Equals(course.Code, "DIP-ICT", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(course.Category?.Code, "DIP", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Diploma stage fees from the seeded stage schedule: tuition is
+        /// the sum of the non-certificate stages (8 x $15 = $120) and
+        /// the certificate fee is the certificate stage amount ($65
+        /// default, or the admin-edited amount). Falls back to those
+        /// defaults when the structure has not been seeded yet.
+        /// </summary>
+        private async Task<(decimal Tuition, decimal CertificateFee)> DiplomaStageFeesAsync(int courseId)
+        {
+            var structure = await _db.FeeStructures
+                .AsNoTracking()
+                .Include(f => f.Items)
+                .Where(f => f.CourseId == courseId
+                            && f.Name == DbInitializer.DiplomaStageScheduleName)
+                .OrderByDescending(f => !f.IntakeId.HasValue)
+                .ThenByDescending(f => f.Id)
+                .FirstOrDefaultAsync();
+            if (structure == null || structure.Items.Count == 0)
+                return (120m, 65m);
+
+            static bool IsCertificate(FeeStructureItem item) =>
+                item.ItemName.IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            var certificate = structure.Items
+                .Where(IsCertificate)
+                .OrderByDescending(i => string.Equals(
+                    i.ItemName.Trim(), "Certificate Fee", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(i => i.SequenceOrder)
+                .FirstOrDefault();
+            decimal tuition = Money(structure.Items
+                .Where(i => !IsCertificate(i)).Sum(i => i.Amount));
+            return (tuition, certificate != null ? Money(certificate.Amount) : 65m);
+        }
+
+        /// <summary>
+        /// Existing Active section for course + module (null ok) +
+        /// intake + branch running at the requested time slot with a
+        /// free seat, earliest first. Null when a new section must be
+        /// created (including when every matching section is full, so
+        /// a second section at the same time can coexist).
+        /// </summary>
+        private async Task<ClassSection?> FindSectionForSlotAsync(
+            int courseId, int? moduleId, int intakeId, int? branchId, int timeSlotId,
+            int? excludeEnrollmentId = null)
+        {
+            var candidates = await _db.ClassSections
+                .Where(cs => cs.CourseId == courseId
+                             && cs.ModuleId == moduleId
+                             && cs.IntakeId == intakeId
+                             && cs.BranchId == branchId
+                             && cs.Schedules.Any(sch => sch.TimeSlotId == timeSlotId))
+                .OrderBy(cs => cs.Id)
+                .ToListAsync();
+            foreach (var candidate in candidates)
+            {
+                if (!StatusIs(candidate.Status, "Active")) continue;
+                if (await ActiveSectionCountAsync(candidate.Id, excludeEnrollmentId)
+                    < candidate.MaxCapacity)
+                    return candidate;
+            }
+            return null;
+        }
+
+        private async Task<(CurriculumModule? Module, IActionResult? Error)>
+            ValidateModuleAsync(int? moduleId, int courseId)
+        {
+            if (!moduleId.HasValue) return (null, null);
+            if (moduleId.Value <= 0)
+                return (null, BadRequest(new { message = "Module does not exist." }));
+            var module = await _db.CurriculumModules
+                .FirstOrDefaultAsync(m => m.Id == moduleId.Value);
+            if (module == null)
+                return (null, BadRequest(new { message = "Module does not exist." }));
+            if (module.CourseId != courseId)
+                return (null, BadRequest(new { message = $"Module '{module.Name}' belongs to a different course than this enrollment." }));
+            if (!module.IsActive)
+                return (null, BadRequest(new { message = $"Module '{module.Name}' is inactive and cannot take enrollments." }));
+            return (module, null);
+        }
+
+        private async Task<(TimeSlot? Slot, IActionResult? Error)>
+            ValidateTimeSlotAsync(int? timeSlotId)
+        {
+            if (!timeSlotId.HasValue) return (null, null);
+            if (timeSlotId.Value <= 0)
+                return (null, BadRequest(new { message = "Time slot does not exist." }));
+            var slot = await _db.TimeSlots
+                .FirstOrDefaultAsync(t => t.Id == timeSlotId.Value);
+            if (slot == null)
+                return (null, BadRequest(new { message = "Time slot does not exist." }));
+            if (!slot.IsActive)
+                return (null, BadRequest(new { message = $"Time slot '{slot.Name}' is inactive and cannot take enrollments." }));
+            return (slot, null);
+        }
+
+        /// <summary>
+        /// Find-or-create the section for course + module (null ok) +
+        /// intake + branch at the time slot, with capacity, branch
+        /// scope and student timetable-conflict checks. The caller
+        /// must run this inside a transaction and roll back (clearing
+        /// the change tracker) when an error is returned, so a section
+        /// created for a conflicting student does not survive.
+        /// </summary>
+        private async Task<(IActionResult? Error, int? SectionId)>
+            ResolveOrCreateSectionAsync(
+                int studentId, Course course, CurriculumModule? module, int intakeId,
+                int? branchId, TimeSlot timeSlot, string scheduleType,
+                BranchScope scope, int? excludeEnrollmentId)
+        {
+            var existing = await FindSectionForSlotAsync(
+                course.Id, module?.Id, intakeId, branchId, timeSlot.Id,
+                excludeEnrollmentId);
+            if (existing != null)
+            {
+                var sectionError = await ValidateSectionForEnrollmentAsync(
+                    studentId, course.Id, intakeId, existing.Id,
+                    excludeEnrollmentId, scope);
+                return (sectionError, sectionError == null ? existing.Id : null);
+            }
+
+            var section = new ClassSection
+            {
+                SectionName = await NewSectionNameAsync(
+                    course, module, intakeId, branchId, timeSlot),
+                CourseId = course.Id,
+                ModuleId = module?.Id,
+                IntakeId = intakeId,
+                MaxCapacity = 30,
+                Status = "Active",
+                CreatedAt = DateTime.UtcNow,
+                BranchId = branchId
+            };
+            _db.ClassSections.Add(section);
+            await _db.SaveChangesAsync();
+
+            // Weekend track runs Thursday-Friday; otherwise the
+            // category's DefaultDays (Saturday-Wednesday default).
+            var days = StatusIs(scheduleType, "Weekend")
+                ? new List<string> { "Thursday", "Friday" }
+                : SectionLabels.ParseDefaultDays(course.Category?.DefaultDays);
+            foreach (var day in days)
+            {
+                _db.ClassSchedules.Add(new ClassSchedule
+                {
+                    ClassSectionId = section.Id,
+                    DayOfWeek = day,
+                    TimeSlotId = timeSlot.Id
+                });
+            }
+            await _db.SaveChangesAsync();
+
+            var conflict = await _conflictService
+                .CheckStudentEnrollmentConflictAsync(studentId, section.Id);
+            if (conflict.HasConflict)
+            {
+                IActionResult error = string.Equals(
+                        conflict.ConflictType, "Invalid", StringComparison.OrdinalIgnoreCase)
+                    ? BadRequest(new { conflictType = conflict.ConflictType, message = conflict.Message })
+                    : Conflict(new { conflictType = conflict.ConflictType, message = conflict.Message });
+                return (error, null);
+            }
+
+            return (null, section.Id);
+        }
+
+        /// <summary>
+        /// "A+ Month 1 · 8:00 AM" (component or course + slot start),
+        /// suffixed " (2)", " (3)", ... when that name is already taken
+        /// in the same course/intake/module/branch, capped at 80 chars.
+        /// </summary>
+        private async Task<string> NewSectionNameAsync(
+            Course course, CurriculumModule? module, int intakeId, int? branchId, TimeSlot slot)
+        {
+            var baseName = $"{module?.Name ?? course.Name} · {SectionLabels.FormatTime(slot.StartTime)}";
+            int? moduleId = module?.Id;
+            var taken = await _db.ClassSections
+                .Where(cs => cs.CourseId == course.Id
+                             && cs.ModuleId == moduleId
+                             && cs.IntakeId == intakeId
+                             && cs.BranchId == branchId)
+                .Select(cs => cs.SectionName)
+                .ToListAsync();
+            string Candidate(string suffix)
+            {
+                var name = baseName + suffix;
+                return name.Length <= 80 ? name : name.Substring(0, 80).TrimEnd();
+            }
+            if (!taken.Any(n => string.Equals(n, Candidate(""), StringComparison.OrdinalIgnoreCase)))
+                return Candidate("");
+            for (int i = 2; ; i++)
+            {
+                var name = Candidate($" ({i})");
+                if (!taken.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
+                    return name;
+            }
+        }
+
         private IQueryable<Enrollment> EnrollmentQuery()
         {
             return _db.Enrollments
@@ -231,6 +432,11 @@ namespace TanaadCollege.Api.Controllers
                     .ThenInclude(sec => sec!.Room)
                 .Include(e => e.PrimarySection)
                     .ThenInclude(sec => sec!.Instructor)
+                .Include(e => e.PrimarySection)
+                    .ThenInclude(sec => sec!.Module)
+                .Include(e => e.PrimarySection)
+                    .ThenInclude(sec => sec!.Schedules)
+                        .ThenInclude(sch => sch.TimeSlot)
                 .Include(e => e.Payments);
         }
 
@@ -265,6 +471,12 @@ namespace TanaadCollege.Api.Controllers
                 IntakeName = e.Intake?.Name ?? "",
                 PrimarySectionId = e.PrimarySectionId,
                 SectionName = e.PrimarySection?.SectionName ?? "Unassigned",
+                PrimarySectionLabel = SectionLabels.PrimarySectionLabel(e.PrimarySection),
+                ClassTimeLabel = SectionLabels.ClassTimeLabel(e.PrimarySection),
+                SectionLabel = SectionLabels.ClearLabel(e.PrimarySection,
+                    e.Branch?.Name ?? e.Student?.Branch?.Name, e.Intake?.Name),
+                ModuleId = e.PrimarySection?.ModuleId,
+                ModuleName = SectionLabels.ModuleName(e.PrimarySection),
                 RoomName = e.PrimarySection?.Room?.Name ?? "",
                 InstructorName = e.PrimarySection?.Instructor?.Name ?? "",
                 e.ScheduleType,
@@ -427,22 +639,72 @@ namespace TanaadCollege.Api.Controllers
                 });
             }
 
-            if (request.PrimarySectionId.HasValue)
+            // Optional component (module) and class time. With no
+            // explicit section but a time slot, the section for
+            // course + module + intake + branch at that time is
+            // find-or-created below, so the same component can run at
+            // several times in the same batch.
+            var (module, moduleError) = await ValidateModuleAsync(request.ModuleId, request.CourseId);
+            if (moduleError != null) return moduleError;
+            var (timeSlot, timeSlotError) = await ValidateTimeSlotAsync(request.TimeSlotId);
+            if (timeSlotError != null) return timeSlotError;
+
+            int? enrollmentBranchId = student.BranchId ?? scope.BranchId
+                                      ?? await _branchScope.FirstBranchIdAsync();
+            // A branch-locked user can never create (or join) a section
+            // in another branch.
+            if (!scope.IsSuperAdmin && enrollmentBranchId.HasValue
+                && scope.BranchId.HasValue
+                && enrollmentBranchId.Value != scope.BranchId.Value)
+                return NotFound(new { message = "Student not found." });
+
+            int? primarySectionId = request.PrimarySectionId;
+            bool resolveSection = false;
+            if (primarySectionId.HasValue)
             {
-                if (request.PrimarySectionId.Value <= 0)
+                if (primarySectionId.Value <= 0)
                     return BadRequest(new { message = "Class section does not exist." });
 
                 var sectionError = await ValidateSectionForEnrollmentAsync(
                     request.StudentId, request.CourseId, request.IntakeId,
-                    request.PrimarySectionId.Value, excludeEnrollmentId: null, scope);
+                    primarySectionId.Value, excludeEnrollmentId: null, scope);
                 if (sectionError != null) return sectionError;
+
+                if (module != null)
+                {
+                    var sectionModuleId = await _db.ClassSections
+                        .Where(cs => cs.Id == primarySectionId.Value)
+                        .Select(cs => cs.ModuleId)
+                        .FirstOrDefaultAsync();
+                    if (sectionModuleId.HasValue && sectionModuleId.Value != module.Id)
+                        return BadRequest(new { message = $"The selected section is for a different component than '{module.Name}'." });
+                }
+            }
+            else if (timeSlot != null)
+            {
+                // Resolved inside the transaction below, once the
+                // schedule type (Normal/Weekend days) is known.
+                resolveSection = true;
             }
 
             var scheduleType = ResolveScheduleType(request.ScheduleType, course, out var scheduleError);
             if (scheduleType == null)
                 return BadRequest(new { message = scheduleError ?? "Schedule type must be Normal or Weekend." });
 
-            var fees = ValidateFees(request.TuitionFee ?? course.DefaultFee, request.Discount, request.CertificateFee);
+            // Fees. Diploma in ICT: tuition defaults to the sum of the
+            // non-certificate stages ($120) and the certificate fee to
+            // the certificate stage amount ($65 default) unless
+            // explicitly supplied. Other courses keep the previous
+            // defaults (course DefaultFee, certificate 0).
+            decimal tuition = request.TuitionFee ?? course.DefaultFee;
+            decimal certificateFee = request.CertificateFee ?? 0m;
+            if (IsDiploma(course) && (!request.TuitionFee.HasValue || !request.CertificateFee.HasValue))
+            {
+                var stageFees = await DiplomaStageFeesAsync(course.Id);
+                if (!request.TuitionFee.HasValue) tuition = stageFees.Tuition;
+                if (!request.CertificateFee.HasValue) certificateFee = stageFees.CertificateFee;
+            }
+            var fees = ValidateFees(tuition, request.Discount, certificateFee);
             if (fees.Error != null) return fees.Error;
 
             var startDate = request.StartDate == default
@@ -466,7 +728,7 @@ namespace TanaadCollege.Api.Controllers
                 StudentId = request.StudentId,
                 CourseId = request.CourseId,
                 IntakeId = request.IntakeId,
-                PrimarySectionId = request.PrimarySectionId,
+                PrimarySectionId = primarySectionId,
                 ScheduleType = scheduleType,
                 StartDate = startDate,
                 ExpectedEndDate = expectedEndDate,
@@ -477,22 +739,39 @@ namespace TanaadCollege.Api.Controllers
                 Status = "Active",
                 CompletedAt = null,
                 CreatedAt = DateTime.UtcNow,
-                BranchId = student.BranchId ?? scope.BranchId
-                                   ?? await _branchScope.FirstBranchIdAsync()
+                BranchId = enrollmentBranchId
             };
 
-            // Enrollment and its section link are created atomically.
+            // Section (when created), enrollment and its section link
+            // are created atomically: a timetable conflict for this
+            // student rolls the new section back too.
             await using var transaction = await _db.Database.BeginTransactionAsync();
+
+            if (resolveSection)
+            {
+                var (resolveError, resolvedSectionId) = await ResolveOrCreateSectionAsync(
+                    request.StudentId, course, module, request.IntakeId,
+                    enrollmentBranchId, timeSlot!, scheduleType, scope,
+                    excludeEnrollmentId: null);
+                if (resolveError != null)
+                {
+                    await transaction.RollbackAsync();
+                    _db.ChangeTracker.Clear();
+                    return resolveError;
+                }
+                primarySectionId = resolvedSectionId;
+                enrollment.PrimarySectionId = resolvedSectionId;
+            }
 
             _db.Enrollments.Add(enrollment);
             await _db.SaveChangesAsync();
 
-            if (request.PrimarySectionId.HasValue)
+            if (primarySectionId.HasValue)
             {
                 _db.EnrollmentSections.Add(new EnrollmentSection
                 {
                     EnrollmentId = enrollment.Id,
-                    ClassSectionId = request.PrimarySectionId.Value,
+                    ClassSectionId = primarySectionId.Value,
                     EnrolledAt = DateTime.UtcNow
                 });
                 await _db.SaveChangesAsync();
@@ -543,13 +822,13 @@ namespace TanaadCollege.Api.Controllers
                 scheduleType = resolved;
             }
 
-            // Fees: tuition falls back to the current value when omitted;
-            // the new total can never drop below what has already been paid
-            // (voided payments excluded).
+            // Fees: tuition and certificate fee fall back to the current
+            // values when omitted; the new total can never drop below
+            // what has already been paid (voided payments excluded).
             var fees = ValidateFees(
                 request.TuitionFee ?? enrollment.TuitionFee,
                 request.Discount,
-                request.CertificateFee);
+                request.CertificateFee ?? enrollment.CertificateFee);
             if (fees.Error != null) return fees.Error;
 
             var totalPaid = Money(await _db.Payments
@@ -720,6 +999,175 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
+
+        // ------------------------------------------------------------------
+        // Assign class time to existing enrollment(s)
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// POST /api/enrollments/{id}/assign-time { timeSlotId, moduleId? }
+        /// Find-or-creates the section for the enrollment's course +
+        /// component + batch + branch at that time and moves the
+        /// enrollment into it. Payments, balances and history are
+        /// untouched; only PrimarySectionId and the section link change.
+        /// </summary>
+        [Authorize(Roles = "Admin,Staff")]
+        [HttpPost("{id:int}/assign-time")]
+        public async Task<IActionResult> AssignTime(int id, [FromBody] AssignTimeRequest? request)
+        {
+            if (request == null || request.TimeSlotId <= 0)
+                return BadRequest(new { message = "A time slot is required." });
+
+            var scope = await _branchScope.GetAsync(User);
+            var enrollment = await LoadForAssignTimeAsync(id);
+            if (enrollment == null || !scope.CanAccess(EffectiveBranchId(enrollment)))
+                return NotFound(new { message = $"Enrollment #{id} not found." });
+
+            var (timeSlot, timeSlotError) = await ValidateTimeSlotAsync(request.TimeSlotId);
+            if (timeSlotError != null) return timeSlotError;
+
+            await using var transaction = await _db.Database.BeginTransactionAsync();
+            var (error, sectionId) = await AssignTimeCoreAsync(
+                enrollment, timeSlot!, request.ModuleId, scope);
+            if (error != null)
+            {
+                await transaction.RollbackAsync();
+                _db.ChangeTracker.Clear();
+                return error;
+            }
+            await transaction.CommitAsync();
+
+            var dto = await LoadEnrollmentDtoAsync(id);
+            return Ok(new
+            {
+                message = "Class time assigned successfully.",
+                enrollmentId = id,
+                primarySectionId = sectionId,
+                enrollment = dto
+            });
+        }
+
+        /// <summary>
+        /// POST /api/enrollments/bulk-assign-time
+        /// { enrollmentIds, timeSlotId, moduleId? } — atomic: either
+        /// every enrollment gets the time or none does. Enrollments in
+        /// the same course/component/batch/branch share the found or
+        /// created section (capacity permitting).
+        /// </summary>
+        [Authorize(Roles = "Admin,Staff")]
+        [HttpPost("bulk-assign-time")]
+        public async Task<IActionResult> BulkAssignTime([FromBody] BulkAssignTimeRequest? request)
+        {
+            if (request == null || request.EnrollmentIds == null
+                || request.EnrollmentIds.Count == 0)
+                return BadRequest(new { message = "Select at least one enrollment." });
+            if (request.TimeSlotId <= 0)
+                return BadRequest(new { message = "A time slot is required." });
+
+            var scope = await _branchScope.GetAsync(User);
+            var (timeSlot, timeSlotError) = await ValidateTimeSlotAsync(request.TimeSlotId);
+            if (timeSlotError != null) return timeSlotError;
+
+            var enrollmentIds = request.EnrollmentIds.Distinct().ToList();
+            var enrollments = new List<Enrollment>();
+            foreach (var enrollmentId in enrollmentIds)
+            {
+                var enrollment = await LoadForAssignTimeAsync(enrollmentId);
+                if (enrollment == null || !scope.CanAccess(EffectiveBranchId(enrollment)))
+                    return NotFound(new { message = $"Enrollment #{enrollmentId} not found." });
+                enrollments.Add(enrollment);
+            }
+
+            await using var transaction = await _db.Database.BeginTransactionAsync();
+            foreach (var enrollment in enrollments)
+            {
+                var (error, _) = await AssignTimeCoreAsync(
+                    enrollment, timeSlot!, request.ModuleId, scope);
+                if (error != null)
+                {
+                    await transaction.RollbackAsync();
+                    _db.ChangeTracker.Clear();
+                    return error;
+                }
+            }
+            await transaction.CommitAsync();
+
+            var dtos = new List<object?>();
+            foreach (var enrollmentId in enrollmentIds)
+                dtos.Add(await LoadEnrollmentDtoAsync(enrollmentId));
+            return Ok(new
+            {
+                message = $"Class time assigned to {enrollmentIds.Count} enrollment(s).",
+                assignedCount = enrollmentIds.Count,
+                enrollments = dtos
+            });
+        }
+
+        private async Task<Enrollment?> LoadForAssignTimeAsync(int id)
+        {
+            return await _db.Enrollments
+                .Include(e => e.Student)
+                .Include(e => e.Course)
+                    .ThenInclude(c => c!.Category)
+                .Include(e => e.PrimarySection)
+                .FirstOrDefaultAsync(e => e.Id == id);
+        }
+
+        /// <summary>
+        /// Shared assign-time core. Caller owns the transaction and
+        /// rolls back + clears the tracker on error. Module defaults
+        /// to the current section's component when not supplied.
+        /// </summary>
+        private async Task<(IActionResult? Error, int? SectionId)> AssignTimeCoreAsync(
+            Enrollment enrollment, TimeSlot timeSlot, int? moduleId, BranchScope scope)
+        {
+            if (StatusIs(enrollment.Status, "Completed")
+                || StatusIs(enrollment.Status, "Dropped"))
+            {
+                return (Conflict(new
+                {
+                    message = $"A {enrollment.Status.ToLower()} enrollment cannot be assigned a class time."
+                }), null);
+            }
+
+            var course = enrollment.Course
+                         ?? await _db.Courses.Include(c => c.Category)
+                             .FirstOrDefaultAsync(c => c.Id == enrollment.CourseId);
+            if (course == null)
+                return (BadRequest(new { message = "Course does not exist." }), null);
+
+            var effectiveModuleId = moduleId ?? enrollment.PrimarySection?.ModuleId;
+            var (module, moduleError) = await ValidateModuleAsync(effectiveModuleId, course.Id);
+            if (moduleError != null) return (moduleError, null);
+
+            int? branchId = EffectiveBranchId(enrollment) ?? scope.BranchId
+                            ?? await _branchScope.FirstBranchIdAsync();
+            if (!scope.IsSuperAdmin && branchId.HasValue && scope.BranchId.HasValue
+                && branchId.Value != scope.BranchId.Value)
+                return (NotFound(new { message = $"Enrollment #{enrollment.Id} not found." }), null);
+
+            var (resolveError, sectionId) = await ResolveOrCreateSectionAsync(
+                enrollment.StudentId, course, module, enrollment.IntakeId,
+                branchId, timeSlot, enrollment.ScheduleType, scope,
+                excludeEnrollmentId: enrollment.Id);
+            if (resolveError != null || !sectionId.HasValue)
+                return (resolveError, null);
+
+            // Replace section membership only; payments/history stay.
+            var oldLinks = await _db.EnrollmentSections
+                .Where(es => es.EnrollmentId == enrollment.Id)
+                .ToListAsync();
+            _db.EnrollmentSections.RemoveRange(oldLinks);
+            enrollment.PrimarySectionId = sectionId.Value;
+            _db.EnrollmentSections.Add(new EnrollmentSection
+            {
+                EnrollmentId = enrollment.Id,
+                ClassSectionId = sectionId.Value,
+                EnrolledAt = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync();
+            return (null, sectionId.Value);
+        }
 
         // ------------------------------------------------------------------
         // Bulk move between batches (intakes)
