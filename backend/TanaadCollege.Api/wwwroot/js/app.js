@@ -364,12 +364,12 @@ const VIEWS = {
   attendance: ['Attendance', 'Diploma in ICT attendance sheet — students by date'],
   courses: ['Courses & Curricula', 'Programs, categories and curriculum modules'],
   intakes: ['Intakes / Cohorts', 'Monthly intake batches and registration'],
-  payments: ['Payments Ledger', 'Fee payments, receipts and balances'],
+  payments: ['Payments Ledger', 'Fee payments, receipts and due stages'],
   exams: ['Exams & Grading', 'Schedule exams and record marks'],
   certificates: ['Certificates', 'Issue, verify and print certificates'],
   branches: ['Branches', 'College campuses and branches'],
   rooms: ['Rooms & Faculty', 'Rooms, instructors and time slots'],
-  reports: ['Reports & Analytics', 'Revenue, balances, utilization and performance'],
+  reports: ['Reports & Analytics', 'Revenue, due stages, utilization and performance'],
   users: ['Users & Roles', 'Admin and staff accounts'],
   settings: ['Settings', 'Profile, password, grade scales and fee structures']
 };
@@ -1250,10 +1250,20 @@ function timeSlotComboOptions() {
     sub: t.sessionType || '', search: `${t.name || ''} ${t.sessionType || ''}`
   }));
 }
+// Stage fee label only — never a total of all months/stages.
+function courseFeeLabel(c) {
+  if (!c) return '';
+  if (isDiplomaCourse(c.name)) return '$15.00 / stage';
+  const items = [...(feeStructureFor(c.id)?.items || [])]
+    .sort((a, b) => num(a.sequenceOrder) - num(b.sequenceOrder));
+  if (items.length > 1)
+    return items.map(i => money(i.amount)).join(' / ') + ' per month';
+  return money(c.defaultFee);
+}
 function courseComboOptions(courses, withFee = false) {
   return (courses || []).map(c => ({
     value: c.id, label: c.name,
-    sub: [c.code, c.categoryName, withFee ? money(c.defaultFee) : ''].filter(Boolean).join(' · '),
+    sub: [c.code, c.categoryName, withFee ? courseFeeLabel(c) : ''].filter(Boolean).join(' · '),
     search: `${c.code || ''} ${c.categoryName || ''}`
   }));
 }
@@ -1425,7 +1435,7 @@ function enrollmentComboOptions(list) {
       value: e.id, label: name, avatar: initials(name),
       sub: [e.studentCode || student?.studentId, e.studentPhone || student?.phone || 'no phone',
         e.courseName, e.moduleName, e.intakeName,
-        num(e.remainingBalance) > 0 ? `balance ${money(e.remainingBalance)}` : '']
+        num(e.dueNowAmount) > 0 ? `due now ${money(e.dueNowAmount)}` : (e.allStagesPaid ? 'all stages paid' : 'up to date')]
         .filter(Boolean).join(' · '),
       search: `${name} ${e.studentCode || ''} ${e.studentPhone || ''} ${e.courseName || ''} ${e.intakeName || ''} ${e.branchName || ''}`
     };
@@ -1694,7 +1704,7 @@ function renderDashboard() {
     ['fa-graduation-cap', 'Total Students', num(d.totalStudents), `${num(d.activeStudents)} active`],
     ['fa-user-check', 'Students in Courses', num(d.activeEnrollments), `${num(stats.newRegistrationsThisMonth)} new this month`],
     ['fa-wallet', 'Collected This Month', money(d.monthlyRevenue), `${money(stats.todaysPayments)} today`],
-    ['fa-scale-balanced', 'Outstanding Balance', money(d.outstandingBalance), `${money(stats.totalFeesExpected)} expected total`],
+    ['fa-scale-balanced', 'Due Now', money(d.dueNowAmount ?? stats.dueNowAmount), 'Unpaid stages already due'],
     ['fa-book-open', 'Active Courses', num(stats.activeCourses), `${num(stats.upcomingExams)} upcoming exams`],
     ['fa-calendar-check', 'Current Intake', stats.currentIntake?.name || d.currentIntake?.name || '—', 'Registration open']
   ];
@@ -1836,7 +1846,7 @@ function renderStudents() {
       <p class="text-xs mt-3" style="color:var(--text-3)">Payment history, stage balances and unpaid months move with each student.
         Students with no time assigned do not appear in Attendance.</p>
     </details>
-    ${rows.length ? tableWrap(['', 'Student', 'Contact', 'Course & intake', 'Branch', 'Fees', 'Balance', 'Status', 'Payment', ''],
+    ${rows.length ? tableWrap(['', 'Student', 'Contact', 'Course & intake', 'Branch', 'Paid so far', 'Due now', 'Status', 'Payment', ''],
       rows.map(s => {
         const e = primaryEnrollmentForStudent(s);
         const courseName = s.latestCourse || e?.courseName || '';
@@ -1847,10 +1857,8 @@ function renderStudents() {
           : '';
         const info = stageInfo(e || s, e?.courseId, e ? e.totalPaid : s.totalFeesPaid);
         const paid = num(e ? e.totalPaid : s.totalFeesPaid);
-        const expected = num(s.totalFeesExpected || e?.totalExpectedAmount);
-        const pct = info?.totalStages ? Math.round(num(info.paidStages) / num(info.totalStages) * 100)
-          : expected > 0 ? Math.min(100, Math.round(paid / expected * 100)) : 0;
-        const balance = num(s.remainingBalance ?? e?.remainingBalance);
+        const pct = info?.totalStages ? Math.round(num(info.paidStages) / num(info.totalStages) * 100) : 0;
+        const dueNow = num(e?.dueNowAmount ?? s.dueNowAmount);
         return `<tr onclick="viewStudent(${s.id})" style="cursor:pointer">
         <td onclick="event.stopPropagation()">${checkboxInput(
           `data-enrollment-check="1" ${e ? '' : 'disabled title="No course yet"'} ${e ? `onchange="toggleEnrollmentCheck(${e.id}, this.checked)"` : ''} aria-label="Select ${esc(s.fullName)}"`,
@@ -1863,12 +1871,12 @@ function renderStudents() {
           <span class="block text-xs" style="color:var(--text-3)">${esc(titleCase(s.latestIntake || e?.intakeName || ''))}${timeSection ? ' · ' + esc(timeSection) : ''}</span>
           ${e && !hasTime ? noTimeBadge() : ''}</td>
         <td class="nowrap">${esc(titleCase(s.branchName || branchNameById(s.branchId) || '—'))}</td>
-        <td class="num"><span class="nowrap">${money(paid)}${isDiplomaCourse(courseName) ? '' : ' / ' + money(expected)}</span>
+        <td class="num"><span class="nowrap">${money(paid)}</span>
           <span class="progress block mt-1"><span style="display:block;height:100%;width:${pct}%;background:var(--brand)"></span></span>
           ${info && (info.label || info.due !== null) ? `<span class="block text-xs mt-1" style="color:var(--text-2)">${esc(stageText(info))}</span>` : ''}</td>
-        <td class="num">${balance > 0
-          ? `<span class="font-semibold" style="color:var(--danger)">${money(balance)}</span>`
-          : badge('Paid', 'success')}</td>
+        <td class="num">${dueNow > 0
+          ? `<span class="font-semibold" style="color:var(--danger)">${money(dueNow)}</span>`
+          : badge(e?.allStagesPaid ? 'All stages paid' : 'Up to date', 'success')}</td>
         <td>${statusBadge(s.status)}</td>
         <td>${statusBadge(s.paymentStatus || '—')}</td>
         <td class="num" onclick="event.stopPropagation()">${rowMenu([
@@ -1909,7 +1917,7 @@ function firstPaymentSummaryHtml(form) {
   const discount = num(form.querySelector('[name="discount"]')?.value);
   const payment = num(form.querySelector('[name="firstPayment"]')?.value);
   return `First stage <strong>${money(fee)}</strong> − Discount <strong>${money(discount)}</strong>` +
-    ` − First payment <strong>${money(payment)}</strong> = Balance <strong>${money(fee - discount - payment)}</strong>`;
+    ` − First payment <strong>${money(payment)}</strong> = First-stage balance <strong>${money(fee - discount - payment)}</strong>`;
 }
 function refreshFirstPaymentSummary(form) {
   const box = form?.querySelector('#first-payment-summary');
@@ -2070,8 +2078,8 @@ function openStudentForm(studentId = null, preset = {}) {
         primarySectionId: null, // backend finds or creates the section from course/component/batch/branch/time
         scheduleType: course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal',
         startDate: todayInput(), expectedEndDate: todayInput(),
-        tuitionFee: num(course?.defaultFee ?? 0),
-        certificateFee: 0, // certificate is a fee-structure stage (Diploma Certificate Fee)
+        // No tuition/certificate sent: backend derives the stage
+        // schedule server-side (Diploma $15 stages, Basic months).
         discount: num(fd.get('discount'))
       });
       const enrollmentId = enrolled?.enrollmentId ?? enrolled?.enrollment?.id ?? enrolled?.id;
@@ -2574,14 +2582,14 @@ async function viewStudent(studentId) {
     : null;
   // Diploma is paid stage by stage ($15 per component + certificate stage):
   // never show the whole-course total; show the current stage and its due.
-  const summaryCards = hasDiploma
-    ? [['Current stage', primaryInfo?.label || primary?.moduleName || s.moduleName || '—'],
-       ['Current stage due', primaryInfo && primaryInfo.due !== null ? money(primaryInfo.due) : '—'],
-       ['Stages paid', primaryInfo?.totalStages
-          ? `${num(primaryInfo.paidStages)} / ${num(primaryInfo.totalStages)}` : '—'],
-       ['Paid so far', money(fin.totalPaid)]]
-    : [['Expected', money(fin.totalExpected)], ['Paid', money(fin.totalPaid)],
-       ['Balance', money(fin.remainingBalance)], ['Payment status', fin.status || s.paymentStatus || '—']];
+  // Stage truth for every course: current stage, due now (unpaid
+  // already-due stages), stages paid count, paid so far. No total.
+  const summaryCards = [
+    ['Current stage', primaryInfo?.label || primary?.moduleName || s.moduleName || '—'],
+    ['Due now', num(fin.dueNowAmount) > 0 ? money(fin.dueNowAmount) : 'Up to date'],
+    ['Stages paid', primaryInfo?.totalStages
+       ? `${num(primaryInfo.paidStages)} / ${num(primaryInfo.totalStages)}` : '—'],
+    ['Paid so far', money(fin.totalPaid)]];
   openModal(modalShell(`${s.fullName || 'Student'} · ${s.studentId || ''}`, `
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
       ${summaryCards
@@ -2611,9 +2619,7 @@ async function viewStudent(studentId) {
         const diploma = isDiplomaCourse(e.courseName);
         const info = stageInfo(e.monthlyLedger || e, e.courseId, e.totalPaid) ||
           stageInfo(e, e.courseId, e.totalPaid);
-        const stageCell = diploma
-          ? (info ? esc(stageText(info)) : '—')
-          : `${money(e.totalPaid)} / ${money(e.totalExpectedAmount)}<span class="block text-xs text-slate-400">balance ${money(e.remainingBalance)}</span>`;
+        const stageCell = info ? esc(stageText(info)) : '—';
         const hasTime = enrollmentHasTime(e);
         const timeSection = hasTime
           ? ([enrollmentTimeLabel(e), e.moduleName].filter(Boolean).join(' · ') ||
@@ -2627,7 +2633,7 @@ async function viewStudent(studentId) {
         <td class="px-4 py-3 font-semibold">${stageCell}</td>
         <td class="px-4 py-3">${statusBadge(e.status)} ${statusBadge(e.paymentStatus)}</td>
         <td class="px-4 py-3"><div class="flex flex-wrap gap-1.5 justify-end">
-          ${num(e.remainingBalance) > 0 ? btn('Pay', `openPaymentForm({enrollmentId:${e.id}})`, 'green') : ''}
+          ${!e.allStagesPaid ? btn('Pay', `openPaymentForm({enrollmentId:${e.id}})`, 'green') : ''}
           ${btn('Edit', `openEnrollmentForm({enrollmentId:${e.id}})`)}
         </div></td></tr>`;
       }).join(''))
@@ -2666,10 +2672,10 @@ async function viewStudent(studentId) {
         <p class="text-sm font-bold text-slate-700 mb-2">${esc(e.courseName)}${e.intakeName ? ' · ' + esc(e.intakeName) : ''} — payment stages
           ${info && (info.label || info.due !== null)
             ? `<span class="font-normal text-slate-500">· current stage <strong class="text-slate-800">${esc(info.label || '—')}</strong>${info.due !== null ? `, due <strong class="text-rose-600">${money(info.due)}</strong>` : ''}${info.totalStages ? ` · ${num(info.paidStages)}/${num(info.totalStages)} stages paid` : ''}</span>`
-            : (ledger.currentMonthOutstanding !== undefined && ledger.currentMonthOutstanding !== null
-              ? `<span class="font-normal text-slate-500">· current month outstanding <strong class="text-rose-600">${money(ledger.currentMonthOutstanding)}</strong></span>` : '')}</p>
+            : (num(ledger.dueNowAmount) > 0
+              ? `<span class="font-normal text-slate-500">· due now <strong class="text-rose-600">${money(ledger.dueNowAmount)}</strong></span>` : '')}</p>
         ${(ledger.missingMonths || []).length ? `<div class="mb-2 flex flex-wrap items-center gap-2"><span class="text-xs font-bold text-rose-700">Missing:</span>${missingChips(ledger.missingMonths)}</div>` : ''}
-        ${months.length ? tableWrap(['Stage', 'Expected', 'Paid', 'Balance', 'Status'],
+        ${months.length ? tableWrap(['Stage', 'Stage fee', 'Paid', 'Stage balance', 'Status'],
           months.map(m => {
             const stageLabel = m.label || m.monthLabel || formatFeeMonth(m.month);
             const isCurrent = m.isCurrentMonth ||
@@ -2791,7 +2797,7 @@ async function bulkMoveEnrollments() {
           <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(m.studentName || '—')}</span>
             <span class="block text-xs text-slate-400 font-mono">${esc(m.studentCode || '')}${m.studentPhone ? ' · ' + esc(m.studentPhone) : ''}</span></td>
           <td class="px-4 py-3">${esc(m.courseName || '—')}<span class="block text-xs text-slate-400">${esc([m.moduleName, m.intakeName, m.primarySectionLabel || m.classTimeLabel].filter(Boolean).join(' · '))}</span></td>
-          <td class="px-4 py-3 font-semibold ${num(m.currentStageDue ?? m.currentMonthOutstanding) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${m.currentStageLabel ? `<span class="block text-xs font-semibold text-slate-500">${esc(m.currentStageLabel)}</span>` : ''}${money(m.currentStageDue ?? m.currentMonthOutstanding)}</td>
+          <td class="px-4 py-3 font-semibold ${num(m.currentStageDue) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${m.currentStageLabel ? `<span class="block text-xs font-semibold text-slate-500">${esc(m.currentStageLabel)}</span>` : ''}${money(m.currentStageDue)}</td>
           <td class="px-4 py-3">${missingChips(m.missingMonths)}</td></tr>`).join(''))
       : '<p class="text-sm text-slate-500">Move completed.</p>'}`,
       btn('Close', 'closeModal()', 'green')), true);
@@ -2921,8 +2927,7 @@ function openEnrollmentForm(preset = {}) {
       primarySectionId: timeSlotId ? null : (existing?.primarySectionId ?? null),
       scheduleType: fd.get('scheduleType'), status: existing?.status || 'Active',
       startDate, expectedEndDate: existing?.expectedEndDate || startDate,
-      tuitionFee: existing ? num(existing.tuitionFee) : num(chosenCourse?.defaultFee ?? 0),
-      certificateFee: 0, // certificate is a fee-structure stage (Diploma Certificate Fee)
+      // No tuition/certificate sent: backend derives stage fees.
       discount: num(fd.get('discount'))
     };
     if (existing) {
@@ -3994,7 +3999,7 @@ function renderCourses() {
       </div>
       <p class="text-sm mt-2" style="color:var(--text-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(c.description || '')}</p>
       <p class="text-sm mt-3 flex flex-wrap gap-4" style="color:var(--text-2)">
-        <span><i class="fa-solid fa-dollar-sign"></i> ${isDiplomaCourse(c.name) ? '$15.00 / stage' : money(c.defaultFee)}</span>
+        <span><i class="fa-solid fa-dollar-sign"></i> ${esc(courseFeeLabel(c))}</span>
         <span><i class="fa-solid fa-calendar"></i> ${esc(c.defaultScheduleType || '')}</span>
         <span><i class="fa-solid fa-file-check"></i> ${c.hasExams ? 'Exams' : 'No exams'}</span>
         ${c.branchName ? `<span><i class="fa-solid fa-building"></i> ${esc(titleCase(c.branchName))}</span>` : ''}
@@ -4102,7 +4107,7 @@ function openCourseForm(courseId = null) {
           onchange: 'refreshCourseCategory(this.form)' }))}
       ${field('Duration *', numberInput('durationMonths', c?.durationMonths ?? 2,
         'required min="1" max="60" step="1"', { suffix: 'months', stepper: true }))}
-      ${field('Default fee *', numberInput('defaultFee', c?.defaultFee ?? 15,
+      ${field('First stage fee *', numberInput('defaultFee', c?.defaultFee ?? 15,
         'required min="0" step="0.01"', { prefix: '$' }))}
       <div class="fk-span-2">${field('Schedule type', optionTiles('defaultScheduleType', [
         { value: 'Normal', label: 'Normal', description: 'Sat–Wed', icon: 'fa-calendar-days' },
@@ -4165,8 +4170,7 @@ function renderIntakes() {
     </div>
     ${rows.length ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
       ${rows.map(i => {
-        const expected = num(i.totalFeesExpected), collected = num(i.totalFeesCollected);
-        const pct = expected > 0 ? Math.min(100, Math.round(collected / expected * 100)) : 0;
+        const collected = num(i.totalFeesCollected), dueNow = num(i.dueNowAmount);
         return `<section class="card" style="display:flex;flex-direction:column">
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0"><h3 class="font-semibold" style="font-size:16px;line-height:24px">${esc(titleCase(i.name))}</h3>
@@ -4181,8 +4185,7 @@ function renderIntakes() {
         <p class="text-sm mt-3" style="color:var(--text-2)">
           ${plural(num(i.totalStudentsEnrolled), 'student')} · ${num(i.activeStudents)} active · ${plural(num(i.totalSectionsCount), 'section')}</p>
         <p class="text-sm mt-3">Collected <strong style="color:var(--success)">${money(collected)}</strong>
-          of ${money(expected)} · balance <strong>${money(i.remainingBalance)}</strong></p>
-        ${expected > 0 ? `<div class="progress mt-2"><div style="width:${pct}%"></div></div>` : ''}
+          · due now <strong>${money(dueNow)}</strong></p>
         ${i.branchScopedStats ? `<p class="text-xs mt-2" style="color:var(--text-3)">Your branch only — other branches are not counted here.</p>` : ''}
         <div class="flex items-center gap-2" style="margin-top:auto;padding-top:16px">
           ${btn('Enroll student', `openStudentForm(null, {intakeId:${i.id}})`, 'secondary')}
@@ -4274,12 +4277,12 @@ function renderMonthlyResults() {
   if (!box) return;
   const rows = filteredMonthlyLedgers();
   box.innerHTML = rows.length ? tableWrap(
-    ['Student', 'Course / Batch', 'Branch', 'Current Stage', 'Current Stage Due', 'Stages Paid', 'Paid', 'Payment Status', 'Missing Stages', ''],
+    ['Student', 'Course / Batch', 'Branch', 'Current Stage', 'Current Stage Due', 'Stages Paid', 'Paid so far', 'Payment Status', 'Missing Stages', ''],
     rows.map(l => {
       const diploma = isDiplomaCourse(l.courseName);
       const info = stageInfo(l, l.courseId, l.totalPaid);
       const stageLabel = info?.label || l.currentStageLabel || '—';
-      const stageDue = info && info.due !== null ? info.due : l.currentMonthOutstanding;
+      const stageDue = info && info.due !== null ? info.due : l.currentStageDue;
       return `<tr class="hover:bg-slate-50">
       <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(l.studentName || '—')}</span>
         <span class="block text-xs text-slate-400 font-mono">${esc(l.studentCode || '')}${l.studentPhone ? ' · ' + esc(l.studentPhone) : ''}</span></td>
@@ -4288,12 +4291,10 @@ function renderMonthlyResults() {
       <td class="px-4 py-3 font-semibold">${esc(stageLabel)}${/certificate/i.test(stageLabel) ? ' ' + badge('Certificate', 'amber') : ''}</td>
       <td class="px-4 py-3 font-semibold ${num(stageDue) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(stageDue)}</td>
       <td class="px-4 py-3">${info?.totalStages ? `${num(info.paidStages)} / ${num(info.totalStages)}` : '—'}</td>
-      <td class="px-4 py-3 whitespace-nowrap">${diploma
-        ? `<span class="text-emerald-700 font-bold">${money(l.totalPaid)}</span>`
-        : `${money(l.totalExpected)} / <span class="text-emerald-700 font-bold">${money(l.totalPaid)}</span> / <span class="font-semibold ${num(l.remainingBalance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(l.remainingBalance)}</span>`}</td>
+      <td class="px-4 py-3 whitespace-nowrap"><span class="text-emerald-700 font-bold">${money(l.totalPaid)}</span></td>
       <td class="px-4 py-3">${statusBadge(l.paymentStatus || '—')}</td>
       <td class="px-4 py-3">${missingChips(l.missingMonths)}</td>
-      <td class="px-4 py-3 text-right">${num(l.remainingBalance) > 0 && l.enrollmentId ? btn('Pay', `openPaymentForm({enrollmentId:${num(l.enrollmentId)}})`, 'green') : ''}</td>
+      <td class="px-4 py-3 text-right">${!l.allStagesPaid && l.enrollmentId ? btn('Pay', `openPaymentForm({enrollmentId:${num(l.enrollmentId)}})`, 'green') : ''}</td>
     </tr>`;
     }).join(''))
     : emptyState('fa-wallet', 'No payment records match', 'Clear a filter or choose another month.');
@@ -4316,11 +4317,11 @@ function renderPayments() {
   const collectedMonth = state.payments
     .filter(p => !p.isVoided && String(p.paymentDate || '').startsWith(thisMonth))
     .reduce((sum, p) => sum + num(p.amount), 0);
-  const outstanding = (state.enrollments || [])
+  const dueNowTotal = (state.enrollments || [])
     .filter(e => ['Active', 'Suspended'].includes(e.status))
-    .reduce((sum, e) => sum + Math.max(0, num(e.remainingBalance)), 0);
+    .reduce((sum, e) => sum + Math.max(0, num(e.dueNowAmount)), 0);
   const voided = state.payments.filter(p => p.isVoided).length;
-  const summary = [['Collected this month', money(collectedMonth)], ['Outstanding', money(outstanding)],
+  const summary = [['Collected this month', money(collectedMonth)], ['Due now', money(dueNowTotal)],
     ['Payments', num(state.payments.length)], ['Voided', voided]];
   const tabs = `<div class="tabs-row"><span class="tabs" role="tablist" aria-label="Payments views">
     ${[['ledger', 'Ledger'], ['monthly', 'Monthly tracking']].map(([tab, label]) =>
@@ -4369,7 +4370,7 @@ function renderPayments() {
       { label: 'From', value: ui.paymentFrom ? fmtDate(ui.paymentFrom) : '', clear: "ui.paymentFrom='';renderCurrentView()" },
       { label: 'To', value: ui.paymentTo ? fmtDate(ui.paymentTo) : '', clear: "ui.paymentTo='';renderCurrentView()" }
     ])}
-    ${rows.length ? tableWrap(['Receipt', 'Student', 'Course / Intake', 'Fee month', 'Branch', 'Date', 'Method', 'Amount', 'Balance after', ''],
+    ${rows.length ? tableWrap(['Receipt', 'Student', 'Course / Intake', 'Fee month', 'Branch', 'Date', 'Method', 'Amount', ''],
       rows.map(p => `<tr class="${p.isVoided ? 'opacity-60' : ''}">
         <td class="mono nowrap font-semibold">${esc(p.receiptNumber)}${p.isVoided ? ' ' + statusBadge('Voided') : ''}</td>
         <td class="nowrap"><span class="font-semibold">${esc(titleCase(p.studentName))}</span>
@@ -4380,7 +4381,6 @@ function renderPayments() {
         <td class="nowrap">${fmtDate(p.paymentDate)}<span class="block text-xs" style="color:var(--text-3)">by ${esc(p.recordedBy || '')}</span></td>
         <td class="nowrap">${esc(p.paymentMethod)}</td>
         <td class="num font-semibold ${p.isVoided ? 'line-through' : ''}" ${p.isVoided ? '' : 'style="color:var(--success)"'}>${money(p.amount)}</td>
-        <td class="num">${money(p.remainingBalance)}</td>
         <td class="num nowrap">${btn('Receipt', `showReceiptModal('${esc(p.receiptNumber)}')`, 'secondary')}
           ${rowMenu([isAdmin() && !p.isVoided
             ? { label: 'Void payment', icon: 'fa-ban', danger: true, onclick: `voidPayment(${p.id})` } : null])}</td></tr>`).join(''))
@@ -4389,8 +4389,9 @@ function renderPayments() {
 }
 
 function payableEnrollments() {
+  // Anyone with an unpaid stage can pay (due now or a future stage).
   return state.enrollments.filter(e =>
-    num(e.remainingBalance) > 0 && ['Active', 'Suspended', 'Completed'].includes(e.status));
+    !e.allStagesPaid && ['Active', 'Suspended', 'Completed'].includes(e.status));
 }
 function openPaymentForm(preset = {}) {
   let options = payableEnrollments();
@@ -4403,7 +4404,7 @@ function openPaymentForm(preset = {}) {
     (preset.studentId && options.length === 1 ? options[0] : null);
   if (!options.length) {
     openModal(modalShell('Record Payment',
-      '<p class="text-sm text-slate-600">There is no student with an outstanding balance to pay. Enroll a student first, or check that fees are not already settled.</p>',
+      '<p class="text-sm text-slate-600">There is no student with an unpaid stage to pay. Enroll a student first, or check that every stage is already paid.</p>',
       btn('Close', 'closeModal()')));
     return;
   }
@@ -4428,11 +4429,8 @@ function openPaymentForm(preset = {}) {
   form.addEventListener('submit', event => submitForm(event, async fd => {
     const enrollment = state.enrollments.find(e => e.id === num(fd.get('enrollmentId')));
     const amount = num(fd.get('amount'));
-    if (amount > num(enrollment.remainingBalance)) {
-      throw new Error(isDiplomaCourse(enrollment.courseName)
-        ? 'Amount is more than the total still to pay for this student.'
-        : `Amount is more than the remaining balance of ${money(enrollment.remainingBalance)}.`);
-    }
+    // No client-side grand-total cap: the server rejects payments
+    // above the unpaid stage schedule without printing that total.
     const result = await apiJson('/api/payments', 'POST', {
       studentId: enrollment.studentId, enrollmentId: enrollment.id, amount,
       paymentMethod: fd.get('paymentMethod'), notes: fd.get('notes').trim(),
@@ -4460,22 +4458,23 @@ function refreshPaymentBalance(form) {
   const ledger = (state.monthlyLedgers || []).find(l => num(l.enrollmentId) === num(enrollment.id));
   const info = stageInfo(ledger || enrollment, enrollment.courseId, enrollment.totalPaid) ||
     stageInfo(enrollment, enrollment.courseId, enrollment.totalPaid);
-  const due = info && info.due !== null ? num(info.due)
-    : ledger ? num(ledger.currentMonthOutstanding) : num(enrollment.remainingBalance);
+  const dueNow = num(ledger?.dueNowAmount ?? enrollment.dueNowAmount);
+  const due = dueNow > 0 ? dueNow
+    : (info && info.due !== null ? num(info.due) : num(enrollment.currentStageDue));
   const stageLine = info && (info.label || info.due !== null)
-    ? `<span class="block mt-2">Current stage <strong>${esc(info.label || '—')}</strong> · amount due <strong style="color:var(--danger)">${money(due)}</strong></span>`
-    : (ledger ? `<span class="block mt-2">Current month outstanding <strong style="color:var(--danger)">${money(ledger.currentMonthOutstanding)}</strong></span>` : '');
+    ? `<span class="block mt-2">Current stage <strong>${esc(info.label || '—')}</strong> · ${dueNow > 0
+        ? `due now <strong style="color:var(--danger)">${money(dueNow)}</strong>`
+        : '<strong style="color:var(--success)">up to date</strong>'}</span>`
+    : '';
   const progress = info?.totalStages
     ? `<span class="block mt-3"><span class="progress block"><span style="display:block;height:100%;width:${Math.min(100, Math.round(num(info.paidStages) / num(info.totalStages) * 100))}%;background:var(--brand)"></span></span>
        <span class="block text-xs mt-1" style="color:var(--text-2)">${num(info.paidStages)} of ${num(info.totalStages)} stages paid</span></span>`
     : '';
-  box.innerHTML = `<span class="block text-sm">Paid so far <strong style="color:var(--success)">${money(enrollment.totalPaid)}</strong>` +
-    (isDiplomaCourse(enrollment.courseName) ? '' :
-      ` · Expected <strong>${money(enrollment.totalExpectedAmount)}</strong> · Remaining <strong style="color:var(--danger)">${money(enrollment.remainingBalance)}</strong>`) +
-    `</span>` + stageLine + progress +
+  box.innerHTML = `<span class="block text-sm">Paid so far <strong style="color:var(--success)">${money(enrollment.totalPaid)}</strong></span>`
+    + stageLine + progress +
     `${ledger && (ledger.missingMonths || []).length ? `<span class="flex flex-wrap items-center gap-2 mt-2"><span class="text-xs font-bold" style="color:var(--danger)">Missing:</span>${missingChips(ledger.missingMonths)}</span>` : ''}`;
   const amount = form.querySelector('[name="amount"]');
-  amount.max = enrollment.remainingBalance;
+  amount.removeAttribute('max');
   if (quickFill) {
     quickFill.innerHTML = due > 0
       ? `<button type="button" class="fk-quick-chip" onclick="fkFillAmount(this, ${due})">Pay due ${money(due)}</button>`
@@ -4494,7 +4493,7 @@ async function voidPayment(paymentId) {
   if (!reason) return;
   try {
     await apiJson(`/api/payments/${paymentId}/void`, 'POST', { reason });
-    showToast('Payment voided. Balances updated.', 'success');
+    showToast('Payment voided. Due stages updated.', 'success');
     await reload(['payments', 'enrollments', 'students', 'dashboard', 'intakes']);
     renderCurrentView();
   } catch (err) { showToast(err.message, 'error'); }
@@ -4517,9 +4516,10 @@ async function showReceiptModal(receiptNumber) {
   set('rcpt-course', r.courseName);
   set('rcpt-intake', r.intakeName);
   set('rcpt-method', r.paymentMethod + (r.isVoided ? ' (VOIDED)' : ''));
-  set('rcpt-prev-bal', money(r.previousBalance));
+  set('rcpt-paid-so-far', money(r.paidSoFar ?? r.totalPaid));
   set('rcpt-amount', money(r.amount ?? r.amountPaid));
-  set('rcpt-rem-bal', money(r.remainingBalance));
+  set('rcpt-due-now', r.dueNowAmount === null || r.dueNowAmount === undefined
+    ? '—' : (num(r.dueNowAmount) > 0 ? money(r.dueNowAmount) : 'Up to date'));
   set('rcpt-recorded-by', r.recordedBy);
   const modal = document.getElementById('receipt-modal');
   modal.classList.remove('hidden');
@@ -4543,9 +4543,11 @@ function printReceipt() {
         ${[['Receipt Number', r.receiptNumber], ['Payment Date', fmtDateTime(r.paymentDate)],
            ['Student ID', r.studentCode || r.studentId], ['Student Name', r.studentName],
            ['Program / Course', r.courseName], ['Intake Cohort', r.intakeName],
-           ['Payment Method', r.paymentMethod], ['Previous Balance', money(r.previousBalance)],
+           ['Payment Method', r.paymentMethod], ['Paid So Far', money(r.paidSoFar ?? r.totalPaid)],
            ['AMOUNT PAID', money(r.amount ?? r.amountPaid)],
-           ['Remaining Balance', money(r.remainingBalance)], ['Recorded By', r.recordedBy]]
+           ['Due Now', r.dueNowAmount === null || r.dueNowAmount === undefined ? '—'
+             : (num(r.dueNowAmount) > 0 ? money(r.dueNowAmount) : 'Up to date')],
+           ['Recorded By', r.recordedBy]]
           .map(([label, value]) => `<tr><td style="padding:6px 0;border-bottom:1px dashed #ccc">${esc(label)}</td>
             <td style="padding:6px 0;border-bottom:1px dashed #ccc;text-align:right"><strong>${esc(value ?? '—')}</strong></td></tr>`).join('')}
       </table>
@@ -4736,15 +4738,15 @@ function renderCertificates() {
         </div>
       </section>`).join('')}</div>`
     : emptyState('fa-award', 'No certificates found',
-        'Certificates can be issued when a student has Completed their course, fees are settled and exams are passed.',
+        'Certificates can be issued when a student has Completed their course, all stages are paid and exams are passed.',
         isAdmin() ? `<div class="mt-4">${primaryBtn('Issue certificate', 'openCertificateForm()', 'fa-award')}</div>` : '')}`;
 }
 
 function openCertificateForm() {
-  const eligible = state.enrollments.filter(e => e.status === 'Completed' && num(e.remainingBalance) <= 0);
+  const eligible = state.enrollments.filter(e => e.status === 'Completed' && e.allStagesPaid);
   if (!eligible.length) {
     openModal(modalShell('Issue Certificate',
-      '<p class="text-sm text-slate-600">No student is ready for a certificate yet. Their course must be <strong>Completed</strong> with <strong>zero balance</strong> (and passed exams for exam courses).</p>',
+      '<p class="text-sm text-slate-600">No student is ready for a certificate yet. Their course must be <strong>Completed</strong> with <strong>all stages paid</strong> (and passed exams for exam courses).</p>',
       btn('Close', 'closeModal()')));
     return;
   }
@@ -4753,7 +4755,7 @@ function openCertificateForm() {
       ${field('Student *', comboInput('enrollmentId',
         enrollmentComboOptions(eligible), '',
         { placeholder: 'Select student', required: true, forceCombo: true }),
-        'Completed course, fees settled. Classification is calculated from exam results and the ledger.')}
+        'Completed course, all stages paid. Classification is calculated from exam results.')}
       ${field('Notes', textareaInput('notes', '', 'maxlength="2000"'))}
       ${formButtons('Issue Certificate')}
     </form>`));
@@ -5027,7 +5029,7 @@ async function deleteTimeSlot(slotId) {
 function renderReports() {
   const tabs = [
     ['revenue-course', 'Revenue by Course'], ['revenue-intake', 'Revenue by Intake'],
-    ['balances', 'Student Balances'], ['exams', 'Exam Performance'],
+    ['balances', 'Due Now by Student'], ['exams', 'Exam Performance'],
     ['rooms', 'Room Utilization'], ['instructors', 'Instructor Schedules']
   ];
   const header = pageHeader('Reports & Analytics', 'Live figures from students, payments, exams and schedules',
@@ -5043,29 +5045,29 @@ function renderReports() {
   const r = state.reports;
   let body = '';
   if (ui.reportTab === 'revenue-course') {
-    body = (r.revenueByCourse || []).length ? tableWrap(['Course', 'Category', 'Students', 'Expected', 'Collected', 'Outstanding'],
+    body = (r.revenueByCourse || []).length ? tableWrap(['Course', 'Category', 'Students', 'Collected', 'Due now'],
       r.revenueByCourse.map(c => `<tr><td class="px-4 py-3 font-bold">${esc(c.name)}</td>
         <td class="px-4 py-3">${esc(c.category)}</td><td class="px-4 py-3">${num(c.enrollmentsCount)}</td>
-        <td class="px-4 py-3">${money(c.totalExpected)}</td>
         <td class="px-4 py-3 font-bold text-emerald-700">${money(c.totalCollected)}</td>
-        <td class="px-4 py-3 font-bold">${money(c.outstanding)}</td></tr>`).join(''))
+        <td class="px-4 py-3 font-bold">${money(c.dueNowAmount)}</td></tr>`).join(''))
       : emptyState('fa-chart-column', 'No course revenue yet', 'Enroll students to see revenue here.');
   } else if (ui.reportTab === 'revenue-intake') {
-    body = (r.revenueByIntake || []).length ? tableWrap(['Intake', 'Students', 'Expected', 'Collected', 'Outstanding'],
+    body = (r.revenueByIntake || []).length ? tableWrap(['Intake', 'Students', 'Collected', 'Due now'],
       r.revenueByIntake.map(i => `<tr><td class="px-4 py-3 font-bold">${esc(i.name)}<span class="block text-xs text-slate-400 font-mono font-normal">${esc(i.code)}</span></td>
-        <td class="px-4 py-3">${num(i.studentsCount)}</td><td class="px-4 py-3">${money(i.totalExpected)}</td>
+        <td class="px-4 py-3">${num(i.studentsCount)}</td>
         <td class="px-4 py-3 font-bold text-emerald-700">${money(i.totalCollected)}</td>
-        <td class="px-4 py-3 font-bold">${money(i.outstanding)}</td></tr>`).join(''))
+        <td class="px-4 py-3 font-bold">${money(i.dueNowAmount)}</td></tr>`).join(''))
       : emptyState('fa-chart-column', 'No intake revenue yet', 'Enroll students to see revenue here.');
   } else if (ui.reportTab === 'balances') {
-    body = (r.studentBalances || []).length ? tableWrap(['Student', 'Course', 'Intake', 'Expected', 'Paid', 'Remaining', 'Status'],
+    body = (r.studentBalances || []).length ? tableWrap(['Student', 'Course', 'Intake', 'Paid so far', 'Due now', 'Stages paid', 'Status'],
       r.studentBalances.map(b => `<tr><td class="px-4 py-3"><span class="font-bold">${esc(b.studentName)}</span>
           <span class="block text-xs text-slate-400 font-mono">${esc(b.studentCode)}</span></td>
         <td class="px-4 py-3">${esc(b.courseName)}</td><td class="px-4 py-3">${esc(b.intakeName)}</td>
-        <td class="px-4 py-3">${money(b.totalExpected)}</td><td class="px-4 py-3">${money(b.totalPaid)}</td>
-        <td class="px-4 py-3 font-semibold text-rose-600">${money(b.remainingBalance)}</td>
+        <td class="px-4 py-3">${money(b.totalPaid)}</td>
+        <td class="px-4 py-3 font-semibold text-rose-600">${money(b.dueNowAmount)}</td>
+        <td class="px-4 py-3">${num(b.paidStages)} / ${num(b.totalStages)}</td>
         <td class="px-4 py-3">${statusBadge(b.status)} ${statusBadge(b.paymentStatus)}</td></tr>`).join(''))
-      : emptyState('fa-scale-balanced', 'No outstanding balances', 'Every student is fully paid.');
+      : emptyState('fa-scale-balanced', 'Nothing due now', 'Every student is up to date on due stages.');
   } else if (ui.reportTab === 'exams') {
     body = (r.examPerformance || []).length ? tableWrap(['Exam', 'Course', 'Candidates', 'Passed', 'Failed', 'Average %', 'Pass Rate'],
       r.examPerformance.map(e => `<tr><td class="px-4 py-3 font-bold">${esc(e.title)}<span class="block text-xs text-slate-400 font-normal">${fmtDate(e.examDate)}</span></td>
@@ -5258,7 +5260,7 @@ function renderSettings() {
           <div class="flex items-start justify-between gap-2">
             <div><p class="font-semibold text-slate-900">${esc(f.name)}</p>
             <p class="text-xs text-slate-400">${esc(f.courseName || '')}${f.intakeName ? ' · ' + esc(f.intakeName) : ''}</p></div>
-            ${badge(money(f.totalAmount ?? (f.items || []).reduce((s, i) => s + num(i.amount), 0)), 'green')}
+            ${badge(plural((f.items || []).length, 'stage'), 'green')}
           </div>
           <div class="mt-3 space-y-1.5 text-sm">
             ${(f.items || []).map(item => {

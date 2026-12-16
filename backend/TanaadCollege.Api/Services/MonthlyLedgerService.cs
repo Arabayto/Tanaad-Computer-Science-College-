@@ -39,11 +39,20 @@ namespace TanaadCollege.Api.Services
         public string IntakeName { get; set; } = string.Empty;
         public int? BranchId { get; set; }
         public string? BranchName { get; set; }
-        public decimal TotalExpected { get; set; }
+        // Paid so far: a fact of payments received, never progress
+        // toward a grand total (there is no grand-total field here).
         public decimal TotalPaid { get; set; }
-        public decimal RemainingBalance { get; set; }
+        public decimal PaidSoFar { get; set; }
+        // Money owed NOW: unpaid stages/months already due (missing
+        // months). Future stages are never counted here.
+        public decimal DueNowAmount { get; set; }
+        public decimal MissingMonthsDue { get; set; }
+        public bool UpToDate { get; set; }
+        public bool AllStagesPaid { get; set; }
+        public int UnpaidStagesCount { get; set; }
+        // Due-to-date status: Paid = nothing due is unpaid (future
+        // stages may still be ahead), Partial/Unpaid = due stages owe.
         public string PaymentStatus { get; set; } = "Unpaid"; // Paid | Partial | Unpaid
-        public decimal CurrentMonthOutstanding { get; set; }
         // Stage view of the same schedule: the first due/unpaid stage
         // (or the next upcoming stage when nothing is due yet), its
         // outstanding balance, and paid/total stage counts. Label is
@@ -68,7 +77,8 @@ namespace TanaadCollege.Api.Services
     /// course fee structure (an intake-specific structure wins over the
     /// generic one) grouped by due month, labelled with the fee item
     /// names (component / certificate stage), and adjusted so it sums
-    /// to the enrollment's TotalExpectedAmount. The whole adjustment
+    /// to the enrollment's internal TotalExpectedAmount (stage math
+    /// only; never returned in a DTO or displayed). The whole adjustment
     /// difference lands on the certificate stage (or the last stage
     /// when there is no certificate item), so fixed stages such as the
     /// Diploma $15 components are never distorted; only a discount
@@ -182,7 +192,10 @@ namespace TanaadCollege.Api.Services
                                    m.Balance > 0m && (m.Status == "Missing" || m.Status == "Partial"))
                                ?? months.FirstOrDefault(m => m.Balance > 0m);
 
-            decimal remaining = Math.Max(0m, Money(totalExpected - totalPaid));
+            var missing = months
+                .Where(m => m.Balance > 0m && (m.Status == "Missing" || m.Status == "Partial"))
+                .ToList();
+            decimal dueNow = Money(missing.Sum(m => m.Balance));
             int? branchId = enrollment.BranchId ?? enrollment.Student?.BranchId;
 
             return new MonthlyLedgerDto
@@ -200,22 +213,20 @@ namespace TanaadCollege.Api.Services
                 BranchName = branchId.HasValue && branchNames.TryGetValue(branchId.Value, out var name)
                     ? name
                     : null,
-                TotalExpected = totalExpected,
                 TotalPaid = totalPaid,
-                RemainingBalance = remaining,
-                PaymentStatus = remaining <= 0m ? "Paid" : totalPaid > 0m ? "Partial" : "Unpaid",
-                CurrentMonthOutstanding = months
-                    .Where(m => m.IsCurrentMonth)
-                    .Select(m => m.Balance)
-                    .FirstOrDefault(),
+                PaidSoFar = totalPaid,
+                DueNowAmount = dueNow,
+                MissingMonthsDue = dueNow,
+                UpToDate = dueNow <= 0m,
+                AllStagesPaid = months.All(m => m.Balance <= 0m),
+                UnpaidStagesCount = months.Count(m => m.Balance > 0m),
+                PaymentStatus = dueNow <= 0m ? "Paid" : totalPaid > 0m ? "Partial" : "Unpaid",
                 CurrentStageLabel = currentStage?.Label ?? string.Empty,
                 CurrentStageDue = currentStage?.Balance ?? 0m,
                 CurrentStageSequence = currentStage?.Sequence,
                 PaidStages = months.Count(m => m.Balance <= 0m),
                 TotalStages = months.Count,
-                MissingMonths = months
-                    .Where(m => m.Balance > 0m && (m.Status == "Missing" || m.Status == "Partial"))
-                    .ToList(),
+                MissingMonths = missing,
                 Months = months
             };
         }

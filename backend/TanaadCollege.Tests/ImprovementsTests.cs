@@ -133,7 +133,9 @@ namespace TanaadCollege.Tests
             Assert.Equal("Paid", ledger.Months[0].Status);
             Assert.Equal(7m, ledger.Months[1].Balance);
             Assert.Contains(ledger.MissingMonths, m => m.Sequence == 2 && m.Balance == 7m);
-            Assert.Equal(32m, ledger.RemainingBalance);
+            // Due now: Month 2 missing $7 + Month 3 current $25.
+            Assert.Equal(32m, ledger.DueNowAmount);
+            Assert.Equal(32m, ledger.MissingMonthsDue);
             Assert.Equal("Partial", ledger.PaymentStatus);
             Assert.Equal(student.Phone, ledger.StudentPhone);
         }
@@ -161,7 +163,8 @@ namespace TanaadCollege.Tests
             Assert.Equal(target.Id, moved.IntakeId);
             Assert.Equal(1, await _db.Payments.CountAsync(p => p.EnrollmentId == enrollment.Id && !p.IsVoided));
             var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
-            Assert.Equal(32m, ledger!.RemainingBalance);
+            Assert.Equal(0m, ledger!.DueNowAmount); // Month 1 paid, rest upcoming
+            Assert.True(ledger.UpToDate);
         }
 
         [Fact]

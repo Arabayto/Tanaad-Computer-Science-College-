@@ -527,12 +527,14 @@ namespace TanaadCollege.Api.Controllers
             decimal totalPaid = await _db.Payments
                 .Where(p => p.EnrollmentId == enrollment.Id && !p.IsVoided)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
-            decimal remaining = enrollment.TotalExpectedAmount - totalPaid;
-            if (remaining > 0)
+            // Internal all-stages-paid check only; no grand total or
+            // remaining-balance figure is ever printed.
+            decimal unpaidStages = enrollment.TotalExpectedAmount - totalPaid;
+            if (unpaidStages > 0)
                 return BadRequest(new
                 {
-                    message = $"Cannot issue a certificate while a balance of ${remaining:0.00} is still outstanding " +
-                              $"(expected ${enrollment.TotalExpectedAmount:0.00}, paid ${totalPaid:0.00}). Settle the balance first."
+                    message = "Cannot issue a certificate while unpaid stages remain. " +
+                              "Settle the unpaid stages first."
                 });
 
             var existing = await _db.Certificates

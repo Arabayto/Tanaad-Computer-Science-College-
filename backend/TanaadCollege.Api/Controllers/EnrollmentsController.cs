@@ -105,7 +105,7 @@ namespace TanaadCollege.Api.Controllers
             public decimal Tuition { get; set; }
             public decimal Discount { get; set; }
             public decimal CertificateFee { get; set; }
-            public decimal TotalExpected { get; set; }
+            public decimal InternalStageTotal { get; set; } // internal stage math only
         }
 
         private FeeValidation ValidateFees(decimal tuition, decimal discount, decimal certificateFee)
@@ -127,12 +127,12 @@ namespace TanaadCollege.Api.Controllers
             {
                 result.Error = BadRequest(new
                 {
-                    message = $"Discount ({result.Discount:0.00}) cannot exceed tuition plus certificate fee ({result.Tuition + result.CertificateFee:0.00})."
+                    message = "Discount cannot exceed the stage fees for this course."
                 });
                 return result;
             }
 
-            result.TotalExpected = Money(result.Tuition + result.CertificateFee - result.Discount);
+            result.InternalStageTotal = Money(result.Tuition + result.CertificateFee - result.Discount);
             return result;
         }
 
@@ -215,44 +215,6 @@ namespace TanaadCollege.Api.Controllers
             }
 
             return null;
-        }
-
-        private static bool IsDiploma(Course course) =>
-            string.Equals(course.Code, "DIP-ICT", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(course.Category?.Code, "DIP", StringComparison.OrdinalIgnoreCase);
-
-        /// <summary>
-        /// Diploma stage fees from the seeded stage schedule: tuition is
-        /// the sum of the non-certificate stages (8 x $15 = $120) and
-        /// the certificate fee is the certificate stage amount ($65
-        /// default, or the admin-edited amount). Falls back to those
-        /// defaults when the structure has not been seeded yet.
-        /// </summary>
-        private async Task<(decimal Tuition, decimal CertificateFee)> DiplomaStageFeesAsync(int courseId)
-        {
-            var structure = await _db.FeeStructures
-                .AsNoTracking()
-                .Include(f => f.Items)
-                .Where(f => f.CourseId == courseId
-                            && f.Name == DbInitializer.DiplomaStageScheduleName)
-                .OrderByDescending(f => !f.IntakeId.HasValue)
-                .ThenByDescending(f => f.Id)
-                .FirstOrDefaultAsync();
-            if (structure == null || structure.Items.Count == 0)
-                return (120m, 65m);
-
-            static bool IsCertificate(FeeStructureItem item) =>
-                item.ItemName.IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0;
-
-            var certificate = structure.Items
-                .Where(IsCertificate)
-                .OrderByDescending(i => string.Equals(
-                    i.ItemName.Trim(), "Certificate Fee", StringComparison.OrdinalIgnoreCase))
-                .ThenBy(i => i.SequenceOrder)
-                .FirstOrDefault();
-            decimal tuition = Money(structure.Items
-                .Where(i => !IsCertificate(i)).Sum(i => i.Amount));
-            return (tuition, certificate != null ? Money(certificate.Amount) : 65m);
         }
 
         /// <summary>
@@ -440,20 +402,14 @@ namespace TanaadCollege.Api.Controllers
                 .Include(e => e.Payments);
         }
 
-        private static object BuildEnrollmentDto(Enrollment e)
+        private static object BuildEnrollmentDto(Enrollment e, MonthlyLedgerDto? ledger = null)
         {
-            // Voided payments never count toward money totals.
+            // Voided payments never count. Money shown is stage truth:
+            // paid so far, due now (unpaid already-due stages), current
+            // stage and stage counts. No grand total leaves the API.
             var totalPaid = Money(e.Payments.Where(p => !p.IsVoided).Sum(p => p.Amount));
-            var totalExpected = Money(e.TotalExpectedAmount);
-            var remaining = Math.Max(0m, Money(totalExpected - totalPaid));
-
-            string paymentStatus;
-            if (totalExpected <= 0 || totalPaid >= totalExpected)
-                paymentStatus = "Paid";
-            else if (totalPaid > 0)
-                paymentStatus = "Partial";
-            else
-                paymentStatus = "Unpaid";
+            string paymentStatus = ledger?.PaymentStatus
+                ?? (totalPaid > 0 ? "Partial" : "Unpaid");
 
             return new
             {
@@ -482,12 +438,20 @@ namespace TanaadCollege.Api.Controllers
                 e.ScheduleType,
                 e.StartDate,
                 e.ExpectedEndDate,
-                e.TuitionFee,
                 e.Discount,
-                e.CertificateFee,
-                TotalExpectedAmount = totalExpected,
                 TotalPaid = totalPaid,
-                RemainingBalance = remaining,
+                PaidSoFar = totalPaid,
+                DueNowAmount = ledger?.DueNowAmount ?? 0m,
+                MissingMonthsDue = ledger?.MissingMonthsDue ?? 0m,
+                UpToDate = ledger?.UpToDate ?? true,
+                AllStagesPaid = ledger?.AllStagesPaid ?? false,
+                UnpaidStagesCount = ledger?.UnpaidStagesCount ?? 0,
+                CurrentStageLabel = ledger?.CurrentStageLabel ?? "",
+                CurrentStageDue = ledger?.CurrentStageDue ?? 0m,
+                CurrentStageSequence = ledger?.CurrentStageSequence,
+                PaidStages = ledger?.PaidStages ?? 0,
+                TotalStages = ledger?.TotalStages ?? 0,
+                MissingMonths = ledger?.MissingMonths,
                 PaymentStatus = paymentStatus,
                 e.Status,
                 e.CompletedAt,
@@ -500,7 +464,8 @@ namespace TanaadCollege.Api.Controllers
             var enrollment = await EnrollmentQuery().FirstOrDefaultAsync(e => e.Id == id);
             if (enrollment == null) return null;
             if (scope != null && !scope.CanAccess(EffectiveBranchId(enrollment))) return null;
-            return BuildEnrollmentDto(enrollment);
+            var ledger = await _monthlyLedger.BuildAsync(id);
+            return BuildEnrollmentDto(enrollment, ledger);
         }
 
         // ------------------------------------------------------------------
@@ -553,7 +518,10 @@ namespace TanaadCollege.Api.Controllers
                 .ThenByDescending(e => e.Id)
                 .ToListAsync();
 
-            return Ok(list.Select(BuildEnrollmentDto).ToList());
+            var ledgers = (await _monthlyLedger.BuildManyAsync(list.Select(e => e.Id).ToList()))
+                .ToDictionary(l => l.EnrollmentId);
+            return Ok(list.Select(e => BuildEnrollmentDto(e,
+                ledgers.TryGetValue(e.Id, out var ledger) ? ledger : null)).ToList());
         }
 
         [HttpGet("{id:int}")]
@@ -691,19 +659,13 @@ namespace TanaadCollege.Api.Controllers
             if (scheduleType == null)
                 return BadRequest(new { message = scheduleError ?? "Schedule type must be Normal or Weekend." });
 
-            // Fees. Diploma in ICT: tuition defaults to the sum of the
-            // non-certificate stages ($120) and the certificate fee to
-            // the certificate stage amount ($65 default) unless
-            // explicitly supplied. Other courses keep the previous
-            // defaults (course DefaultFee, certificate 0).
-            decimal tuition = request.TuitionFee ?? course.DefaultFee;
-            decimal certificateFee = request.CertificateFee ?? 0m;
-            if (IsDiploma(course) && (!request.TuitionFee.HasValue || !request.CertificateFee.HasValue))
-            {
-                var stageFees = await DiplomaStageFeesAsync(course.Id);
-                if (!request.TuitionFee.HasValue) tuition = stageFees.Tuition;
-                if (!request.CertificateFee.HasValue) certificateFee = stageFees.CertificateFee;
-            }
+            // Fees are derived server-side from the stage schedule.
+            // Any tuition/certificate values a client sends are ignored:
+            // Register used to send the first stage ($15 Diploma) as
+            // tuition, storing a one-stage total that disagreed with
+            // bulk import. Discount is the only client money input.
+            var (tuition, certificateFee) = await StageFeeSchedule.ResolveAsync(
+                _db, course, request.IntakeId);
             var fees = ValidateFees(tuition, request.Discount, certificateFee);
             if (fees.Error != null) return fees.Error;
 
@@ -735,7 +697,7 @@ namespace TanaadCollege.Api.Controllers
                 TuitionFee = fees.Tuition,
                 Discount = fees.Discount,
                 CertificateFee = fees.CertificateFee,
-                TotalExpectedAmount = fees.TotalExpected,
+                TotalExpectedAmount = fees.InternalStageTotal,
                 Status = "Active",
                 CompletedAt = null,
                 CreatedAt = DateTime.UtcNow,
@@ -822,24 +784,24 @@ namespace TanaadCollege.Api.Controllers
                 scheduleType = resolved;
             }
 
-            // Fees: tuition and certificate fee fall back to the current
-            // values when omitted; the new total can never drop below
-            // what has already been paid (voided payments excluded).
-            var fees = ValidateFees(
-                request.TuitionFee ?? enrollment.TuitionFee,
-                request.Discount,
-                request.CertificateFee ?? enrollment.CertificateFee);
+            // Fees re-derive from the stage schedule (client tuition /
+            // certificate values are ignored, so editing study details
+            // also repairs a one-stage stored schedule). The internal
+            // total can never drop below what has already been paid.
+            var (stageTuition, stageCertificate) = await StageFeeSchedule.ResolveAsync(
+                _db, course, enrollment.IntakeId);
+            var fees = ValidateFees(stageTuition, request.Discount, stageCertificate);
             if (fees.Error != null) return fees.Error;
 
             var totalPaid = Money(await _db.Payments
                 .Where(p => p.EnrollmentId == id && !p.IsVoided)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m);
 
-            if (fees.TotalExpected < totalPaid)
+            if (fees.InternalStageTotal < totalPaid)
             {
                 return BadRequest(new
                 {
-                    message = $"Total expected amount ({fees.TotalExpected:0.00}) cannot be less than the amount already paid ({totalPaid:0.00}). Void a payment first if the fees were wrong."
+                    message = "Stage fees cannot be less than the amount already paid. Void a payment first if the fees were wrong."
                 });
             }
 
@@ -899,7 +861,7 @@ namespace TanaadCollege.Api.Controllers
             enrollment.TuitionFee = fees.Tuition;
             enrollment.Discount = fees.Discount;
             enrollment.CertificateFee = fees.CertificateFee;
-            enrollment.TotalExpectedAmount = fees.TotalExpected;
+            enrollment.TotalExpectedAmount = fees.InternalStageTotal;
 
             if (StatusIs(status, "Completed"))
             {

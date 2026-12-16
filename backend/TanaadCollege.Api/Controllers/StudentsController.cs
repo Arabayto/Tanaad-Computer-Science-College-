@@ -104,7 +104,6 @@ namespace TanaadCollege.Api.Controllers
                     OriginalBranchId = s.OriginalBranchId,
                     ActiveEnrollmentsCount = s.Enrollments.Count(e => e.Status == "Active"),
                     TotalEnrollmentsCount = s.Enrollments.Count,
-                    TotalFeesExpected = s.Enrollments.Sum(e => e.TotalExpectedAmount),
                     TotalFeesPaid = s.Enrollments
                         .SelectMany(e => e.Payments)
                         .Where(p => !p.IsVoided)
@@ -224,7 +223,7 @@ namespace TanaadCollege.Api.Controllers
                 .Select(e =>
                 {
                     var totalPaid = e.Payments.Where(p => !p.IsVoided).Sum(p => p.Amount);
-                    var balance = Math.Max(0m, e.TotalExpectedAmount - totalPaid);
+                    ledgers.TryGetValue(e.Id, out var enrollmentLedger);
 
                     var scheduleRows = new List<(ClassSection Section, ClassSchedule Schedule)>();
                     if (e.PrimarySection != null)
@@ -287,13 +286,18 @@ namespace TanaadCollege.Api.Controllers
                         e.StartDate,
                         e.ExpectedEndDate,
                         e.CompletedAt,
-                        e.TuitionFee,
                         e.Discount,
-                        e.CertificateFee,
-                        e.TotalExpectedAmount,
                         TotalPaid = totalPaid,
-                        RemainingBalance = balance,
-                        PaymentStatus = PaymentStatus(e.TotalExpectedAmount, totalPaid),
+                        PaidSoFar = totalPaid,
+                        DueNowAmount = enrollmentLedger?.DueNowAmount ?? 0m,
+                        MissingMonthsDue = enrollmentLedger?.MissingMonthsDue ?? 0m,
+                        UpToDate = enrollmentLedger?.UpToDate ?? true,
+                        AllStagesPaid = enrollmentLedger?.AllStagesPaid ?? false,
+                        CurrentStageLabel = enrollmentLedger?.CurrentStageLabel ?? "",
+                        CurrentStageDue = enrollmentLedger?.CurrentStageDue ?? 0m,
+                        PaidStages = enrollmentLedger?.PaidStages ?? 0,
+                        TotalStages = enrollmentLedger?.TotalStages ?? 0,
+                        PaymentStatus = enrollmentLedger?.PaymentStatus ?? "Unpaid",
                         e.Status,
                         BranchId = e.BranchId ?? student.BranchId,
                         BranchName = BranchNameOf(e.BranchId ?? student.BranchId),
@@ -369,14 +373,13 @@ namespace TanaadCollege.Api.Controllers
                 })
                 .ToList();
 
-            var grandTotalExpected = student.Enrollments.Sum(e => e.TotalExpectedAmount);
-            var grandTotalPaid = student.Enrollments
+            var totalPaidSoFar = student.Enrollments
                 .SelectMany(e => e.Payments)
                 .Where(p => !p.IsVoided)
                 .Sum(p => p.Amount);
-            var grandRemainingBalance = Math.Max(0m, grandTotalExpected - grandTotalPaid);
-
-            var profilePaymentStatus = PaymentStatus(grandTotalExpected, grandTotalPaid);
+            var dueNowTotal = ledgers.Values.Sum(l => l.DueNowAmount);
+            var profilePaymentStatus = dueNowTotal <= 0m ? "Paid"
+                : totalPaidSoFar > 0m ? "Partial" : "Unpaid";
             return Ok(new
             {
                 BranchId = student.BranchId,
@@ -404,9 +407,11 @@ namespace TanaadCollege.Api.Controllers
                 },
                 FinancialSummary = new
                 {
-                    TotalExpected = grandTotalExpected,
-                    TotalPaid = grandTotalPaid,
-                    RemainingBalance = grandRemainingBalance,
+                    TotalPaid = totalPaidSoFar,
+                    PaidSoFar = totalPaidSoFar,
+                    DueNowAmount = dueNowTotal,
+                    MissingMonthsDue = dueNowTotal,
+                    UpToDate = dueNowTotal <= 0m,
                     Status = profilePaymentStatus,
                     PaymentStatus = profilePaymentStatus
                 },
@@ -665,15 +670,11 @@ namespace TanaadCollege.Api.Controllers
             if (!timeSlot.IsActive)
                 return BadRequest(new { message = $"Class time '{timeSlot.Name}' is inactive and cannot take enrollments." });
 
-            // Fees exactly as enrollment creation: Diploma in ICT tuition
-            // is the sum of the $15 component stages and the certificate
-            // fee is the certificate stage ($65 default); other courses
-            // use the course default fee (Basic $42) with no certificate.
-            decimal tuition, certificateFee;
-            if (IsDiplomaCourse(course))
-                (tuition, certificateFee) = await DiplomaStageFeesAsync(course.Id);
-            else
-                (tuition, certificateFee) = (Money(course.DefaultFee), 0m);
+            // Fees exactly as enrollment creation: derived server-side
+            // from the stage schedule (Diploma $15 stages + certificate
+            // stage; Basic $10/$7 months + $25 certificate month).
+            var (tuition, certificateFee) = await StageFeeSchedule.ResolveAsync(
+                _db, course, intake.Id);
 
             var scheduleType = string.Equals(
                 (course.DefaultScheduleType ?? "").Trim(), "Weekend",
@@ -840,10 +841,10 @@ namespace TanaadCollege.Api.Controllers
                     !BulkImportRules.HasAtMostTwoDecimals(row.FirstPayment ?? 0m))
                 { Fail("Amounts must have at most two decimal places."); continue; }
                 if (discount > tuition + certificateFee)
-                { Fail($"Discount ({discount:0.00}) cannot exceed the course fee ({tuition + certificateFee:0.00})."); continue; }
+                { Fail("Discount cannot exceed the stage fees for this course."); continue; }
                 var totalExpected = Money(tuition + certificateFee - discount);
                 if (firstPayment > totalExpected)
-                { Fail($"First payment ({firstPayment:0.00}) exceeds the amount due ({totalExpected:0.00}). Overpayments are not accepted."); continue; }
+                { Fail("First payment is more than the unpaid stages. Overpayments are not accepted."); continue; }
                 var method = BulkImportRules.CanonicalMethod(row.PaymentMethod);
                 if (method == null)
                 { Fail($"Payment method '{(row.PaymentMethod ?? "").Trim()}' is not known. Use Cash, Zaad, E-Dahab, Bank Transfer, Card or Other."); continue; }
@@ -887,7 +888,7 @@ namespace TanaadCollege.Api.Controllers
                     Discount = discount,
                     FirstPayment = firstPayment,
                     Method = method,
-                    TotalExpected = totalExpected,
+                    InternalStageTotal = totalExpected,
                     IdempotencyKey = idempotencyKey,
                     ExistingStudentId = existing?.Id,
                     Section = AssignSection()
@@ -970,7 +971,7 @@ namespace TanaadCollege.Api.Controllers
                         TuitionFee = tuition,
                         Discount = plan.Discount,
                         CertificateFee = certificateFee,
-                        TotalExpectedAmount = plan.TotalExpected,
+                        TotalExpectedAmount = plan.InternalStageTotal,
                         Status = "Active",
                         CompletedAt = null,
                         CreatedAt = now,
@@ -1001,8 +1002,8 @@ namespace TanaadCollege.Api.Controllers
                             PaymentMethod = plan.Method,
                             RecordedBy = recordedBy,
                             Notes = "Bulk upload first payment",
-                            PreviousBalance = plan.TotalExpected,
-                            RemainingBalance = plan.TotalExpected - plan.FirstPayment,
+                            PreviousBalance = plan.InternalStageTotal,
+                            RemainingBalance = plan.InternalStageTotal - plan.FirstPayment,
                             IdempotencyKey = plan.IdempotencyKey,
                             BranchId = branchId,
                             // First fee stage month, as the ledger resolves.
@@ -1073,41 +1074,6 @@ namespace TanaadCollege.Api.Controllers
         private static decimal Money(decimal value) =>
             Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
-        private static bool IsDiplomaCourse(Course course) =>
-            string.Equals(course.Code, "DIP-ICT", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(course.Category?.Code, "DIP", StringComparison.OrdinalIgnoreCase);
-
-        // Diploma stage fees from the seeded stage schedule (mirrors
-        // EnrollmentsController): tuition = non-certificate stages
-        // (8 x $15), certificate = certificate stage ($65 default).
-        private async Task<(decimal Tuition, decimal CertificateFee)>
-            DiplomaStageFeesAsync(int courseId)
-        {
-            var structure = await _db.FeeStructures
-                .AsNoTracking()
-                .Include(f => f.Items)
-                .Where(f => f.CourseId == courseId
-                            && f.Name == DbInitializer.DiplomaStageScheduleName)
-                .OrderByDescending(f => !f.IntakeId.HasValue)
-                .ThenByDescending(f => f.Id)
-                .FirstOrDefaultAsync();
-            if (structure == null || structure.Items.Count == 0)
-                return (120m, 65m);
-
-            static bool IsCertificate(FeeStructureItem item) =>
-                item.ItemName.IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0;
-
-            var certificate = structure.Items
-                .Where(IsCertificate)
-                .OrderByDescending(i => string.Equals(
-                    i.ItemName.Trim(), "Certificate Fee", StringComparison.OrdinalIgnoreCase))
-                .ThenBy(i => i.SequenceOrder)
-                .FirstOrDefault();
-            decimal tuition = Money(structure.Items
-                .Where(i => !IsCertificate(i)).Sum(i => i.Amount));
-            return (tuition, certificate != null ? Money(certificate.Amount) : 65m);
-        }
-
         private async Task<Dictionary<int, int>> ActiveSectionCountsAsync(
             List<int> sectionIds)
         {
@@ -1158,7 +1124,7 @@ namespace TanaadCollege.Api.Controllers
             public decimal Discount { get; set; }
             public decimal FirstPayment { get; set; }
             public string Method { get; set; } = "Cash";
-            public decimal TotalExpected { get; set; }
+            public decimal InternalStageTotal { get; set; } // internal stage math only, never returned
             public string? IdempotencyKey { get; set; }
             public int? ExistingStudentId { get; set; }
             public ClassSection Section { get; set; } = null!;
@@ -1314,7 +1280,6 @@ namespace TanaadCollege.Api.Controllers
                     OriginalBranchId = s.OriginalBranchId,
                     ActiveEnrollmentsCount = s.Enrollments.Count(e => e.Status == "Active"),
                     TotalEnrollmentsCount = s.Enrollments.Count,
-                    TotalFeesExpected = s.Enrollments.Sum(e => e.TotalExpectedAmount),
                     TotalFeesPaid = s.Enrollments
                         .SelectMany(e => e.Payments)
                         .Where(p => !p.IsVoided)
@@ -1426,19 +1391,16 @@ namespace TanaadCollege.Api.Controllers
             return null;
         }
 
-        private static string PaymentStatus(decimal expected, decimal paid)
+        // Due-to-date status: Paid = nothing already due is unpaid.
+        private static string PaymentStatus(decimal dueNow, decimal paidSoFar)
         {
-            if (expected <= 0m)
-                return paid > 0m ? "Paid" : "Unpaid";
-            if (paid >= expected)
-                return "Paid";
-            return paid > 0m ? "Partial" : "Unpaid";
+            if (dueNow <= 0m) return "Paid";
+            return paidSoFar > 0m ? "Partial" : "Unpaid";
         }
 
         private static object MapStudentSummary(
             StudentSummaryRow row, IReadOnlyDictionary<int, string>? branchNames = null)
         {
-            var remaining = Math.Max(0m, row.TotalFeesExpected - row.TotalFeesPaid);
             string? NameOf(int? branchId) =>
                 branchId.HasValue && branchNames != null &&
                 branchNames.TryGetValue(branchId.Value, out var n) ? n : null;
@@ -1456,10 +1418,12 @@ namespace TanaadCollege.Api.Controllers
                 row.CreatedAt,
                 row.ActiveEnrollmentsCount,
                 row.TotalEnrollmentsCount,
-                row.TotalFeesExpected,
                 row.TotalFeesPaid,
-                RemainingBalance = remaining,
-                PaymentStatus = PaymentStatus(row.TotalFeesExpected, row.TotalFeesPaid),
+                PaidSoFar = row.TotalFeesPaid,
+                DueNowAmount = row.DueNowAmount,
+                MissingMonthsDue = row.DueNowAmount,
+                UpToDate = row.DueNowAmount <= 0m,
+                PaymentStatus = PaymentStatus(row.DueNowAmount, row.TotalFeesPaid),
                 LatestCourse = row.LatestCourse ?? "",
                 LatestIntake = row.LatestIntake ?? "",
                 row.PrimarySectionId,
@@ -1498,7 +1462,7 @@ namespace TanaadCollege.Api.Controllers
             public DateTime CreatedAt { get; set; }
             public int ActiveEnrollmentsCount { get; set; }
             public int TotalEnrollmentsCount { get; set; }
-            public decimal TotalFeesExpected { get; set; }
+            public decimal DueNowAmount { get; set; }
             public decimal TotalFeesPaid { get; set; }
             public string? LatestCourse { get; set; }
             public string? LatestIntake { get; set; }
@@ -1541,6 +1505,16 @@ namespace TanaadCollege.Api.Controllers
                 if (!latestByStudent.ContainsKey(enrollment.StudentId))
                     latestByStudent[enrollment.StudentId] = enrollment;
             }
+
+            // Due now per student = unpaid already-due stages across
+            // their enrollments (future stages never counted).
+            var ledgers = await _monthlyLedger.BuildManyAsync(
+                enrollments.Select(e => e.Id).ToList());
+            var dueByStudent = ledgers
+                .GroupBy(l => l.StudentId)
+                .ToDictionary(g => g.Key, g => g.Sum(l => l.DueNowAmount));
+            foreach (var row in rows)
+                row.DueNowAmount = dueByStudent.TryGetValue(row.Id, out var due) ? due : 0m;
 
             foreach (var row in rows)
             {

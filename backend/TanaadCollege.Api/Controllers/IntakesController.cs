@@ -19,11 +19,14 @@ namespace TanaadCollege.Api.Controllers
     {
         private readonly TanaadDbContext _db;
         private readonly IBranchScopeService _branchScope;
+        private readonly IMonthlyLedgerService _monthlyLedger;
 
-        public IntakesController(TanaadDbContext db, IBranchScopeService branchScope)
+        public IntakesController(TanaadDbContext db, IBranchScopeService branchScope,
+            IMonthlyLedgerService monthlyLedger)
         {
             _db = db;
             _branchScope = branchScope;
+            _monthlyLedger = monthlyLedger;
         }
 
         [HttpGet]
@@ -285,7 +288,6 @@ namespace TanaadCollege.Api.Controllers
                         CourseName = e.Course != null ? e.Course.Name : "",
                         PrimarySectionId = e.PrimarySectionId,
                         ScheduleType = e.ScheduleType,
-                        TotalExpectedAmount = e.TotalExpectedAmount,
                         TotalPaid = e.Payments
                             .Where(p => !p.IsVoided)
                             .Sum(p => p.Amount),
@@ -293,9 +295,12 @@ namespace TanaadCollege.Api.Controllers
                     })
                     .ToListAsync();
 
+                var studentLedgers = (await _monthlyLedger.BuildManyAsync(
+                        studentRows.Select(r => r.EnrollmentId).ToList()))
+                    .ToDictionary(l => l.EnrollmentId);
                 students = studentRows.Select(row =>
                 {
-                    var remaining = Math.Max(0m, row.TotalExpectedAmount - row.TotalPaid);
+                    studentLedgers.TryGetValue(row.EnrollmentId, out var ledger);
                     return (object)new
                     {
                         row.EnrollmentId,
@@ -306,11 +311,12 @@ namespace TanaadCollege.Api.Controllers
                         row.CourseName,
                         row.PrimarySectionId,
                         row.ScheduleType,
-                        row.TotalExpectedAmount,
                         row.TotalPaid,
-                        Remaining = remaining,
-                        RemainingBalance = remaining,
-                        PaymentStatus = PaymentStatus(row.TotalExpectedAmount, row.TotalPaid),
+                        PaidSoFar = row.TotalPaid,
+                        DueNowAmount = ledger?.DueNowAmount ?? 0m,
+                        MissingMonthsDue = ledger?.MissingMonthsDue ?? 0m,
+                        UpToDate = ledger?.UpToDate ?? true,
+                        PaymentStatus = ledger?.PaymentStatus ?? "Unpaid",
                         row.Status
                     };
                 }).ToList();
@@ -342,15 +348,22 @@ namespace TanaadCollege.Api.Controllers
             var rows = await query
                 .Select(e => new EnrollmentSummaryRow
                 {
+                    EnrollmentId = e.Id,
                     IntakeId = e.IntakeId,
                     StudentId = e.StudentId,
                     Status = e.Status,
-                    TotalExpectedAmount = e.TotalExpectedAmount,
                     TotalPaid = e.Payments
                         .Where(p => !p.IsVoided)
                         .Sum(p => p.Amount)
                 })
                 .ToListAsync();
+
+            var ledgers = (await _monthlyLedger.BuildManyAsync(
+                    rows.Select(r => r.EnrollmentId).ToList()))
+                .ToDictionary(l => l.EnrollmentId);
+            foreach (var row in rows)
+                row.DueNowAmount = ledgers.TryGetValue(row.EnrollmentId, out var ledger)
+                    ? ledger.DueNowAmount : 0m;
 
             return rows
                 .GroupBy(r => r.IntakeId)
@@ -446,15 +459,6 @@ namespace TanaadCollege.Api.Controllers
                 (request.Notes ?? "").Trim()), null);
         }
 
-        private static string PaymentStatus(decimal expected, decimal paid)
-        {
-            if (expected <= 0m)
-                return paid > 0m ? "Paid" : "Unpaid";
-            if (paid >= expected)
-                return "Paid";
-            return paid > 0m ? "Partial" : "Unpaid";
-        }
-
         private static object MapIntake(
             IntakeRow intake,
             List<EnrollmentSummaryRow> enrollments,
@@ -468,9 +472,10 @@ namespace TanaadCollege.Api.Controllers
             // show 0 to a branch user while another branch has students
             // and payments in it; BranchScopedStats lets the UI say so
             // instead of looking like lost data. Admin sees all branches.
-            var totalExpected = enrollments.Sum(e => e.TotalExpectedAmount);
+            // Collected is a fact; due now is unpaid already-due
+            // stages. No collected-of-total denominator exists.
             var totalCollected = enrollments.Sum(e => e.TotalPaid);
-            var remaining = Math.Max(0m, totalExpected - totalCollected);
+            var dueNow = enrollments.Sum(e => e.DueNowAmount);
             var totalStudentsEnrolled = enrollments
                 .Select(e => e.StudentId)
                 .Distinct()
@@ -500,9 +505,9 @@ namespace TanaadCollege.Api.Controllers
                     TotalStudentsEnrolled = totalStudentsEnrolled,
                     ActiveStudents = activeStudents,
                     TotalSectionsCount = totalSectionsCount,
-                    TotalFeesExpected = totalExpected,
                     TotalFeesCollected = totalCollected,
-                    RemainingBalance = remaining,
+                    DueNowAmount = dueNow,
+                    MissingMonthsDue = dueNow,
                     BranchScopedStats = branchScopedStats
                 };
             }
@@ -524,15 +529,12 @@ namespace TanaadCollege.Api.Controllers
                 TotalStudentsEnrolled = totalStudentsEnrolled,
                 ActiveStudents = activeStudents,
                 TotalSectionsCount = totalSectionsCount,
-                TotalFeesExpected = totalExpected,
                 TotalFeesCollected = totalCollected,
-                RemainingBalance = remaining,
+                DueNowAmount = dueNow,
+                MissingMonthsDue = dueNow,
                 BranchScopedStats = branchScopedStats,
-                // Backwards-compatible aliases used by the previous detail shape.
                 TotalStudents = totalStudentsEnrolled,
-                TotalRevenueExpected = totalExpected,
                 TotalRevenueCollected = totalCollected,
-                OutstandingBalance = remaining,
                 Students = students
             };
         }
@@ -561,11 +563,12 @@ namespace TanaadCollege.Api.Controllers
 
         private sealed class EnrollmentSummaryRow
         {
+            public int EnrollmentId { get; set; }
             public int IntakeId { get; set; }
             public int StudentId { get; set; }
             public string Status { get; set; } = "";
-            public decimal TotalExpectedAmount { get; set; }
             public decimal TotalPaid { get; set; }
+            public decimal DueNowAmount { get; set; }
         }
 
         private sealed class IntakeStudentRow
@@ -578,7 +581,6 @@ namespace TanaadCollege.Api.Controllers
             public string CourseName { get; set; } = "";
             public int? PrimarySectionId { get; set; }
             public string ScheduleType { get; set; } = "";
-            public decimal TotalExpectedAmount { get; set; }
             public decimal TotalPaid { get; set; }
             public string Status { get; set; } = "";
         }

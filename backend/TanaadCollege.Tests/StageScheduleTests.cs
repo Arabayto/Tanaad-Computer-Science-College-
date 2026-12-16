@@ -190,7 +190,8 @@ namespace TanaadCollege.Tests
             Assert.Equal(2, ledger.PaidStages);
             Assert.Equal("Multimedia", ledger.CurrentStageLabel);
             Assert.Equal(15m, ledger.CurrentStageDue);
-            Assert.Equal(155m, ledger.RemainingBalance);
+            Assert.Equal(0m, ledger.DueNowAmount); // future stages are not due
+            Assert.True(ledger.UpToDate);
 
             // Paying the remaining $90 of tuition leaves only the
             // $65 certificate stage.
@@ -199,7 +200,7 @@ namespace TanaadCollege.Tests
             Assert.Equal(8, ledger!.PaidStages);
             Assert.Equal("Certificate Fee", ledger.CurrentStageLabel);
             Assert.Equal(65m, ledger.CurrentStageDue);
-            Assert.Equal(65m, ledger.RemainingBalance);
+            Assert.Equal(0m, ledger.DueNowAmount); // certificate stage not due yet
         }
 
         [Fact]
@@ -372,7 +373,7 @@ namespace TanaadCollege.Tests
                 es => es.EnrollmentId == enrollment.Id
                       && es.ClassSectionId == updated.PrimarySectionId));
             var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
-            Assert.Equal(170m, ledger!.RemainingBalance);
+            Assert.Equal(0m, ledger!.DueNowAmount);
             Assert.Equal(1, ledger.PaidStages);
 
             // Section DTO carries classTimeLabel + clear label.

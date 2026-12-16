@@ -178,9 +178,8 @@ namespace TanaadCollege.Api.DTOs
         public DateTime ExpectedEndDate { get; set; }
         [Range(typeof(decimal), "0", "99999999")] public decimal? TuitionFee { get; set; }
         [Range(typeof(decimal), "0", "99999999")] public decimal Discount { get; set; } = 0;
-        // Null = not supplied: Diploma in ICT defaults to the stage
-        // schedule's certificate amount, other courses to 0. An explicit
-        // 0 is honoured.
+        // Accepted for older clients but IGNORED: stage fees always
+        // derive server-side from the fee structure (2026-12-16).
         [Range(typeof(decimal), "0", "99999999")] public decimal? CertificateFee { get; set; }
         [StringLength(30)] public string Status { get; set; } = "Active";
     }

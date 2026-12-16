@@ -53,15 +53,21 @@ namespace TanaadCollege.Api.Data
             context.SaveChanges();
             ReconcileDiplomaModules(context, courseDiploma);
 
-            var courseBasic = EnsureCourse(context, "Basic Computer Application", "BCA-01", catBasic.Id, 3, 42.00m,
+            // DefaultFee is the first-month fee shown for Basic ($10);
+            // Month 2 is $7 and Month 3 is the $25 certificate month.
+            // The old whole-course default is reconciled to $10 so no
+            // screen displays a total of all months as the fee.
+            var courseBasic = EnsureCourse(context, "Basic Computer Application", "BCA-01", catBasic.Id, 3, 10.00m,
                 true, "Normal", "3-Month Comprehensive Foundations of Computing & Office Applications");
+            if (courseBasic.DefaultFee == 42.00m)
+                courseBasic.DefaultFee = 10.00m;
             context.SaveChanges();
             // Basic cycle: Month 1 ($10) Windows 11 + MS Word, exam each;
             // Month 2 ($7) MS Excel (one exam alone) + MS Access &
             // MS PowerPoint (one combined exam);
             // Month 3 ($25 certificate fee only) MS Publisher & MS Outlook
             // (one exam) and Computer Ethics & Internet Training (one exam,
-            // separate). Total $42.
+            // separate). Paid month by month; no grand total is shown.
             UpsertModule(context, courseBasic.Id, "Windows 11", "OS navigation, file system, settings & security", 1, 1, 1, 1);
             UpsertModule(context, courseBasic.Id, "MS Word", "Professional document authoring, formatting, tables & layout", 1, 2, 1, 1);
             UpsertModule(context, courseBasic.Id, "MS Excel", "Spreadsheets, formulas, functions, data charts & analysis", 1, 3, 2, 2);
@@ -93,6 +99,11 @@ namespace TanaadCollege.Api.Data
             EnsureDiplomaFeeStructure(context, courseDiploma.Id);
             EnsureFeeStructure(context, courseBasic.Id);
             context.SaveChanges();
+            // Repair enrollments stored with only the first stage as
+            // tuition (Register bug): internal stage schedule only,
+            // payments/history untouched. See StageFeeSchedule.
+            foreach (var line in StageFeeSchedule.ReconcileOneStageTotals(context))
+                Console.WriteLine("[StageFees] " + line);
             BackfillBranches(context);
         }
 
@@ -661,7 +672,7 @@ namespace TanaadCollege.Api.Data
 
         private static void EnsureFeeStructure(TanaadDbContext context, int basicCourseId)
         {
-            // Basic total is $42: Month 1 $10 + Month 2 $7 + Month 3
+            // Basic months: Month 1 $10, Month 2 $7, Month 3
             // certificate fee $25 (certificate included, no extra charge).
             const string name = "Basic Computer Standard Monthly Schedule";
             var desired = new[]

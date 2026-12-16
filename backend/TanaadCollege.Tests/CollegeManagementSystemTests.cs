@@ -373,8 +373,8 @@ namespace TanaadCollege.Tests
 
             Assert.NotNull(receipt1);
             Assert.Equal(5.00m, receipt1.AmountPaid);
-            Assert.Equal(52.00m, receipt1.PreviousBalance);
-            Assert.Equal(47.00m, receipt1.RemainingBalance); // 52 - 5 = 47
+            Assert.Equal(5.00m, receipt1.PaidSoFar);
+            Assert.Equal(5.00m, receipt1.DueNowAmount); // Month 1 $10, $5 paid
 
             // Record another $5 payment
             var receipt2 = await _feeService.RecordPaymentAsync(
@@ -386,8 +386,9 @@ namespace TanaadCollege.Tests
                 "Remaining balance for Month 1");
 
             Assert.Equal(5.00m, receipt2.AmountPaid);
-            Assert.Equal(47.00m, receipt2.PreviousBalance);
-            Assert.Equal(42.00m, receipt2.RemainingBalance); // 47 - 5 = 42
+            Assert.Equal(10.00m, receipt2.PaidSoFar);
+            Assert.Equal(0m, receipt2.DueNowAmount); // Month 1 settled, up to date
+            Assert.True(receipt2.UpToDate);
 
             // =========================================================================
             // 22. Print receipts (Official Tanaad College Receipt details)

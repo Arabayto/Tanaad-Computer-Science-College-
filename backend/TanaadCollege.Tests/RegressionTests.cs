@@ -95,8 +95,7 @@ namespace TanaadCollege.Tests
             var fees = new FeeLedgerService(_db);
 
             var first = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 20m, "Cash", "Admin", "", "key-1");
-            Assert.Equal(32m, first.RemainingBalance);
-            Assert.Equal(52m, first.PreviousBalance);
+            Assert.Equal(20m, first.PaidSoFar);
 
             // Same idempotency key replays the original receipt, no double charge.
             var replay = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 20m, "Cash", "Admin", "", "key-1");
@@ -111,15 +110,16 @@ namespace TanaadCollege.Tests
                 fees.RecordPaymentAsync(student.Id, enrollment.Id, 0m, "Cash", "Admin", ""));
 
             var settled = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 32m, "Zaad", "Admin", "");
-            Assert.Equal(0m, settled.RemainingBalance);
+            Assert.Equal(52m, settled.PaidSoFar);
+            Assert.Equal(0m, settled.DueNowAmount);
+            Assert.True(settled.UpToDate);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 fees.RecordPaymentAsync(student.Id, enrollment.Id, 1m, "Cash", "Admin", ""));
 
             var history = await fees.GetStudentPaymentHistoryAsync(student.Id);
             Assert.Equal(2, history.Count);
-            Assert.Equal(52m, history[0].PreviousBalance);
-            Assert.Equal(32m, history[0].RemainingBalance);
-            Assert.Equal(0m, history[1].RemainingBalance);
+            Assert.Equal(20m, history[0].PaidSoFar);
+            Assert.Equal(52m, history[1].PaidSoFar);
         }
 
         [Fact]
@@ -136,7 +136,7 @@ namespace TanaadCollege.Tests
 
             var balance = await fees.GetEnrollmentBalanceAsync(enrollment.Id);
             Assert.Equal(0m, balance.TotalPaid);
-            Assert.Equal(50m, balance.RemainingBalance);
+            Assert.True(balance.DueNowAmount > 0m); // first stage due again after void
             Assert.Equal("Unpaid", balance.PaymentStatus);
         }
 

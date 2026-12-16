@@ -334,7 +334,6 @@ namespace TanaadCollege.Api.Controllers
             f.IntakeId,
             IntakeName = f.Intake?.Name ?? string.Empty,
             f.Name,
-            TotalAmount = f.Items.Sum(i => i.Amount),
             Items = f.Items
                 .OrderBy(i => i.SequenceOrder)
                 .ThenBy(i => i.Id)

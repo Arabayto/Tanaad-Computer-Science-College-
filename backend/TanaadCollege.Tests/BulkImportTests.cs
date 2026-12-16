@@ -173,7 +173,7 @@ namespace TanaadCollege.Tests
         [Fact]
         public async Task CreateIntake_Generates_Batch_Code_And_Aligns_Dates()
         {
-            var controller = new IntakesController(_db, new BranchScopeService(_db))
+            var controller = new IntakesController(_db, new BranchScopeService(_db), new MonthlyLedgerService(_db))
             {
                 ControllerContext = await ContextForAsync("admin")
             };
@@ -249,7 +249,7 @@ namespace TanaadCollege.Tests
 
             // Admin (all branches): A shows the student + $10 (voided $7
             // excluded); B is a true zero.
-            var admin = new IntakesController(_db, new BranchScopeService(_db))
+            var admin = new IntakesController(_db, new BranchScopeService(_db), new MonthlyLedgerService(_db))
             {
                 ControllerContext = await ContextForAsync("admin")
             };
@@ -258,14 +258,15 @@ namespace TanaadCollege.Tests
             var b = adminRows.First(r => (int)Prop(r, "Id")! == intakeB.Id);
             Assert.Equal(1, (int)Prop(a, "TotalStudentsEnrolled")!);
             Assert.Equal(10m, (decimal)Prop(a, "TotalFeesCollected")!);
-            Assert.Equal(42m, (decimal)Prop(a, "TotalFeesExpected")!);
+            Assert.Null(Prop(a, "TotalFeesExpected")); // no grand total in DTO
+            Assert.Equal(32m, (decimal)Prop(a, "DueNowAmount")!); // $7 + $25 due, $10 paid
             Assert.False((bool)Prop(a, "BranchScopedStats")!);
             Assert.Equal(0, (int)Prop(b, "TotalStudentsEnrolled")!);
             Assert.Equal(0m, (decimal)Prop(b, "TotalFeesCollected")!);
 
             // Staff (Campus One): the Campus 2 enrollment is branch-
             // filtered out, and the flag says the stats are scoped.
-            var staff = new IntakesController(_db, new BranchScopeService(_db))
+            var staff = new IntakesController(_db, new BranchScopeService(_db), new MonthlyLedgerService(_db))
             {
                 ControllerContext = await ContextForAsync("staff")
             };
@@ -372,8 +373,9 @@ namespace TanaadCollege.Tests
             Assert.Equal("Hargeisa", amina.City);
             var enrollment = await _db.Enrollments
                 .FirstAsync(e => e.StudentId == amina.Id);
-            Assert.Equal(42m, enrollment.TuitionFee);
-            Assert.Equal(42m, enrollment.TotalExpectedAmount);
+            Assert.Equal(17m, enrollment.TuitionFee); // Month 1 $10 + Month 2 $7
+            Assert.Equal(25m, enrollment.CertificateFee); // Month 3 certificate
+            Assert.Equal(42m, enrollment.TotalExpectedAmount); // internal only
             Assert.NotNull(enrollment.PrimarySectionId);
             var payment = await _db.Payments.FirstAsync(p => p.StudentId == amina.Id);
             Assert.Equal(10m, payment.Amount);

@@ -26,10 +26,13 @@ namespace TanaadCollege.Api.Services
         public decimal AmountPaid { get; set; }
         public decimal Amount { get; set; }
         public string PaymentMethod { get; set; } = string.Empty;
-        public decimal TotalExpected { get; set; }
+        // Paid so far only. No previous/remaining grand-total balance
+        // is ever shown on a receipt; DueNowAmount is the unpaid
+        // already-due stages right now (null on historical rows).
         public decimal TotalPaid { get; set; }
-        public decimal PreviousBalance { get; set; }
-        public decimal RemainingBalance { get; set; }
+        public decimal PaidSoFar { get; set; }
+        public decimal? DueNowAmount { get; set; }
+        public bool? UpToDate { get; set; }
         public string RecordedBy { get; set; } = string.Empty;
         public string Notes { get; set; } = string.Empty;
         public bool IsVoided { get; set; }
@@ -56,15 +59,20 @@ namespace TanaadCollege.Api.Services
         public int IntakeId { get; set; }
         public string IntakeName { get; set; } = string.Empty;
         public string EnrollmentStatus { get; set; } = string.Empty;
-        public decimal TuitionFee { get; set; }
         public decimal Discount { get; set; }
-        public decimal CertificateFee { get; set; }
-        public decimal TotalExpectedAmount { get; set; }
         public decimal TotalPaid { get; set; }
-        public decimal RemainingBalance { get; set; }
-        public string PaymentStatus { get; set; } = "Unpaid"; // Unpaid, Partial, Paid
+        public decimal PaidSoFar { get; set; }
+        public decimal DueNowAmount { get; set; }
+        public decimal MissingMonthsDue { get; set; }
+        public bool UpToDate { get; set; }
+        public bool AllStagesPaid { get; set; }
+        public string CurrentStageLabel { get; set; } = string.Empty;
+        public decimal CurrentStageDue { get; set; }
+        public int PaidStages { get; set; }
+        public int TotalStages { get; set; }
+        public string PaymentStatus { get; set; } = "Unpaid"; // Unpaid, Partial, Paid (due-to-date)
         // Includes voided payments (flagged IsVoided) for audit; they are
-        // never counted in TotalPaid / RemainingBalance.
+        // never counted in TotalPaid / DueNowAmount.
         public List<Payment> Payments { get; set; } = new List<Payment>();
         public MonthlyLedgerDto? MonthlyLedger { get; set; }
         public string StudentPhone { get; set; } = string.Empty;
@@ -164,15 +172,21 @@ namespace TanaadCollege.Api.Services
             decimal totalPaidBefore = await _db.Payments
                 .Where(p => p.EnrollmentId == enrollmentId && !p.IsVoided)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
+            // Internal unpaid-stage cap + stored payment history fields;
+            // never returned in a DTO or displayed.
             decimal previousBalance = Math.Max(0m, enrollment.TotalExpectedAmount - totalPaidBefore);
 
+            // Internal cap only: paying current + missing + future
+            // stages is allowed, but never more than the unpaid stage
+            // schedule. The cap itself is a grand-total figure and is
+            // never printed.
             if (previousBalance <= 0)
                 throw new InvalidOperationException(
-                    "This enrollment is already fully settled; there is no balance remaining to pay.");
+                    "All stages for this enrollment are already paid; there is nothing left to pay.");
             if (amount > previousBalance)
                 throw new InvalidOperationException(
-                    $"Payment of {Money(amount)} exceeds the remaining balance of {Money(previousBalance)}. " +
-                    "Overpayments are not accepted; record at most the remaining balance.");
+                    "Payment is more than the unpaid stages for this enrollment. " +
+                    "Overpayments are not accepted.");
 
             var now = DateTime.UtcNow;
 
@@ -237,9 +251,9 @@ namespace TanaadCollege.Api.Services
                 return await ReceiptForExistingAsync(existing, studentId, enrollmentId, amount);
             }
 
+            var ledgerAfter = await new MonthlyLedgerService(_db).BuildAsync(enrollmentId);
             return BuildReceipt(payment, student, enrollment,
-                payment.PreviousBalance, payment.RemainingBalance,
-                totalPaidBefore + amount);
+                totalPaidBefore + amount, ledgerAfter);
         }
 
         public async Task<EnrollmentBalanceDto> GetEnrollmentBalanceAsync(int enrollmentId)
@@ -255,11 +269,7 @@ namespace TanaadCollege.Api.Services
                 throw new KeyNotFoundException($"Enrollment #{enrollmentId} not found.");
 
             decimal totalPaid = enrollment.Payments.Where(p => !p.IsVoided).Sum(p => p.Amount);
-            decimal remaining = Math.Max(0m, enrollment.TotalExpectedAmount - totalPaid);
-
-            string paymentStatus = remaining <= 0 ? "Paid"
-                : totalPaid > 0 ? "Partial"
-                : "Unpaid";
+            var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollmentId);
 
             return new EnrollmentBalanceDto
             {
@@ -273,17 +283,22 @@ namespace TanaadCollege.Api.Services
                 IntakeId = enrollment.IntakeId,
                 IntakeName = enrollment.Intake?.Name ?? string.Empty,
                 EnrollmentStatus = enrollment.Status,
-                TuitionFee = enrollment.TuitionFee,
                 Discount = enrollment.Discount,
-                CertificateFee = enrollment.CertificateFee,
-                TotalExpectedAmount = enrollment.TotalExpectedAmount,
                 TotalPaid = totalPaid,
-                RemainingBalance = remaining,
-                PaymentStatus = paymentStatus,
+                PaidSoFar = totalPaid,
+                DueNowAmount = ledger?.DueNowAmount ?? 0m,
+                MissingMonthsDue = ledger?.MissingMonthsDue ?? 0m,
+                UpToDate = ledger?.UpToDate ?? true,
+                AllStagesPaid = ledger?.AllStagesPaid ?? false,
+                CurrentStageLabel = ledger?.CurrentStageLabel ?? string.Empty,
+                CurrentStageDue = ledger?.CurrentStageDue ?? 0m,
+                PaidStages = ledger?.PaidStages ?? 0,
+                TotalStages = ledger?.TotalStages ?? 0,
+                PaymentStatus = ledger?.PaymentStatus ?? "Unpaid",
                 StudentPhone = enrollment.Student?.Phone ?? string.Empty,
                 BranchId = enrollment.BranchId ?? enrollment.Student?.BranchId,
                 BranchName = await BranchNameAsync(enrollment.BranchId ?? enrollment.Student?.BranchId),
-                MonthlyLedger = await new MonthlyLedgerService(_db).BuildAsync(enrollmentId),
+                MonthlyLedger = ledger,
                 Payments = enrollment.Payments
                     .OrderByDescending(p => p.PaymentDate)
                     .ThenByDescending(p => p.Id)
@@ -297,8 +312,8 @@ namespace TanaadCollege.Api.Services
             if (student == null)
                 throw new KeyNotFoundException($"Student #{studentId} not found.");
 
-            // Chronological, with running balances per enrollment. Voided
-            // payments are included (flagged) but never counted.
+            // Chronological. Voided payments are included (flagged)
+            // but never counted in paid-so-far.
             var payments = await _db.Payments
                 .Include(p => p.Enrollment)
                     .ThenInclude(e => e!.Course)
@@ -313,20 +328,14 @@ namespace TanaadCollege.Api.Services
             var list = new List<PaymentReceiptDto>();
             foreach (var p in payments)
             {
-                decimal expected = p.Enrollment?.TotalExpectedAmount ?? 0m;
                 paidByEnrollment.TryGetValue(p.EnrollmentId, out decimal paidBefore);
-                decimal previousBalance = Math.Max(0m, expected - paidBefore);
-
                 decimal paidAfter = paidBefore;
                 if (!p.IsVoided)
                 {
                     paidAfter = paidBefore + p.Amount;
                     paidByEnrollment[p.EnrollmentId] = paidAfter;
                 }
-                decimal remainingBalance = Math.Max(0m, expected - paidAfter);
-
-                list.Add(BuildReceipt(p, student, p.Enrollment,
-                    previousBalance, remainingBalance, paidAfter));
+                list.Add(BuildReceipt(p, student, p.Enrollment, paidAfter, null));
             }
             return list;
         }
@@ -346,31 +355,13 @@ namespace TanaadCollege.Api.Services
             if (payment == null || payment.Enrollment == null || payment.Student == null)
                 return null;
 
-            decimal previousBalance = payment.PreviousBalance;
-            decimal remainingBalance = payment.RemainingBalance;
-
-            // Legacy rows recorded before balances were stored: recompute
-            // from the non-voided payments up to this one.
-            if (previousBalance == 0m && remainingBalance == 0m && payment.Amount > 0)
-            {
-                decimal paidBefore = await _db.Payments
-                    .Where(p => p.EnrollmentId == payment.EnrollmentId
-                                && !p.IsVoided
-                                && p.Id < payment.Id)
-                    .SumAsync(p => (decimal?)p.Amount) ?? 0m;
-                decimal expected = payment.Enrollment.TotalExpectedAmount;
-                previousBalance = Math.Max(0m, expected - paidBefore);
-                remainingBalance = payment.IsVoided
-                    ? previousBalance
-                    : Math.Max(0m, expected - paidBefore - payment.Amount);
-            }
-
             decimal totalPaid = await _db.Payments
                 .Where(p => p.EnrollmentId == payment.EnrollmentId && !p.IsVoided)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
+            var ledger = await new MonthlyLedgerService(_db).BuildAsync(payment.EnrollmentId);
 
             return BuildReceipt(payment, payment.Student, payment.Enrollment,
-                previousBalance, remainingBalance, totalPaid);
+                totalPaid, ledger);
         }
 
         private async Task<Payment?> FindByIdempotencyKeyAsync(string key)
@@ -414,7 +405,7 @@ namespace TanaadCollege.Api.Services
 
         private PaymentReceiptDto BuildReceipt(
             Payment payment, Student student, Enrollment? enrollment,
-            decimal previousBalance, decimal remainingBalance, decimal totalPaid)
+            decimal totalPaid, MonthlyLedgerDto? ledger)
         {
             return new PaymentReceiptDto
             {
@@ -431,10 +422,10 @@ namespace TanaadCollege.Api.Services
                 AmountPaid = payment.Amount,
                 Amount = payment.Amount,
                 PaymentMethod = payment.PaymentMethod,
-                TotalExpected = enrollment?.TotalExpectedAmount ?? 0m,
                 TotalPaid = totalPaid,
-                PreviousBalance = previousBalance,
-                RemainingBalance = remainingBalance,
+                PaidSoFar = totalPaid,
+                DueNowAmount = ledger?.DueNowAmount,
+                UpToDate = ledger?.UpToDate,
                 RecordedBy = payment.RecordedBy,
                 Notes = payment.Notes,
                 IsVoided = payment.IsVoided,
@@ -469,7 +460,5 @@ namespace TanaadCollege.Api.Services
                 $"Invalid payment method '{paymentMethod}'. Allowed methods: {string.Join(", ", AllowedMethods)}.");
         }
 
-        private static string Money(decimal value)
-            => "$" + value.ToString("0.00", CultureInfo.InvariantCulture);
     }
 }

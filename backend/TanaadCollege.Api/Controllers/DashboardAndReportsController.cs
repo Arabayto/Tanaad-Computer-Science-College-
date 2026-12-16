@@ -102,24 +102,18 @@ namespace TanaadCollege.Api.Controllers
                             && p.PaymentDate < nextMonthStartUtc)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
-            decimal totalFeesExpected = await enrollmentsQuery
-                .SumAsync(e => (decimal?)e.TotalExpectedAmount) ?? 0m;
-
             decimal totalAllTimePayments = await paymentsQuery
                 .Where(p => !p.IsVoided)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
-            // Outstanding is clamped per enrollment: an overpaid/settled
-            // enrollment can never mask another student's balance.
-            var enrollmentBalances = await enrollmentsQuery
-                .Select(e => new
-                {
-                    e.TotalExpectedAmount,
-                    Paid = e.Payments.Where(p => !p.IsVoided).Sum(p => (decimal?)p.Amount) ?? 0m
-                })
-                .ToListAsync();
-            decimal outstandingBalance = enrollmentBalances
-                .Sum(e => Math.Max(0m, e.TotalExpectedAmount - e.Paid));
+            // Due now = unpaid stages/months already due across
+            // enrollments. Future stages are never counted, and there
+            // is no expected grand total anywhere on the dashboard.
+            var dashboardEnrollmentIds = await enrollmentsQuery
+                .Select(e => e.Id).ToListAsync();
+            var dashboardLedgers = await new MonthlyLedgerService(_db)
+                .BuildManyAsync(dashboardEnrollmentIds);
+            decimal dueNowAmount = dashboardLedgers.Sum(l => l.DueNowAmount);
 
             int activeCourses = scope.IsSuperAdmin
                 ? await _db.Courses.CountAsync(c => c.IsActive)
@@ -219,9 +213,8 @@ namespace TanaadCollege.Api.Controllers
                 NewRegistrationsThisMonth = newRegistrationsThisMonth,
                 TodaysPayments = todaysPayments,
                 MonthlyRevenue = monthlyRevenue,
-                TotalFeesExpected = totalFeesExpected,
                 TotalAllTimePayments = totalAllTimePayments,
-                OutstandingBalance = outstandingBalance,
+                DueNowAmount = dueNowAmount,
                 ActiveCourses = activeCourses,
                 UpcomingExams = upcomingExams,
                 CurrentIntake = currentIntake
@@ -233,7 +226,7 @@ namespace TanaadCollege.Api.Controllers
                 ActiveStudents = activeStudents,
                 ActiveEnrollments = activeEnrollments,
                 MonthlyRevenue = monthlyRevenue,
-                OutstandingBalance = outstandingBalance,
+                DueNowAmount = dueNowAmount,
                 CurrentIntake = currentIntake,
                 Stats = stats,
                 TodaysClasses = todaysClasses,
@@ -278,6 +271,8 @@ namespace TanaadCollege.Api.Controllers
                 .OrderBy(i => i.StartDate)
                 .ToListAsync();
 
+            var ledgers = await LedgersByEnrollmentAsync(
+                intakes.SelectMany(i => i.Enrollments).Select(e => e.Id));
             var report = intakes.Select(i =>
             {
                 var enrollments = i.Enrollments.Where(e => EnrollmentInScope(scope, e)).ToList();
@@ -289,9 +284,8 @@ namespace TanaadCollege.Api.Controllers
                     BranchId = i.BranchId,
                     StudentsCount = enrollments.Select(e => e.StudentId).Distinct().Count(),
                     EnrollmentsCount = enrollments.Count,
-                    TotalExpected = enrollments.Sum(e => e.TotalExpectedAmount),
                     TotalCollected = Collected(enrollments),
-                    Outstanding = Outstanding(enrollments)
+                    DueNowAmount = DueNow(enrollments, ledgers)
                 };
             });
 
@@ -317,6 +311,8 @@ namespace TanaadCollege.Api.Controllers
                 .OrderBy(c => c.Name)
                 .ToListAsync();
 
+            var ledgers = await LedgersByEnrollmentAsync(
+                courses.SelectMany(c => c.Enrollments).Select(e => e.Id));
             var report = courses.Select(c =>
             {
                 var enrollments = c.Enrollments.Where(e => EnrollmentInScope(scope, e)).ToList();
@@ -328,9 +324,8 @@ namespace TanaadCollege.Api.Controllers
                     BranchId = c.BranchId,
                     StudentsCount = enrollments.Select(e => e.StudentId).Distinct().Count(),
                     EnrollmentsCount = enrollments.Count,
-                    TotalExpected = enrollments.Sum(e => e.TotalExpectedAmount),
                     TotalCollected = Collected(enrollments),
-                    Outstanding = Outstanding(enrollments)
+                    DueNowAmount = DueNow(enrollments, ledgers)
                 };
             });
 
@@ -363,12 +358,14 @@ namespace TanaadCollege.Api.Controllers
             if (courseId.HasValue) query = query.Where(e => e.CourseId == courseId.Value);
 
             var enrollments = await query.ToListAsync();
+            var ledgers = await LedgersByEnrollmentAsync(enrollments.Select(e => e.Id));
 
             var report = enrollments
                 .Select(e =>
                 {
                     decimal paid = e.Payments.Where(p => !p.IsVoided).Sum(p => p.Amount);
-                    decimal remaining = Math.Max(0m, e.TotalExpectedAmount - paid);
+                    ledgers.TryGetValue(e.Id, out var ledger);
+                    decimal dueNow = ledger?.DueNowAmount ?? 0m;
                     return new
                     {
                         EnrollmentId = e.Id,
@@ -381,15 +378,20 @@ namespace TanaadCollege.Api.Controllers
                         CourseName = e.Course?.Name ?? string.Empty,
                         e.IntakeId,
                         IntakeName = e.Intake?.Name ?? string.Empty,
-                        TotalExpected = e.TotalExpectedAmount,
                         TotalPaid = paid,
-                        RemainingBalance = remaining,
+                        PaidSoFar = paid,
+                        DueNowAmount = dueNow,
+                        MissingMonthsDue = dueNow,
+                        CurrentStageLabel = ledger?.CurrentStageLabel ?? string.Empty,
+                        CurrentStageDue = ledger?.CurrentStageDue ?? 0m,
+                        PaidStages = ledger?.PaidStages ?? 0,
+                        TotalStages = ledger?.TotalStages ?? 0,
                         Status = e.Status,
-                        PaymentStatus = remaining <= 0 ? "Paid" : paid > 0 ? "Partial" : "Unpaid"
+                        PaymentStatus = ledger?.PaymentStatus ?? "Unpaid"
                     };
                 })
-                .Where(r => r.RemainingBalance > 0)
-                .OrderByDescending(r => r.RemainingBalance)
+                .Where(r => r.DueNowAmount > 0)
+                .OrderByDescending(r => r.DueNowAmount)
                 .ThenBy(r => r.StudentName)
                 .ToList();
 
@@ -590,9 +592,19 @@ namespace TanaadCollege.Api.Controllers
                           .Where(p => !p.IsVoided)
                           .Sum(p => p.Amount);
 
-        private static decimal Outstanding(IEnumerable<Enrollment> enrollments)
-            => enrollments.Sum(e => Math.Max(0m,
-                e.TotalExpectedAmount - e.Payments.Where(p => !p.IsVoided).Sum(p => p.Amount)));
+        private async Task<Dictionary<int, MonthlyLedgerDto>> LedgersByEnrollmentAsync(
+            IEnumerable<int> enrollmentIds)
+            => (await new MonthlyLedgerService(_db)
+                    .BuildManyAsync(enrollmentIds.Distinct().ToList()))
+                .ToDictionary(l => l.EnrollmentId);
+
+        // Due now only: unpaid already-due stages. Future stages and
+        // grand totals never enter a report figure.
+        private static decimal DueNow(
+            IEnumerable<Enrollment> enrollments,
+            IReadOnlyDictionary<int, MonthlyLedgerDto> ledgers)
+            => enrollments.Sum(e => ledgers.TryGetValue(e.Id, out var ledger)
+                ? ledger.DueNowAmount : 0m);
 
         private static int? EffectiveRoomId(ClassSchedule s)
             => s.RoomId ?? s.ClassSection?.RoomId;

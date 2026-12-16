@@ -277,7 +277,7 @@ namespace TanaadCollege.Api.Controllers
             var receipt = await _ledgerService.GetReceiptByNumberAsync(payment.ReceiptNumber);
             return Ok(new
             {
-                message = $"Payment {payment.ReceiptNumber} voided. It no longer counts toward balances or revenue.",
+                message = $"Payment {payment.ReceiptNumber} voided. It no longer counts toward paid stages or revenue.",
                 payment = PaymentDto(payment, await BranchNamesAsync()),
                 receipt
             });
@@ -378,8 +378,6 @@ namespace TanaadCollege.Api.Controllers
             p.PaymentMethod,
             p.RecordedBy,
             p.Notes,
-            p.PreviousBalance,
-            p.RemainingBalance,
             p.IsVoided,
             p.VoidReason,
             p.VoidedAt,
