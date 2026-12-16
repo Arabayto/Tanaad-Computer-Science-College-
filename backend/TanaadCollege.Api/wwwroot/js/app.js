@@ -167,20 +167,12 @@ function showLoginPage(errorMsg = '') {
         <h1 class="mt-4 text-2xl font-semibold text-slate-900 tracking-tight">TANAAD COLLEGE</h1>
         <p class="text-xs font-semibold text-emerald-700 tracking-wider uppercase mt-1">Center of Leading IT &amp; Technology</p>
       </div>
-      <form id="login-form" class="mt-8 space-y-4">
-        <div>
-          <label for="login-username" class="block text-xs font-bold text-slate-600 mb-1.5">Username</label>
-          <input id="login-username" autocomplete="username" required class="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" placeholder="admin">
-        </div>
-        <div>
-          <label for="login-password" class="block text-xs font-bold text-slate-600 mb-1.5">Password</label>
-          <div class="relative">
-            <input id="login-password" type="password" autocomplete="current-password" required class="w-full border border-slate-300 rounded-xl px-4 py-3 pr-12 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" placeholder="Your password">
-            <button type="button" id="toggle-password" aria-label="Show or hide password" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"><i class="fa-solid fa-eye"></i></button>
-          </div>
-        </div>
+      <form id="login-form" class="mt-8" style="display:grid;row-gap:20px" novalidate>
+        ${field('Username *', textInput('username', '', 'autocomplete="username" required placeholder="admin"', { id: 'login-username' }))}
+        ${field('Password *', `<span class="relative" style="display:block">${textInput('password', '', 'autocomplete="current-password" required placeholder="Your password"', { type: 'password', id: 'login-password' })}
+          <button type="button" id="toggle-password" aria-label="Show or hide password" class="fk-chevron-btn" style="right:8px"><i class="fa-solid fa-eye"></i></button></span>`)}
         <p id="login-error-msg" role="alert" class="${errorMsg ? '' : 'hidden'} text-sm font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-4 py-3"></p>
-        <button id="login-submit" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl shadow transition">Sign In</button>
+        <button id="login-submit" type="submit" class="btn btn-primary" style="width:100%">Sign In</button>
       </form>
     </div>`;
   document.body.appendChild(overlay);
@@ -202,7 +194,7 @@ async function handleLogin(event) {
   const submit = document.getElementById('login-submit');
   errorEl.classList.add('hidden');
   submit.disabled = true;
-  submit.textContent = 'Signing in…';
+  submit.innerHTML = '<span class="fk-spinner" aria-hidden="true"></span> Signing in…';
   try {
     const data = await apiJson('/api/auth/login', 'POST', { username, password });
     saveSession({
@@ -329,12 +321,12 @@ async function reload(keys) {
 const INTAKE_SCOPE_VIEWS = ['students', 'attendance', 'payments', 'classes'];
 function renderIntakeScope() {
   const wrap = document.getElementById('intake-scope-wrap');
-  const select = document.getElementById('intake-scope');
-  if (!wrap || !select) return;
+  const slot = document.getElementById('intake-scope-slot');
+  if (!wrap || !slot) return;
   wrap.style.display = INTAKE_SCOPE_VIEWS.includes(currentView()) ? '' : 'none';
-  const current = ui.intakeScope;
-  select.innerHTML = '<option value="">All intakes</option>' + (state.intakes || [])
-    .map(i => `<option value="${i.id}" ${String(i.id) === String(current) ? 'selected' : ''}>${esc(titleCase(i.name))}</option>`).join('');
+  slot.innerHTML = comboInput('intakeScope',
+    [{ value: '', label: 'All intakes' }, ...batchComboOptions(state.intakes)], ui.intakeScope,
+    { placeholder: 'All intakes', onchange: 'setIntakeScope(this.value)' });
 }
 function setIntakeScope(value) {
   ui.intakeScope = value;
@@ -431,16 +423,35 @@ async function retryLoad() {
 
 // --------------------------------------------------------------------- modal
 let modalReturnFocus = null;
-function openModal(html, wide = false) {
+let modalSnapshot = '';
+function modalControlValues() {
+  const container = document.getElementById('modal-container');
+  if (!container) return '';
+  return [...container.querySelectorAll('input, select, textarea')]
+    .map(el => `${el.name || el.id || el.className}=${el.type === 'checkbox' ? el.checked : el.value}`)
+    .join('|');
+}
+function modalIsDirty() {
+  const backdrop = document.getElementById('modal-backdrop');
+  return backdrop && !backdrop.classList.contains('hidden') &&
+    modalControlValues() !== modalSnapshot;
+}
+function openModal(html, size = false) {
   const backdrop = document.getElementById('modal-backdrop');
   const container = document.getElementById('modal-container');
   modalReturnFocus = document.activeElement;
-  container.className = `w-full ${wide ? 'max-w-4xl' : 'max-w-2xl'} bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[92vh]`;
+  const width = size === true || size === 'lg' ? 'lg' : size === 'sm' ? 'sm' : 'md';
+  container.className = `fk-modal-${width}`;
   container.innerHTML = html;
+  container.querySelectorAll('form').forEach(form => { form.noValidate = true; });
   backdrop.classList.remove('hidden');
   backdrop.classList.add('flex');
-  const first = container.querySelector('input, select, textarea, button');
-  if (first) first.focus();
+  modalSnapshot = modalControlValues();
+  const focusables = [...container.querySelectorAll(
+    '.fk-modal-body input:not([type="hidden"]):not([disabled]), .fk-modal-body select:not([disabled]), ' +
+    '.fk-modal-body textarea:not([disabled]), .fk-modal-body .fk-seg button, .fk-modal-body .fk-switch:not([disabled]), ' +
+    '.fk-modal-body .fk-radio-card')].filter(el => el.offsetParent !== null || el === document.activeElement);
+  (focusables[0] || container.querySelector('.fk-modal-close'))?.focus();
   refreshIcons();
 }
 function closeModal() {
@@ -448,13 +459,39 @@ function closeModal() {
   backdrop.classList.add('hidden');
   backdrop.classList.remove('flex');
   document.getElementById('modal-container').innerHTML = '';
+  modalSnapshot = '';
   if (modalReturnFocus?.focus) modalReturnFocus.focus();
 }
+// User-initiated close (X, Cancel, Esc, backdrop): confirm before discarding edits.
+function requestCloseModal() {
+  if (modalIsDirty() && !window.confirm('Discard changes?')) return;
+  closeModal();
+}
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') { closeModal(); closeReceiptModal(); toggleMobileSidebar(false); }
+  const backdrop = document.getElementById('modal-backdrop');
+  const modalOpen = backdrop && !backdrop.classList.contains('hidden');
+  if (event.key === 'Escape') {
+    const openPop = document.querySelector('.fk-date-pop:not(.hidden)');
+    if (openPop) { openPop.classList.add('hidden'); return; }
+    const receipt = document.getElementById('receipt-modal');
+    if (receipt && !receipt.classList.contains('hidden')) { closeReceiptModal(); return; }
+    if (modalOpen) { requestCloseModal(); return; }
+    toggleMobileSidebar(false);
+    return;
+  }
+  if (event.key === 'Tab' && modalOpen) { // focus trap
+    const items = [...document.getElementById('modal-container').querySelectorAll(
+      'button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), ' +
+      'textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')]
+      .filter(el => el.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
 });
 document.getElementById('modal-backdrop').addEventListener('click', event => {
-  if (event.target.id === 'modal-backdrop') closeModal();
+  if (event.target.id === 'modal-backdrop') requestCloseModal();
 });
 document.getElementById('receipt-modal').addEventListener('click', event => {
   if (event.target.id === 'receipt-modal') closeReceiptModal();
@@ -462,38 +499,449 @@ document.getElementById('receipt-modal').addEventListener('click', event => {
 
 function modalShell(title, bodyHtml, footerHtml = '') {
   return `
-    <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-      <h3 class="text-base font-semibold text-slate-900">${esc(title)}</h3>
-      <button type="button" onclick="closeModal()" aria-label="Close" class="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button>
+    <div class="fk-modal-head">
+      <h3 class="fk-modal-title" id="modal-title">${esc(title)}</h3>
+      <button type="button" onclick="requestCloseModal()" aria-label="Close" class="fk-modal-close"><i class="fa-solid fa-xmark"></i></button>
     </div>
-    <div class="overflow-y-auto px-6 py-5 custom-scrollbar">${bodyHtml}</div>
-    ${footerHtml ? `<div class="px-6 py-4 border-t border-slate-100 flex flex-wrap gap-3 justify-end">${footerHtml}</div>` : ''}`;
+    <div class="fk-modal-body custom-scrollbar">${bodyHtml}</div>
+    ${footerHtml ? `<div class="fk-modal-foot">${footerHtml}</div>` : ''}`;
 }
-function field(label, inputHtml, hint = '') {
-  return `<label class="block">
-    <span class="block text-xs font-bold text-slate-600 mb-1.5">${esc(label)}</span>
-    ${inputHtml}
-    ${hint ? `<span class="block text-xs text-slate-400 mt-1">${esc(hint)}</span>` : ''}
-  </label>`;
+
+// ---------------------------------------------------------- shared form kit
+// Every form control in the app is built by one of these helpers:
+// Field, TextInput, NumberInput, Textarea, Select, Combobox (comboInput),
+// DatePicker, Switch, SegmentedControl, RadioCards. No raw input/select/
+// textarea markup may be written outside this kit (grep-verified).
+let fkSeq = 0;
+function field(label, inputHtml, hint = '', opts = {}) {
+  const required = opts.required || /\*\s*$/.test(label);
+  const clean = String(label).replace(/\s*\*\s*$/, '').replace(/\s*\(optional\)\s*/i, '').trim();
+  let html = inputHtml;
+  let forAttr = '';
+  if (!/\sid=/.test(html) && /class="[^"]*fk-control/.test(html)) {
+    const id = 'fk-' + (++fkSeq);
+    // Put the id on the visible control (not a hidden carrier before it).
+    html = html.replace(/<(input|select|textarea)\b(?=[^>]*class="[^"]*fk-control)/,
+      `<$1 id="${id}"`);
+    forAttr = ` for="${id}"`;
+  }
+  return `<div class="fk-field${opts.span2 ? ' fk-span-2' : ''}" data-label="${esc(clean)}">
+    <label class="fk-label"${forAttr}>${esc(clean)}${required ? ' <span class="fk-required" aria-hidden="true">*</span>' : ''}${opts.prefilled ? '<span class="fk-prefilled">Prefilled</span>' : ''}</label>
+    ${html}
+    ${hint ? `<span class="fk-hint">${esc(hint)}</span>` : ''}
+    <span class="fk-error" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> <span class="fk-error-text"></span></span>
+  </div>`;
 }
-const inputCls = 'w-full border border-slate-300 rounded-lg px-3 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600';
-function textInput(name, value = '', attrs = '') {
-  return `<input name="${name}" value="${esc(value)}" class="${inputCls}" ${attrs}>`;
+function formSection(title) {
+  return `<h4 class="fk-form-section">${esc(title)}</h4>`;
 }
-function numberInput(name, value = '', attrs = '') {
-  return `<input name="${name}" type="number" value="${esc(value)}" class="${inputCls}" ${attrs}>`;
+const inputCls = 'fk-control';
+function affixWrap(controlHtml, opts = {}) {
+  if (!opts.prefix && !opts.suffix && !opts.stepper) return controlHtml;
+  return `<span class="fk-affix">${opts.prefix ? `<span class="fk-prefix">${esc(opts.prefix)}</span>` : ''}${controlHtml}` +
+    `${opts.suffix ? `<span class="fk-suffix">${esc(opts.suffix)}</span>` : ''}` +
+    `${opts.stepper ? `<span class="fk-step"><button type="button" tabindex="-1" aria-label="Increase" onclick="fkStep(this,1)">▲</button><button type="button" tabindex="-1" aria-label="Decrease" onclick="fkStep(this,-1)">▼</button></span>` : ''}</span>`;
 }
-function dateInput(name, value = '', attrs = '') {
-  return `<input name="${name}" type="date" value="${esc(dateInputValue(value))}" class="${inputCls}" ${attrs}>`;
+function fkStep(button, direction) {
+  const input = button.closest('.fk-affix')?.querySelector('input');
+  if (!input || input.disabled) return;
+  const step = num(input.step) || 1;
+  let value = (num(input.value) || 0) + direction * step;
+  if (input.min !== '' && value < num(input.min)) value = num(input.min);
+  if (input.max !== '' && value > num(input.max)) value = num(input.max);
+  input.value = Math.round(value * 100) / 100;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
 }
-function selectInput(name, options, selected = '', attrs = '') {
-  const opts = options.map(o => {
-    const value = typeof o === 'object' ? o.value : o;
-    const label = typeof o === 'object' ? o.label : o;
-    return `<option value="${esc(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${esc(label)}</option>`;
-  }).join('');
-  return `<select name="${name}" class="${inputCls}" ${attrs}>${opts}</select>`;
+function textInput(name, value = '', attrs = '', opts = {}) {
+  const type = opts.type || 'text';
+  return affixWrap(`<input name="${esc(name)}" type="${type}" value="${esc(value)}" class="${inputCls}${opts.cls ? ' ' + opts.cls : ''}"${opts.id ? ` id="${esc(opts.id)}"` : ''}${opts.ariaLabel ? ` aria-label="${esc(opts.ariaLabel)}"` : ''} ${attrs}>`, opts);
 }
+function numberInput(name, value = '', attrs = '', opts = {}) {
+  return affixWrap(`<input name="${esc(name)}" type="number" inputmode="decimal" value="${esc(value)}" class="${inputCls}" ${attrs}>`, opts);
+}
+function textareaInput(name, value = '', attrs = '') {
+  return `<textarea name="${esc(name)}" rows="3" class="${inputCls}" ${attrs}>${esc(value)}</textarea>`;
+}
+function hiddenInput(name, value = '', attrs = '') {
+  return `<input type="hidden" name="${esc(name)}" value="${esc(value)}" ${attrs}>`;
+}
+function checkboxInput(attrs = '', checked = false) {
+  return `<input type="checkbox" class="fk-checkbox" ${checked ? 'checked' : ''} ${attrs}>`;
+}
+function selectInput(name, options, selected = '', attrs = '', opts = {}) {
+  const normalized = (options || []).map(o => typeof o === 'object'
+    ? { value: o.value, label: o.label, disabled: !!o.disabled }
+    : { value: o, label: o, disabled: false });
+  const hasEmpty = normalized.some(o => String(o.value) === '');
+  const all = opts.placeholder && !hasEmpty
+    ? [{ value: '', label: opts.placeholder, disabled: !!opts.required }, ...normalized]
+    : normalized;
+  const optsHtml = all.map(o =>
+    `<option value="${esc(o.value)}" ${String(o.value) === String(selected ?? '') ? 'selected' : ''}${o.disabled ? ' disabled' : ''}>${esc(o.label)}</option>`).join('');
+  const hasValue = String(selected ?? '') !== '';
+  return `<span class="fk-select-wrap" style="display:block">
+    <select name="${esc(name)}" class="${inputCls}"${opts.ariaLabel ? ` aria-label="${esc(opts.ariaLabel)}"` : ''} ${attrs}>${optsHtml}</select>
+    ${hasValue && opts.clear !== false ? '<button type="button" tabindex="-1" aria-label="Clear selection" class="fk-clear has-value" onclick="fkClearSelect(this)"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>' : ''}
+    <i class="fa-solid fa-chevron-down fk-chevron" aria-hidden="true"></i>
+  </span>`;
+}
+function fkClearSelect(button) {
+  const select = button.closest('.fk-select-wrap')?.querySelector('select');
+  if (!select || select.disabled) return;
+  select.value = '';
+  button.classList.remove('has-value');
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  select.focus();
+}
+function segmentedInput(name, options, selected = '', attrs = '') {
+  const normalized = (options || []).map(o => typeof o === 'object' ? o : { value: o, label: o });
+  return `<span class="fk-seg-wrap" style="display:block">
+    <input type="hidden" name="${esc(name)}" value="${esc(selected ?? '')}" ${attrs}>
+    <span class="fk-seg" role="radiogroup">${normalized.map(o =>
+      `<button type="button" role="radio" data-value="${esc(o.value)}" aria-checked="${String(o.value) === String(selected ?? '')}"
+        tabindex="${String(o.value) === String(selected ?? '') ? '0' : '-1'}" onclick="fkSegPick(this)">${esc(o.label)}</button>`).join('')}</span>
+  </span>`;
+}
+function fkSegPick(button) {
+  const wrap = button.closest('.fk-seg-wrap');
+  const hidden = wrap?.querySelector('input[type="hidden"]');
+  if (!hidden) return;
+  hidden.value = button.dataset.value;
+  wrap.querySelectorAll('.fk-seg button').forEach(b => {
+    const active = b === button;
+    b.setAttribute('aria-checked', String(active));
+    b.tabIndex = active ? 0 : -1;
+  });
+  hidden.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function switchInput(name, checked = false, opts = {}) {
+  const trueValue = opts.trueValue ?? 'true', falseValue = opts.falseValue ?? 'false';
+  return `<span class="fk-switch-wrap" style="display:block">
+    <input type="hidden" name="${esc(name)}" value="${checked ? trueValue : falseValue}"${opts.onchange ? ` onchange="${esc(opts.onchange)}"` : ''}>
+    <span class="fk-switch-row">
+      <button type="button" role="switch" aria-checked="${!!checked}" aria-label="${esc(opts.label || name)}"
+        class="fk-switch" data-true="${esc(trueValue)}" data-false="${esc(falseValue)}"
+        ${opts.disabled ? 'disabled' : ''} onclick="fkSwitchToggle(this)"></button>
+      ${opts.label ? `<span class="fk-switch-text">${esc(opts.label)}${opts.description ? `<span class="fk-switch-desc">${esc(opts.description)}</span>` : ''}</span>` : ''}
+    </span>
+    ${opts.disabledReason ? `<span class="fk-hint fk-switch-reason">${esc(opts.disabledReason)}</span>` : '<span class="fk-hint fk-switch-reason" style="display:none"></span>'}
+  </span>`;
+}
+function fkSwitchToggle(button) {
+  if (button.disabled) return;
+  const hidden = button.closest('.fk-switch-wrap')?.querySelector('input[type="hidden"]');
+  const next = button.getAttribute('aria-checked') !== 'true';
+  button.setAttribute('aria-checked', String(next));
+  if (hidden) {
+    hidden.value = next ? button.dataset.true : button.dataset.false;
+    hidden.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+function radioCards(name, options, selected = '', attrs = '') {
+  return `<span class="fk-radio-wrap" style="display:block">
+    <input type="hidden" name="${esc(name)}" value="${esc(selected ?? '')}" ${attrs}>
+    <span class="fk-radio-cards" role="radiogroup">${(options || []).map(o =>
+      `<button type="button" role="radio" data-value="${esc(o.value)}" aria-checked="${String(o.value) === String(selected ?? '')}"
+        class="fk-radio-card" onclick="fkRadioPick(this)">
+        <span class="fk-rc-label">${esc(o.label)}</span>
+        ${o.description ? `<span class="fk-rc-desc">${esc(o.description)}</span>` : ''}
+      </button>`).join('')}</span>
+  </span>`;
+}
+function fkRadioPick(button) {
+  const wrap = button.closest('.fk-radio-wrap');
+  const hidden = wrap?.querySelector('input[type="hidden"]');
+  if (!hidden) return;
+  hidden.value = button.dataset.value;
+  wrap.querySelectorAll('.fk-radio-card').forEach(b =>
+    b.setAttribute('aria-checked', String(b === button)));
+  hidden.dispatchEvent(new Event('change', { bubbles: true }));
+}
+// DatePicker: shows "16 Dec 2026", stores the same ISO value as before.
+function dateInput(name, value = '', attrs = '', opts = {}) {
+  const iso = dateInputValue(value);
+  const required = /\brequired\b/.test(attrs);
+  const disabled = /\bdisabled\b/.test(attrs);
+  const cleanAttrs = attrs.replace(/\brequired\b/, '').replace(/\bdisabled\b/, '');
+  return `<span class="fk-date" style="display:block">
+    <input type="hidden" name="${esc(name)}" value="${esc(iso)}" class="fk-date-value"${required ? ' data-fk-required="1"' : ''} ${cleanAttrs}${opts.onchange ? ` onchange="${esc(opts.onchange)}"` : ''}>
+    <input type="text" readonly value="${iso ? esc(fmtDate(iso)) : ''}" placeholder="${esc(opts.placeholder || 'Select date')}"
+      class="${inputCls} fk-date-text" aria-label="${esc(opts.ariaLabel || 'Date')}" aria-haspopup="dialog"
+      ${disabled ? 'disabled' : ''} onclick="fkDateToggle(this)" onkeydown="fkDateKey(event,this)">
+    ${iso && !required && !disabled ? '<button type="button" tabindex="-1" aria-label="Clear date" class="fk-clear has-value" onclick="fkDateClear(this)"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>' : ''}
+    <i class="fa-regular fa-calendar fk-chevron" aria-hidden="true"></i>
+    <span class="fk-date-pop hidden" role="dialog" aria-label="Choose date"></span>
+  </span>`;
+}
+function fkDateKey(event, input) {
+  if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+    event.preventDefault(); fkDateToggle(input);
+  }
+}
+function fkDateToggle(input) {
+  const root = input.closest('.fk-date');
+  const pop = root?.querySelector('.fk-date-pop');
+  if (!pop || input.disabled) return;
+  const wasHidden = pop.classList.contains('hidden');
+  document.querySelectorAll('.fk-date-pop').forEach(p => p.classList.add('hidden'));
+  if (!wasHidden) return;
+  const iso = root.querySelector('.fk-date-value').value;
+  const base = iso ? new Date(iso + 'T12:00:00') : new Date();
+  pop.dataset.year = base.getFullYear();
+  pop.dataset.month = base.getMonth();
+  fkRenderDatePop(root);
+  pop.classList.remove('hidden');
+  const rect = root.getBoundingClientRect();
+  pop.style.top = rect.bottom + 340 > window.innerHeight && rect.top > 340 ? 'auto' : '';
+  pop.style.bottom = rect.bottom + 340 > window.innerHeight && rect.top > 340 ? 'calc(100% + 4px)' : '';
+}
+function fkRenderDatePop(root) {
+  const pop = root.querySelector('.fk-date-pop');
+  const year = num(pop.dataset.year), month = num(pop.dataset.month);
+  const selected = root.querySelector('.fk-date-value').value;
+  const today = todayInput();
+  const first = new Date(year, month, 1);
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const offset = (first.getDay() + 1) % 7; // week starts Saturday
+  const title = first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  let cells = ['Sa', 'Su', 'Mo', 'Tu', 'We', 'Th', 'Fr']
+    .map(d => `<span class="fk-date-dow">${d}</span>`).join('');
+  cells += '<span></span>'.repeat(offset);
+  for (let day = 1; day <= daysInMonth; day++) {
+    const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    cells += `<button type="button" class="fk-date-day${iso === today ? ' fk-today' : ''}"
+      aria-selected="${iso === selected}" aria-label="${esc(fmtDate(iso))}"
+      onclick="fkDatePick(this,'${iso}')">${day}</button>`;
+  }
+  pop.innerHTML = `<span class="fk-date-head">
+      <button type="button" class="fk-date-nav" aria-label="Previous month" onclick="fkDateNav(this,-1)"><i class="fa-solid fa-chevron-left"></i></button>
+      <strong>${esc(title)}</strong>
+      <button type="button" class="fk-date-nav" aria-label="Next month" onclick="fkDateNav(this,1)"><i class="fa-solid fa-chevron-right"></i></button>
+    </span><span class="fk-date-grid">${cells}</span>
+    <span class="fk-date-foot">
+      <button type="button" class="btn btn-ghost btn-sm" onclick="fkDatePick(this,'${today}')">Today</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="fkDateClear(this)">Clear</button>
+    </span>`;
+}
+function fkDateNav(button, delta) {
+  const root = button.closest('.fk-date');
+  const pop = root.querySelector('.fk-date-pop');
+  let year = num(pop.dataset.year), month = num(pop.dataset.month) + delta;
+  if (month < 0) { month = 11; year--; }
+  if (month > 11) { month = 0; year++; }
+  pop.dataset.year = year; pop.dataset.month = month;
+  fkRenderDatePop(root);
+}
+function fkDatePick(button, iso) {
+  const root = button.closest('.fk-date');
+  const hidden = root.querySelector('.fk-date-value');
+  const text = root.querySelector('.fk-date-text');
+  hidden.value = iso;
+  text.value = fmtDate(iso);
+  root.querySelector('.fk-date-pop').classList.add('hidden');
+  hidden.dispatchEvent(new Event('change', { bubbles: true }));
+  text.focus();
+}
+function fkDateClear(button) {
+  const root = button.closest('.fk-date');
+  const hidden = root.querySelector('.fk-date-value');
+  const text = root.querySelector('.fk-date-text');
+  hidden.value = '';
+  text.value = '';
+  root.querySelector('.fk-date-pop')?.classList.add('hidden');
+  button.classList?.remove('has-value');
+  hidden.dispatchEvent(new Event('change', { bubbles: true }));
+  text.focus();
+}
+// Month picker (payments monthly tracking): shows "Dec 2026", stores YYYY-MM.
+function monthInput(value = '', onchange = '', ariaLabel = 'Month') {
+  const label = value ? formatFeeMonth(value) : '';
+  return `<span class="fk-date" style="display:block;min-width:170px">
+    <input type="hidden" value="${esc(value)}" class="fk-date-value" onchange="${esc(onchange)}">
+    <input type="text" readonly value="${esc(label)}" placeholder="Select month"
+      class="${inputCls} fk-date-text" aria-label="${esc(ariaLabel)}" aria-haspopup="dialog"
+      onclick="fkMonthToggle(this)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();fkMonthToggle(this)}">
+    ${value ? '<button type="button" tabindex="-1" aria-label="Clear month" class="fk-clear has-value" onclick="fkDateClear(this)"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>' : ''}
+    <i class="fa-regular fa-calendar fk-chevron" aria-hidden="true"></i>
+    <span class="fk-date-pop hidden" role="dialog" aria-label="Choose month"></span>
+  </span>`;
+}
+function fkMonthToggle(input) {
+  const root = input.closest('.fk-date');
+  const pop = root?.querySelector('.fk-date-pop');
+  if (!pop) return;
+  const wasHidden = pop.classList.contains('hidden');
+  document.querySelectorAll('.fk-date-pop').forEach(p => p.classList.add('hidden'));
+  if (!wasHidden) return;
+  const value = root.querySelector('.fk-date-value').value;
+  pop.dataset.year = value ? num(value.slice(0, 4)) : new Date().getFullYear();
+  fkRenderMonthPop(root);
+  pop.classList.remove('hidden');
+}
+function fkRenderMonthPop(root) {
+  const pop = root.querySelector('.fk-date-pop');
+  const year = num(pop.dataset.year);
+  const selected = root.querySelector('.fk-date-value').value;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  pop.innerHTML = `<span class="fk-date-head">
+      <button type="button" class="fk-date-nav" aria-label="Previous year" onclick="fkMonthNav(this,-1)"><i class="fa-solid fa-chevron-left"></i></button>
+      <strong>${year}</strong>
+      <button type="button" class="fk-date-nav" aria-label="Next year" onclick="fkMonthNav(this,1)"><i class="fa-solid fa-chevron-right"></i></button>
+    </span><span class="fk-month-grid">${months.map((m, i) => {
+      const value = `${year}-${String(i + 1).padStart(2, '0')}`;
+      return `<button type="button" class="fk-month-btn" aria-selected="${value === selected}"
+        onclick="fkMonthPick(this,'${value}')">${m}</button>`;
+    }).join('')}</span>`;
+}
+function fkMonthNav(button, delta) {
+  const root = button.closest('.fk-date');
+  const pop = root.querySelector('.fk-date-pop');
+  pop.dataset.year = num(pop.dataset.year) + delta;
+  fkRenderMonthPop(root);
+}
+function fkMonthPick(button, value) {
+  const root = button.closest('.fk-date');
+  const hidden = root.querySelector('.fk-date-value');
+  const text = root.querySelector('.fk-date-text');
+  hidden.value = value;
+  text.value = formatFeeMonth(value);
+  root.querySelector('.fk-date-pop').classList.add('hidden');
+  hidden.dispatchEvent(new Event('change', { bubbles: true }));
+  text.focus();
+}
+function timeInput(name, value = '', attrs = '') {
+  return `<input name="${esc(name)}" type="time" value="${esc(value)}" class="${inputCls}" ${attrs}>`;
+}
+document.addEventListener('click', event => {
+  if (!event.target.closest?.('.fk-date')) {
+    document.querySelectorAll('.fk-date-pop').forEach(p => p.classList.add('hidden'));
+  }
+});
+// Segmented / radio-card arrow-key navigation.
+document.addEventListener('keydown', event => {
+  const button = event.target.closest?.('.fk-seg button, .fk-radio-card');
+  if (!button || !['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) return;
+  event.preventDefault();
+  const group = [...button.parentElement.querySelectorAll('button')];
+  const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
+  const next = group[(group.indexOf(button) + delta + group.length) % group.length];
+  next.focus();
+  next.click();
+});
+// ------------------------------------------------------------ validation
+function fkFieldOf(el) { return el?.closest?.('.fk-field'); }
+function fkLabelOf(el) {
+  return fkFieldOf(el)?.dataset?.label || el?.getAttribute?.('aria-label') || el?.name || 'This field';
+}
+function fkSetError(el, message) {
+  const wrap = fkFieldOf(el);
+  if (!wrap) return;
+  wrap.classList.add('fk-invalid');
+  const text = wrap.querySelector('.fk-error-text');
+  if (text) text.textContent = message;
+  const visible = wrap.querySelector('.fk-control, .fk-seg button, .fk-switch, .fk-radio-card');
+  visible?.setAttribute('aria-invalid', 'true');
+}
+function fkClearError(el) {
+  const wrap = fkFieldOf(el);
+  if (!wrap) return;
+  wrap.classList.remove('fk-invalid');
+  wrap.querySelectorAll('[aria-invalid]').forEach(x => x.removeAttribute('aria-invalid'));
+}
+function fkValidateControl(el) {
+  if (!el || el.disabled) return true;
+  const label = fkLabelOf(el);
+  // Hidden carriers (combobox value, date value, segmented/switch/radio).
+  if (el.type === 'hidden') {
+    const combo = el.closest('.combo');
+    if (combo && comboEntry(combo)?.required && !el.value) {
+      fkSetError(combo.querySelector('.combo-text'), `${label} is required.`);
+      return false;
+    }
+    if (el.dataset.fkRequired && !el.value) {
+      fkSetError(el.closest('.fk-date')?.querySelector('.fk-date-text') || el, `${label} is required.`);
+      return false;
+    }
+    fkClearError(el);
+    return true;
+  }
+  if (el.classList?.contains('combo-text')) return true; // hidden carrier validates
+  if (el.checkValidity && !el.checkValidity()) {
+    const v = el.validity;
+    let message = `${label} is not valid.`;
+    if (v.valueMissing) message = `${label} is required.`;
+    else if (v.typeMismatch) message = `Enter a valid ${el.type === 'email' ? 'email address' : label.toLowerCase()}.`;
+    else if (v.rangeUnderflow) message = `${label} must be at least ${el.min}.`;
+    else if (v.rangeOverflow) message = `${label} must be at most ${el.max}.`;
+    else if (v.tooShort) message = `${label} must be at least ${el.minLength} characters.`;
+    else if (v.tooLong) message = `${label} must be at most ${el.maxLength} characters.`;
+    else if (v.stepMismatch) message = `${label} must be in steps of ${el.step}.`;
+    fkSetError(el, message);
+    return false;
+  }
+  fkClearError(el);
+  return true;
+}
+function fkValidateForm(form) {
+  form.dataset.submitted = '1';
+  let firstBad = null;
+  const controls = [...form.querySelectorAll('input, select, textarea')];
+  for (const el of controls) {
+    if (!fkValidateControl(el) && !firstBad) {
+      const wrap = fkFieldOf(el);
+      firstBad = wrap?.querySelector('.fk-control:not([type="hidden"]), .fk-seg button, .fk-switch, .fk-radio-card') || el;
+    }
+  }
+  // Cross-field rules that already exist in the submit handlers.
+  const cross = (aName, bName, test, message) => {
+    const a = form.querySelector(`[name="${aName}"]`);
+    const b = form.querySelector(`[name="${bName}"]`);
+    if (a && b && a.value !== '' && b.value !== '' && test(num(a.value), num(b.value))) {
+      fkSetError(b, message);
+      if (!firstBad) firstBad = b;
+    }
+  };
+  cross('maxMarks', 'passMarks', (max, pass) => pass > max, 'Pass marks cannot be more than max marks.');
+  cross('maxPercentage', 'minPercentage', (max, min) => min > max, 'Min % cannot be more than max %.');
+  const start = form.querySelector('[name="startTime"]');
+  const end = form.querySelector('[name="endTime"]');
+  if (start && end && start.value && end.value && end.value <= start.value) {
+    fkSetError(end, 'End time must be after start time.');
+    if (!firstBad) firstBad = end;
+  }
+  if (firstBad) {
+    firstBad.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    firstBad.focus();
+    return false;
+  }
+  return true;
+}
+document.addEventListener('focusout', event => {
+  const el = event.target;
+  if (!el?.matches?.('input, select, textarea') || el.type === 'hidden') return;
+  const form = el.closest('form');
+  if (form && (form.dataset.submitted || el.dataset.touched)) fkValidateControl(el);
+});
+document.addEventListener('input', event => {
+  const el = event.target;
+  if (el?.matches?.('input, select, textarea')) {
+    el.dataset.touched = '1';
+    if (fkFieldOf(el)?.classList.contains('fk-invalid')) fkValidateControl(el);
+  }
+});
+document.addEventListener('change', event => {
+  const el = event.target;
+  if (el?.tagName === 'SELECT') {
+    const clear = el.closest('.fk-select-wrap')?.querySelector('.fk-clear');
+    if (clear) clear.classList.toggle('has-value', el.value !== '');
+  }
+  if (el?.matches?.('input, select, textarea')) {
+    el.dataset.touched = '1';
+    if (fkFieldOf(el)?.classList.contains('fk-invalid')) fkValidateControl(el);
+  }
+});
+
 // ------------------------------------------------------- searchable combobox
 // comboInput(name, options, selected, opts) -> HTML string.
 //   options: [{ value, label, sub?, search? }]  (sub = small second line,
@@ -518,13 +966,21 @@ function dedupeComboOptions(options) {
     const valueKey = String(value), labelKey = label.toLowerCase();
     if (seenValues.has(valueKey) || seenLabels.has(labelKey)) continue;
     seenValues.add(valueKey); seenLabels.add(labelKey);
-    out.push({ value, label, sub: o.sub || '', search: o.search || '' });
+    out.push({ value, label, sub: o.sub || '', search: o.search || '', avatar: o.avatar || '' });
   }
   return out;
 }
 function comboInput(name, options, selected = '', opts = {}) {
-  const id = 'combo-' + (++comboSeq);
   const normalized = dedupeComboOptions(options);
+  // Searchable combobox only for lists with more than 7 options;
+  // shorter lists use the plain Select with the same look.
+  if (!opts.forceCombo && normalized.length <= 7) {
+    const attrs = `${opts.required ? 'required' : ''}${opts.disabled ? ' disabled' : ''}` +
+      `${opts.onchange ? ` onchange="${esc(opts.onchange)}"` : ''}`;
+    return selectInput(name, normalized, selected, attrs,
+      { placeholder: opts.placeholder || 'Select…', required: !!opts.required });
+  }
+  const id = 'combo-' + (++comboSeq);
   comboRegistry.set(id, { options: normalized, onchange: opts.onchange || '', required: !!opts.required, filtered: normalized });
   if (comboRegistry.size > 400) { // prune entries whose DOM is gone
     for (const key of comboRegistry.keys()) {
@@ -534,12 +990,13 @@ function comboInput(name, options, selected = '', opts = {}) {
   }
   const sel = normalized.find(o => String(o.value) === String(selected ?? ''));
   const label = sel ? sel.label : '';
-  return `<div class="combo relative" data-combo-id="${id}">
-    <input type="text" class="combo-text ${inputCls} pr-9" value="${esc(label)}"
-      placeholder="${esc(opts.placeholder || 'Type to search…')}" autocomplete="off" spellcheck="false"
-      role="combobox" aria-expanded="false" aria-autocomplete="list"${opts.required ? ' required' : ''}${opts.disabled ? ' disabled' : ''}>
+  return `<div class="combo fk-combo" data-combo-id="${id}">
+    <input type="text" class="combo-text ${inputCls}" value="${esc(label)}"
+      placeholder="${esc(opts.placeholder || 'Select…')}" autocomplete="off" spellcheck="false"
+      role="combobox" aria-expanded="false" aria-autocomplete="list"${opts.disabled ? ' disabled' : ''}>
     <button type="button" tabindex="-1" aria-label="Clear selection"
-      class="combo-clear absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 ${label ? '' : 'hidden'}"><i class="fa-solid fa-xmark text-xs pointer-events-none"></i></button>
+      class="combo-clear fk-clear ${label ? 'has-value' : ''}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    <button type="button" tabindex="-1" aria-hidden="true" class="combo-chevron fk-chevron-btn"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>
     <input type="hidden" name="${esc(name)}" value="${esc(sel ? sel.value : '')}" class="combo-value">
     <div class="combo-list hidden absolute left-0 right-0 top-full z-50 mt-1 max-h-64 overflow-y-auto custom-scrollbar bg-white border border-slate-200 rounded-xl shadow-xl py-1" role="listbox"></div>
   </div>`;
@@ -560,12 +1017,13 @@ function renderComboList(root, term) {
   if (active < 0) active = entry.filtered.length ? 0 : -1;
   root.dataset.activeIndex = String(active);
   list.innerHTML = entry.filtered.length ? entry.filtered.map((o, i) => `
-    <div class="combo-option px-3.5 py-2 text-sm ${i === active ? 'combo-active' : ''}" role="option"
+    <div class="combo-option ${i === active ? 'combo-active' : ''}" role="option"
       aria-selected="${String(o.value) === String(selectedValue)}" data-index="${i}">
-      <span class="block font-semibold text-slate-800">${esc(o.label)}</span>
-      ${o.sub ? `<span class="block text-xs text-slate-400">${esc(o.sub)}</span>` : ''}
+      ${o.avatar ? `<span class="avatar" aria-hidden="true">${esc(o.avatar)}</span>` : ''}
+      <span class="min-w-0"><span class="block font-semibold" style="color:var(--text)">${esc(o.label)}</span>
+      ${o.sub ? `<span class="block text-xs" style="color:var(--text-3)">${esc(o.sub)}</span>` : ''}</span>
     </div>`).join('')
-    : '<div class="px-3.5 py-2.5 text-sm text-slate-400">No matches</div>';
+    : '<div class="px-3 py-2.5 text-sm" style="color:var(--text-3)">No matches</div>';
 }
 function openCombo(root, termOverride) {
   const entry = comboEntry(root);
@@ -606,7 +1064,7 @@ function chooseCombo(root, option) {
   const text = root.querySelector('.combo-text');
   hidden.value = option.value;
   text.value = option.label;
-  root.querySelector('.combo-clear').classList.remove('hidden');
+  root.querySelector('.combo-clear').classList.add('has-value');
   closeCombo(root);
   fireComboChange(root);
 }
@@ -616,7 +1074,7 @@ function clearCombo(root, focus = true) {
   const hadValue = hidden.value !== '' || text.value !== '';
   hidden.value = '';
   text.value = '';
-  root.querySelector('.combo-clear').classList.add('hidden');
+  root.querySelector('.combo-clear').classList.remove('has-value');
   closeCombo(root);
   if (hadValue) fireComboChange(root);
   if (focus) text.focus();
@@ -627,7 +1085,7 @@ function setComboValue(root, value) {
   const sel = entry.options.find(o => String(o.value) === String(value ?? ''));
   root.querySelector('.combo-value').value = sel ? sel.value : '';
   root.querySelector('.combo-text').value = sel ? sel.label : '';
-  root.querySelector('.combo-clear').classList.toggle('hidden', !sel);
+  root.querySelector('.combo-clear').classList.toggle('has-value', !!sel);
 }
 function revertComboText(root) {
   const entry = comboEntry(root);
@@ -638,7 +1096,7 @@ function revertComboText(root) {
   if (!hidden.value && exact && text.value.trim()) { chooseCombo(root, exact); return; }
   const sel = entry.options.find(o => String(o.value) === String(hidden.value));
   text.value = sel ? sel.label : '';
-  root.querySelector('.combo-clear').classList.toggle('hidden', !sel && !text.value);
+  root.querySelector('.combo-clear').classList.toggle('has-value', !!sel || !!text.value);
 }
 function moveComboActive(root, delta) {
   const entry = comboEntry(root);
@@ -658,7 +1116,7 @@ document.addEventListener('input', event => {
   if (!event.target.classList?.contains('combo-text')) return;
   const root = event.target.closest('.combo');
   root.querySelector('.combo-value').value = ''; // typed text is not a pick yet
-  root.querySelector('.combo-clear').classList.toggle('hidden', !event.target.value);
+  root.querySelector('.combo-clear').classList.toggle('has-value', !!event.target.value);
   openCombo(root, event.target.value);
 });
 document.addEventListener('focusout', event => {
@@ -676,12 +1134,19 @@ document.addEventListener('mousedown', event => {
     return;
   }
   const clear = event.target.closest?.('.combo-clear');
-  if (clear) { event.preventDefault(); clearCombo(clear.closest('.combo')); }
+  if (clear) { event.preventDefault(); clearCombo(clear.closest('.combo')); return; }
+  const chevron = event.target.closest?.('.combo-chevron');
+  if (chevron) {
+    event.preventDefault();
+    const root = chevron.closest('.combo');
+    root.querySelector('.combo-text').focus();
+    openCombo(root);
+  }
 });
 document.addEventListener('click', event => {
   const root = event.target.closest?.('.combo');
   if (!root) { document.querySelectorAll('.combo').forEach(closeCombo); return; }
-  if (event.target.closest('.combo-option') || event.target.closest('.combo-clear')) {
+  if (event.target.closest('.combo-option') || event.target.closest('.combo-clear') || event.target.closest('.combo-chevron')) {
     event.preventDefault(); // stop <label> activation re-focusing/reopening
     return;
   }
@@ -782,8 +1247,9 @@ function studentComboLabel(s) {
 }
 function studentComboOptions(students) {
   return (students || []).map(s => ({
-    value: s.id, label: studentComboLabel(s),
-    sub: [s.latestCourse, s.latestIntake, s.branchName].filter(Boolean).join(' · '),
+    value: s.id, label: s.fullName || studentComboLabel(s), avatar: initials(s.fullName),
+    sub: [s.studentId || s.studentCode || s.id, s.phone || 'no phone', s.latestCourse, s.latestIntake]
+      .filter(Boolean).join(' · '),
     search: `${s.fullName || ''} ${s.studentId || ''} ${s.phone || ''}`
   }));
 }
@@ -913,14 +1379,14 @@ function enrollmentTimeLabel(e) {
 function enrollmentComboOptions(list) {
   return (list || []).map(e => {
     const student = (state.students || []).find(s => s.id === e.studentId);
+    const name = e.studentName || student?.fullName || '';
     return {
-      value: e.id,
-      label: [e.studentCode || student?.studentId, e.studentName || student?.fullName,
-        e.studentPhone || student?.phone || 'no phone'].filter(Boolean).join(' · '),
-      sub: [e.courseName, e.moduleName, e.intakeName, enrollmentSectionLabel(e),
+      value: e.id, label: name, avatar: initials(name),
+      sub: [e.studentCode || student?.studentId, e.studentPhone || student?.phone || 'no phone',
+        e.courseName, e.moduleName, e.intakeName,
         num(e.remainingBalance) > 0 ? `balance ${money(e.remainingBalance)}` : '']
         .filter(Boolean).join(' · '),
-      search: `${e.courseName || ''} ${e.intakeName || ''} ${e.branchName || ''}`
+      search: `${name} ${e.studentCode || ''} ${e.studentPhone || ''} ${e.courseName || ''} ${e.intakeName || ''} ${e.branchName || ''}`
     };
   });
 }
@@ -959,37 +1425,39 @@ function stageText(info) {
   return parts.join(' · ');
 }
 function formButtons(submitLabel) {
-  return `<button type="button" onclick="closeModal()" class="btn btn-secondary">Cancel</button>
-    <button type="submit" class="btn btn-primary">${esc(submitLabel)}</button>`;
+  return `<div class="fk-form-foot fk-span-2">
+    <button type="button" onclick="requestCloseModal()" class="btn btn-secondary">Cancel</button>
+    <button type="submit" class="btn btn-primary">${esc(submitLabel)}</button></div>`;
 }
 async function submitForm(event, handler) {
   event.preventDefault();
   const form = event.target;
-  const missingCombo = [...form.querySelectorAll('.combo')].find(root =>
-    comboEntry(root)?.required && !root.querySelector('.combo-value').value);
-  if (missingCombo) {
-    showToast('Please choose an option from the list — type to search, then pick one.', 'error');
-    missingCombo.querySelector('.combo-text').focus();
-    openCombo(missingCombo);
-    return;
-  }
+  form.noValidate = true;
+  if (!fkValidateForm(form)) return;
   const submit = form.querySelector('[type="submit"]');
-  if (submit) { submit.disabled = true; submit.classList.add('opacity-60'); }
+  const originalLabel = submit?.innerHTML;
+  if (submit) {
+    submit.disabled = true;
+    submit.setAttribute('aria-busy', 'true');
+    submit.innerHTML = `<span class="fk-spinner" aria-hidden="true"></span> Saving…`;
+  }
   try {
     await handler(new FormData(form), form);
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
     if (submit && document.body.contains(submit)) {
-      submit.disabled = false; submit.classList.remove('opacity-60');
+      submit.disabled = false;
+      submit.removeAttribute('aria-busy');
+      submit.innerHTML = originalLabel;
     }
   }
 }
 function confirmAction(title, message, confirmLabel = 'Confirm') {
   return new Promise(resolve => {
-    openModal(modalShell(title, `<p class="text-sm text-slate-600" id="confirm-message"></p>`,
+    openModal(modalShell(title, `<p class="text-sm" style="color:var(--text-2)" id="confirm-message"></p>`,
       `<button type="button" id="confirm-cancel" class="btn btn-secondary">Cancel</button>
-       <button type="button" id="confirm-ok" class="btn btn-destructive">${esc(confirmLabel)}</button>`));
+       <button type="button" id="confirm-ok" class="btn btn-destructive">${esc(confirmLabel)}</button>`), 'sm');
     document.getElementById('confirm-message').textContent = message;
     document.getElementById('confirm-cancel').onclick = () => { closeModal(); resolve(false); };
     document.getElementById('confirm-ok').onclick = () => { closeModal(); resolve(true); };
@@ -998,12 +1466,13 @@ function confirmAction(title, message, confirmLabel = 'Confirm') {
 function reasonPrompt(title, label) {
   return new Promise(resolve => {
     openModal(modalShell(title, `
-      <form id="reason-form" class="space-y-4">
-        ${field(label, `<textarea name="reason" required rows="3" class="${inputCls}"></textarea>`)}
-        <div class="flex gap-3 justify-end">${formButtons('Confirm')}</div>
-      </form>`));
+      <form id="reason-form">
+        ${field(label, textareaInput('reason', '', 'required maxlength="2000"'))}
+        ${formButtons('Confirm')}
+      </form>`), 'sm');
     document.getElementById('reason-form').addEventListener('submit', event => {
       event.preventDefault();
+      if (!fkValidateForm(event.target)) return;
       const reason = new FormData(event.target).get('reason').toString().trim();
       closeModal();
       resolve(reason || null);
@@ -1057,11 +1526,16 @@ function pageHeader(title, hint, actionsHtml = '') {
     <p class="text-sm" style="color:var(--text-2)">${esc(hint)}</p><span class="spacer"></span>${actionsHtml}</div>`;
 }
 function searchBox(value, oninput, placeholder) {
-  return `<div class="relative flex-1" style="min-width:200px;max-width:420px">
-    <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-sm" style="color:var(--text-3)"></i>
-    <input value="${esc(value)}" oninput="${oninput}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"
-      class="w-full border border-slate-300 rounded-lg pl-9 pr-3 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600">
+  return `<div class="fk-search">
+    <i class="fa-solid fa-magnifying-glass fk-search-icon" aria-hidden="true"></i>
+    ${textInput('search', value, `oninput="${esc(oninput)}" placeholder="${esc(placeholder)}"`, { ariaLabel: placeholder })}
   </div>`;
+}
+// Toolbar filter: plain Select up to 7 options, searchable Combobox above.
+function filterControl(name, label, value, options, onchange) {
+  const normalized = options.map(([v, l]) => ({ value: v, label: l }));
+  return `<div class="fk-toolbar-control">${comboInput(name, normalized, value,
+    { placeholder: label, onchange })}</div>`;
 }
 function tableWrap(headers, rowsHtml) {
   return `<div class="ds-table-wrap"><div class="ds-table-scroll"><table class="ds-table">
@@ -1211,8 +1685,7 @@ function renderStudents() {
     .filter(s => { const e = primaryEnrollmentForStudent(s); return e && !studentHasTime(s, e); })
     .map(s => primaryEnrollmentForStudent(s).id);
   const filterSelect = (label, value, options, onchange) =>
-    `<select aria-label="${label}" onchange="${onchange}" class="border border-slate-300 rounded-lg px-2 bg-white text-sm">
-      ${options.map(([v, l]) => `<option value="${esc(v)}" ${String(value) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    filterControl('filter' + label.replace(/\s/g, ''), label, value, options, onchange);
   return `<div class="toolbar">
       ${searchBox(ui.studentSearch, "ui.studentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search name, ID or phone…')}
       ${filterSelect('Status', ui.studentStatus, [['', 'Status'], ...['Active', 'Inactive', 'Suspended', 'Completed'].map(x => [x, x])],
@@ -1241,19 +1714,19 @@ function renderStudents() {
         <span class="text-sm font-normal" style="color:var(--text-2)">(${Object.keys(ui.enrollmentChecked).length} selected)</span></summary>
       <div class="flex flex-wrap items-end gap-3 mt-4">
         <label class="flex items-center gap-2 text-sm font-semibold" style="min-height:40px">
-          <input type="checkbox" onchange="selectAllEnrollments(this.checked)" class="w-4 h-4 accent-emerald-600">
+          ${checkboxInput('onchange="selectAllEnrollments(this.checked)" aria-label="Select all students"')}
           Select all <span id="bulk-count" style="color:var(--text-3)">${Object.keys(ui.enrollmentChecked).length} selected</span></label>
         <div class="flex-1" style="min-width:200px">${field('Move selected to batch',
           comboInput('bulkTargetIntake', batchComboOptions(state.intakes), ui.bulkTargetIntake,
-            { placeholder: 'Search target batch…', onchange: 'refreshBulkSections(this)' }))}</div>
-        <div class="flex-1" style="min-width:220px">${field('Target section (optional)',
+            { placeholder: 'Select target batch', onchange: 'refreshBulkSections(this)' }))}</div>
+        <div class="flex-1" style="min-width:220px">${field('Target section',
           `<span id="bulk-section-wrap">${bulkSectionOptions(ui.bulkTargetIntake, ui.bulkTargetSection)}</span>`)}</div>
         ${btn('Move selected', 'bulkMoveEnrollments()', 'secondary', 'fa-arrow-right-arrow-left')}
       </div>
       <div class="flex flex-wrap items-end gap-3 mt-4">
         <div class="flex-1" style="min-width:200px">${field('Assign class time to selected',
           comboInput('bulkAssignTimeSlotId', timeSlotComboOptions(), ui.bulkAssignTimeSlotId,
-            { placeholder: 'Search time, e.g. 8:00 AM…', onchange: 'ui.bulkAssignTimeSlotId=this.value' }))}</div>
+            { placeholder: 'Select class time', onchange: 'ui.bulkAssignTimeSlotId=this.value' }))}</div>
         ${btn('Assign time', 'bulkAssignTime()', 'secondary', 'fa-clock')}
         ${ui.visibleNoTimeEnrollmentIds.length
           ? btn(`Select ${ui.visibleNoTimeEnrollmentIds.length} with no time`, 'selectNoTimeEnrollments()', 'secondary') : ''}
@@ -1277,10 +1750,9 @@ function renderStudents() {
           : expected > 0 ? Math.min(100, Math.round(paid / expected * 100)) : 0;
         const balance = num(s.remainingBalance ?? e?.remainingBalance);
         return `<tr onclick="viewStudent(${s.id})" style="cursor:pointer">
-        <td onclick="event.stopPropagation()"><input type="checkbox" class="enrollment-check w-4 h-4 accent-emerald-600"
-          ${e ? '' : 'disabled title="No course yet"'} ${e && ui.enrollmentChecked[e.id] ? 'checked' : ''}
-          ${e ? `onchange="toggleEnrollmentCheck(${e.id}, this.checked)"` : ''}
-          aria-label="Select ${esc(s.fullName)}"></td>
+        <td onclick="event.stopPropagation()">${checkboxInput(
+          `data-enrollment-check="1" ${e ? '' : 'disabled title="No course yet"'} ${e ? `onchange="toggleEnrollmentCheck(${e.id}, this.checked)"` : ''} aria-label="Select ${esc(s.fullName)}"`,
+          !!(e && ui.enrollmentChecked[e.id]))}</td>
         <td class="nowrap"><span class="flex items-center gap-3"><span class="avatar" aria-hidden="true">${esc(initials(s.fullName))}</span>
           <span><span class="block font-semibold">${esc(titleCase(s.fullName))}</span>
           <span class="block text-xs mono" style="color:var(--text-3)">${esc(s.studentId)}${s.gender ? ' · ' + esc(s.gender) : ''}</span></span></span></td>
@@ -1328,11 +1800,27 @@ function firstPaymentDefault(courseId) {
     .sort((a, b) => num(a.sequenceOrder) - num(b.sequenceOrder));
   return items.length ? num(items[0].amount) : num(course?.defaultFee ?? 0);
 }
+function firstPaymentSummaryHtml(form) {
+  const courseId = form?.querySelector('[name="courseId"]')?.value;
+  if (!courseId) return 'Choose a course to see the first stage fee.';
+  const fee = firstPaymentDefault(courseId);
+  const discount = num(form.querySelector('[name="discount"]')?.value);
+  const payment = num(form.querySelector('[name="firstPayment"]')?.value);
+  return `First stage <strong>${money(fee)}</strong> − Discount <strong>${money(discount)}</strong>` +
+    ` − First payment <strong>${money(payment)}</strong> = Balance <strong>${money(fee - discount - payment)}</strong>`;
+}
+function refreshFirstPaymentSummary(form) {
+  const box = form?.querySelector('#first-payment-summary');
+  if (box) box.innerHTML = firstPaymentSummaryHtml(form);
+}
 function firstPaymentFields(courseId) {
   return `
-      ${field('First payment ($)', numberInput('firstPayment', firstPaymentDefault(courseId), 'min="0" step="0.01"'))}
-      ${field('Payment method', selectInput('paymentMethod', FIRST_PAYMENT_METHODS, 'Cash'))}
-      ${field('Discount ($)', numberInput('discount', 0, 'min="0" step="0.01"'))}`;
+      ${field('First payment', numberInput('firstPayment', courseId ? firstPaymentDefault(courseId) : '',
+        'min="0" step="0.01" oninput="refreshFirstPaymentSummary(this.form)"', { prefix: '$' }))}
+      ${field('Method', segmentedInput('paymentMethod', FIRST_PAYMENT_METHODS, 'Cash'))}
+      ${field('Discount', numberInput('discount', 0,
+        'min="0" step="0.01" oninput="refreshFirstPaymentSummary(this.form)"', { prefix: '$' }))}
+      <div class="fk-summary fk-span-2" id="first-payment-summary">Choose a course to see the first stage fee.</div>`;
 }
 async function recordFirstPayment(studentId, enrollmentId, fd) {
   const amount = num(fd.get('firstPayment'));
@@ -1346,63 +1834,109 @@ async function recordFirstPayment(studentId, enrollmentId, fd) {
 function refreshFirstPayment(form) {
   const input = form.querySelector('[name="firstPayment"]');
   if (input) input.value = firstPaymentDefault(form.querySelector('[name="courseId"]').value);
+  refreshFirstPaymentSummary(form);
 }
-function moduleField(courseId, selectedModuleId = '') {
+function moduleField(courseId, selectedModuleId = '', onchange = '') {
   const course = state.courses.find(c => c.id === num(courseId));
+  if (!courseId) {
+    return field('Component', selectInput('moduleId', [], '', 'disabled',
+      { placeholder: 'Select component' }), 'Choose a course first');
+  }
   if (!course?.modules?.length) return '';
-  const selected = selectedModuleId || course.modules[0].id;
-  return field('Component / Module *', comboInput('moduleId', moduleComboOptions(course), selected,
-    { placeholder: 'Search component…', required: true }));
+  return field('Component *', comboInput('moduleId', moduleComboOptions(course), selectedModuleId,
+    { placeholder: 'Select component', required: true, onchange }));
 }
-function studentTimeField(selected = '') {
+function studentTimeField(selected = '', onchange = 'refreshStudentSectionInfo(this.form)') {
   const options = timeSlotComboOptions();
   if (!options.length) {
-    return field('Student time',
-      '<p class="text-sm text-slate-500 py-2">No time slots yet — add them in Rooms &amp; Faculty.</p><input type="hidden" name="timeSlotId" value="">');
+    return field('Class time',
+      `<p class="text-sm" style="color:var(--text-2);padding:10px 0">No time slots yet — add them in Rooms &amp; Faculty.</p>${hiddenInput('timeSlotId', '')}`);
   }
-  return field('Student time *', comboInput('timeSlotId', options, selected,
-    { placeholder: 'Search time, e.g. 8:00 AM…', required: true }),
-    'The class section is found or created from the course, component, batch, branch and this time.');
+  return `<div>${field('Class time *', comboInput('timeSlotId', options, selected,
+    { placeholder: 'Select class time', required: true, onchange }))}
+    <div class="fk-info-row" id="student-section-info"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+    <span>Choose branch, course, batch and class time to see the class section.</span></div></div>`;
+}
+function refreshStudentSectionInfo(form) {
+  const box = form?.querySelector('#student-section-info span');
+  if (!box) return;
+  const value = name => form.querySelector(`[name="${name}"]`)?.value || '';
+  const branchId = value('branchId'), courseId = value('courseId'),
+    intakeId = value('intakeId'), timeSlotId = value('timeSlotId'), moduleId = value('moduleId');
+  const hasBranchField = !!form.querySelector('[name="branchId"]');
+  if ((hasBranchField && !branchId) || !courseId || !intakeId || !timeSlotId) {
+    box.textContent = 'Choose branch, course, batch and class time to see the class section.';
+    return;
+  }
+  const slot = (state.slots || []).find(t => t.id === num(timeSlotId));
+  const match = (state.sections || []).find(sec =>
+    sec.courseId === num(courseId) && sec.intakeId === num(intakeId) &&
+    (!branchId || !sec.branchId || sec.branchId === num(branchId)) &&
+    (!moduleId || !sec.moduleId || sec.moduleId === num(moduleId)) &&
+    (sec.timeSlotId === num(timeSlotId) ||
+      (sec.schedules || []).some(sc => sc.timeSlotId === num(timeSlotId))));
+  if (!match) {
+    box.textContent = 'A new section will be created for this course, batch, branch and time.';
+    return;
+  }
+  const enrolled = num(match.enrolledCount ?? match.studentCount);
+  const parts = [`Class ${slotLabel(slot)}`, match.branchName || branchNameById(branchId),
+    match.maxCapacity ? `${enrolled}/${num(match.maxCapacity)} seats` : `${enrolled} students`]
+    .filter(Boolean);
+  box.textContent = parts.join(' - ');
 }
 function refreshCourseModules(form, wrapId) {
   const courseId = form.querySelector('[name="courseId"]').value;
   const wrap = document.getElementById(wrapId);
-  if (wrap) wrap.innerHTML = moduleField(courseId);
+  if (wrap) wrap.innerHTML = moduleField(courseId, '', 'refreshStudentSectionInfo(this.form)');
 }
 function refreshStudentCourse(form) {
   refreshCourseModules(form, 'student-module-wrap');
   refreshFirstPayment(form);
+  refreshStudentSectionInfo(form);
 }
 function openStudentForm(studentId = null, preset = {}) {
   const s = studentId ? state.students.find(x => x.id === studentId) : null;
   const user = currentUser();
   const branchLocked = !!(user.branchId && !isSuperAdmin());
   const branchValue = s?.branchId ?? (branchLocked ? user.branchId : '');
-  const courseId = state.courses.find(c => c.isActive)?.id || '';
+  const courseId = preset.courseId || '';
   const sortedIntakes = [...state.intakes].sort((a, b) =>
     (b.registrationOpen ? 1 : 0) - (a.registrationOpen ? 1 : 0));
-  const intakeId = preset.intakeId || sortedIntakes.find(i => i.registrationOpen)?.id || sortedIntakes[0]?.id || '';
+  const intakeId = preset.intakeId || '';
   openModal(modalShell(s ? 'Edit Student' : 'Register Student', `
-    <form id="student-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${field('Full name *', textInput('fullName', s?.fullName || '', 'required maxlength="120"'))}
-      ${field('Student ID (optional)', textInput('studentId', s?.studentId || '', 'maxlength="30" placeholder="Auto-generated if blank"'))}
-      ${field('Gender', selectInput('gender', ['Male', 'Female'], s?.gender || 'Male'))}
-      ${field('Phone', textInput('phone', s?.phone || '', 'maxlength="30" inputmode="tel"'))}
-      ${field('Branch *', selectInput('branchId',
-        [{ value: '', label: 'Select branch…' }, ...branchOptions(null)], branchValue,
-        (s || branchLocked) ? 'required disabled' : 'required'),
-        s ? 'Use Transfer Branch on the student profile to move branches.' : (branchLocked ? 'Your branch.' : ''))}
-      ${s ? '' : `
+    <form id="student-form" class="fk-form-grid">
+      ${formSection('Student')}
+      ${field('Full name *', textInput('fullName', s?.fullName || '', 'required maxlength="120" placeholder="Student full name"'))}
+      ${field('Student ID', textInput('studentId', s?.studentId || '', 'maxlength="30"'),
+        'Auto-generated if blank')}
+      ${field('Gender', segmentedInput('gender', ['Male', 'Female'], s?.gender || 'Male'))}
+      ${field('Phone', textInput('phone', s?.phone || '', 'maxlength="30" inputmode="tel" placeholder="Phone number"'))}
+      ${s ? field('Branch *', selectInput('branchId', branchOptions(null), branchValue, 'required disabled'),
+        'Use Transfer Branch on the student profile to move branches.') : `
+      ${formSection('Enrollment')}
+      ${field('Branch *', selectInput('branchId', branchOptions(null), branchValue,
+        `${branchLocked ? 'required disabled' : 'required'} onchange="refreshStudentSectionInfo(this.form)"`,
+        { placeholder: 'Select branch', required: true }),
+        branchLocked ? 'Your branch.' : '', { prefilled: branchLocked })}
       ${field('Course *', comboInput('courseId',
         courseComboOptions(state.courses.filter(c => c.isActive), true), courseId,
-        { placeholder: 'Search course…', required: true, onchange: 'refreshStudentCourse(this.form)' }))}
-      <div id="student-module-wrap" class="contents">${moduleField(courseId)}</div>
+        { placeholder: 'Select course', required: true, onchange: 'refreshStudentCourse(this.form)' }),
+        '', { prefilled: !!preset.courseId })}
+      <div id="student-module-wrap" class="contents">${moduleField(courseId, '', 'refreshStudentSectionInfo(this.form)')}</div>
       ${field('Batch *', comboInput('intakeId', batchComboOptions(sortedIntakes), intakeId,
-        { placeholder: 'Search batch…', required: true }))}
+        { placeholder: 'Select batch', required: true, onchange: 'refreshStudentSectionInfo(this.form)' }),
+        '', { prefilled: !!preset.intakeId })}
       ${studentTimeField()}
+      ${formSection('Payment')}
       ${firstPaymentFields(courseId)}`}
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Register & Enroll')}</div>
-    </form>`));
+      ${formButtons(s ? 'Save Changes' : 'Register & Enroll')}
+    </form>`), 'lg');
+  if (!s) {
+    const form = document.getElementById('student-form');
+    refreshStudentSectionInfo(form);
+    refreshFirstPaymentSummary(form);
+  }
   document.getElementById('student-form').addEventListener('submit', event => submitForm(event, async fd => {
     const branchId = fd.get('branchId') ? num(fd.get('branchId'))
       : (s?.branchId ?? (currentUser().branchId ? num(currentUser().branchId) : null));
@@ -1473,7 +2007,7 @@ async function deleteStudent(studentId) {
 }
 
 async function viewStudent(studentId) {
-  openModal(modalShell('Student Profile', '<p class="text-sm text-slate-500">Loading profile…</p>'), true);
+  openModal(modalShell('Student Profile', '<p class="text-sm" style="color:var(--text-2)">Loading profile…</p>'), 'lg');
   let profile;
   try {
     profile = await api(`/api/students/${studentId}/profile`);
@@ -1571,13 +2105,12 @@ async function viewStudent(studentId) {
               : 'This student has <strong class="text-amber-800">no time assigned</strong>, so they are not in a class section or in Attendance yet. Pick their class time:'}</p>
             ${slots.length
               ? comboInput(`assignTime${e.id}`, slots, ui.profileAssignTime[e.id] || '',
-                  { placeholder: 'Search time, e.g. 8:00 AM…',
+                  { placeholder: 'Select class time',
                     onchange: `ui.profileAssignTime[${e.id}]=this.value` })
               : '<p class="text-sm text-slate-500">No time slots yet — add them in Rooms &amp; Faculty.</p>'}
           </div>
           ${slots.length ? `<button type="button" onclick="assignTimeToEnrollment(${e.id}, ${s.id}, ${e.moduleId ? num(e.moduleId) : 0})"
-            class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow">
-            <i class="fa-solid fa-clock"></i> Assign time</button>` : ''}
+            class="btn btn-primary"><i class="fa-solid fa-clock"></i> Assign time</button>` : ''}
         </div>
       </div>`;
     }).join('')}
@@ -1643,14 +2176,14 @@ function openTransferBranch(studentId) {
   const s = state.students.find(x => x.id === studentId) || {};
   const targets = branchOptions(null).filter(o => num(o.value) !== num(s.branchId));
   openModal(modalShell('Transfer Branch', `
-    <form id="transfer-form" class="space-y-4">
-      <p class="text-sm text-slate-600">Move <strong>${esc(s.fullName || 'this student')}</strong>${s.branchName ? ` from <strong>${esc(s.branchName)}</strong>` : ''} to another branch.
+    <form id="transfer-form" style="display:grid;row-gap:20px">
+      <p class="text-sm" style="color:var(--text-2)">Move <strong>${esc(s.fullName || 'this student')}</strong>${s.branchName ? ` from <strong>${esc(s.branchName)}</strong>` : ''} to another branch.
       Course, time, payment history, balances and unpaid stages are preserved.</p>
-      ${field('Target branch *', selectInput('toBranchId',
-        [{ value: '', label: 'Select branch…' }, ...targets], '', 'required'))}
-      ${field('Notes', `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000"></textarea>`)}
-      <div class="flex gap-3 justify-end">${formButtons('Transfer Student')}</div>
-    </form>`));
+      ${field('Target branch *', selectInput('toBranchId', targets, '', 'required',
+        { placeholder: 'Select branch', required: true }))}
+      ${field('Notes', textareaInput('notes', '', 'maxlength="2000"'))}
+      ${formButtons('Transfer Student')}
+    </form>`), 'sm');
   document.getElementById('transfer-form').addEventListener('submit', event => submitForm(event, async fd => {
     await apiJson(`/api/students/${studentId}/transfer-branch`, 'POST', {
       toBranchId: num(fd.get('toBranchId')), notes: fd.get('notes').trim()
@@ -1669,7 +2202,7 @@ function bulkSectionOptions(targetIntakeId, selected = '') {
       .filter(sec => sec.status === 'Active' && (!targetIntakeId || sec.intakeId === num(targetIntakeId)))
       .map(sectionComboOption)];
   return comboInput('bulkTargetSection', options, selected,
-    { placeholder: 'Search target section…', onchange: 'ui.bulkTargetSection=this.value' });
+    { placeholder: 'Select target section', onchange: 'ui.bulkTargetSection=this.value' });
 }
 function toggleEnrollmentCheck(id, checked) {
   if (checked) ui.enrollmentChecked[id] = true; else delete ui.enrollmentChecked[id];
@@ -1683,7 +2216,7 @@ function selectAllEnrollments(checked) {
   (ui.visibleEnrollmentIds || []).forEach(id => {
     if (checked) ui.enrollmentChecked[id] = true; else delete ui.enrollmentChecked[id];
   });
-  document.querySelectorAll('.enrollment-check').forEach(cb => { if (!cb.disabled) cb.checked = checked; });
+  document.querySelectorAll('[data-enrollment-check]').forEach(cb => { if (!cb.disabled) cb.checked = checked; });
   updateBulkCount();
 }
 function refreshBulkSections(hiddenInput) {
@@ -1731,7 +2264,7 @@ async function bulkMoveEnrollments() {
 // them appear in Class Sections and Attendance.
 function selectNoTimeEnrollments() {
   (ui.visibleNoTimeEnrollmentIds || []).forEach(id => { ui.enrollmentChecked[id] = true; });
-  document.querySelectorAll('.enrollment-check').forEach(cb => {
+  document.querySelectorAll('[data-enrollment-check]').forEach(cb => {
     const match = (cb.getAttribute('onchange') || '').match(/toggleEnrollmentCheck\((\d+)/);
     if (match && ui.enrollmentChecked[match[1]]) cb.checked = true;
   });
@@ -1789,34 +2322,43 @@ async function bulkAssignTime() {
 function refreshEnrollmentCourse(form) {
   refreshCourseModules(form, 'enrollment-module-wrap');
   refreshFirstPayment(form);
+  refreshStudentSectionInfo(form);
 }
 function openEnrollmentForm(preset = {}) {
   const existing = preset.enrollmentId ? state.enrollments.find(e => e.id === preset.enrollmentId) : null;
   const studentId = existing?.studentId || preset.studentId || '';
-  const courseId = existing?.courseId || preset.courseId || state.courses.find(c => c.isActive)?.id || '';
-  const intakeId = existing?.intakeId || preset.intakeId || state.intakes.find(i => i.registrationOpen)?.id || '';
+  const courseId = existing?.courseId || preset.courseId || '';
+  const intakeId = existing?.intakeId || preset.intakeId || '';
   const course = state.courses.find(c => c.id === num(courseId));
   const students = state.students.filter(s => s.status === 'Active' || s.id === num(studentId));
   openModal(modalShell(existing ? 'Edit Study Details' : 'Enroll in Course', `
-    <form id="enrollment-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <div class="sm:col-span-2">${field('Student *', comboInput('studentId',
+    <form id="enrollment-form" class="fk-form-grid">
+      ${formSection('Student')}
+      <div class="fk-span-2">${field('Student *', comboInput('studentId',
         studentComboOptions(students), studentId,
-        { placeholder: 'Search student ID, name or phone…', required: true }))}</div>
+        { placeholder: 'Select student', required: true, forceCombo: true }),
+        '', { prefilled: !!preset.studentId })}</div>
+      ${formSection('Course & time')}
       ${field('Course *', comboInput('courseId',
         courseComboOptions(state.courses.filter(c => c.isActive || c.id === num(courseId)), true), courseId,
-        { placeholder: 'Search course…', required: true, onchange: 'refreshEnrollmentCourse(this.form)' }))}
-      <div id="enrollment-module-wrap" class="contents">${moduleField(courseId, existing?.moduleId || '')}</div>
+        { placeholder: 'Select course', required: true, onchange: 'refreshEnrollmentCourse(this.form)' }),
+        '', { prefilled: !!preset.courseId })}
+      <div id="enrollment-module-wrap" class="contents">${moduleField(courseId, existing?.moduleId || '', 'refreshStudentSectionInfo(this.form)')}</div>
       ${field('Batch *', comboInput('intakeId', batchComboOptions(state.intakes), intakeId,
-        { placeholder: 'Search batch…', required: true }))}
+        { placeholder: 'Select batch', required: true, onchange: 'refreshStudentSectionInfo(this.form)' }),
+        '', { prefilled: !!preset.intakeId })}
       ${studentTimeField(existing?.timeSlotId || '')}
-      ${field('Schedule type', selectInput('scheduleType', ['Normal', 'Weekend'],
+      ${field('Schedule type', segmentedInput('scheduleType', ['Normal', 'Weekend'],
         existing?.scheduleType || (course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal')))}
       ${field('Start date', dateInput('startDate', existing?.startDate || todayInput()))}
+      ${formSection('Payment')}
       ${existing
-        ? field('Discount ($)', numberInput('discount', existing?.discount ?? 0, 'min="0" step="0.01"'))
+        ? field('Discount', numberInput('discount', existing?.discount ?? 0, 'min="0" step="0.01"', { prefix: '$' }))
         : firstPaymentFields(courseId)}
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(existing ? 'Save Changes' : 'Enroll Student')}</div>
-    </form>`));
+      ${formButtons(existing ? 'Save Changes' : 'Enroll Student')}
+    </form>`), 'lg');
+  refreshStudentSectionInfo(document.getElementById('enrollment-form'));
+  refreshFirstPaymentSummary(document.getElementById('enrollment-form'));
   document.getElementById('enrollment-form').addEventListener('submit', event => submitForm(event, async fd => {
     const chosenCourse = state.courses.find(c => c.id === num(fd.get('courseId')));
     const student = state.students.find(s => s.id === num(fd.get('studentId')));
@@ -1989,30 +2531,33 @@ function renderClasses() {
 
 function openSectionForm(sectionId = null) {
   const s = sectionId ? state.sections.find(x => x.id === sectionId) : null;
-  const courseId = s?.courseId || state.courses.find(c => c.isActive)?.id || '';
+  const courseId = s?.courseId || '';
   const modules = state.courses.find(c => c.id === num(courseId))?.modules || [];
   openModal(modalShell(s ? 'Edit Class Section' : 'Add Class Section', `
-    <form id="section-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${field('Section name *', textInput('sectionName', s?.sectionName || '', 'required maxlength="80" placeholder="Section A"'))}
+    <form id="section-form" class="fk-form-grid">
+      ${formSection('Basics')}
+      ${field('Section name *', textInput('sectionName', s?.sectionName || '', 'required maxlength="80" placeholder="e.g. 2pm Afternoon"'))}
       ${field('Course *', comboInput('courseId',
         courseComboOptions(state.courses.filter(c => c.isActive || c.id === num(courseId))), courseId,
-        { placeholder: 'Search course…', required: true, onchange: 'refreshSectionModules(this.form)' }))}
-      ${field('Component / Module', `<span id="section-module-wrap">${sectionModuleCombo(modules, s?.moduleId || '')}</span>`)}
+        { placeholder: 'Select course', required: true, onchange: 'refreshSectionModules(this.form)' }))}
+      <div id="section-module-wrap" class="contents">${sectionModuleField(courseId, modules, s?.moduleId || '')}</div>
       ${field('Batch *', comboInput('intakeId', batchComboOptions(state.intakes), s?.intakeId || '',
-        { placeholder: 'Search batch…', required: true }))}
-      ${field('Max capacity *', numberInput('maxCapacity', s?.maxCapacity ?? 30, 'required min="1" max="10000"'))}
+        { placeholder: 'Select batch', required: true }))}
+      ${formSection('Capacity & location')}
+      ${field('Max capacity *', numberInput('maxCapacity', s?.maxCapacity ?? 30,
+        'required min="1" max="10000" step="1"', { suffix: 'seats', stepper: true }))}
       ${field('Room', comboInput('roomId',
         [{ value: '', label: 'No default room' },
          ...roomComboOptions(state.rooms.filter(r => r.status === 'Available' || r.id === s?.roomId))],
-        s?.roomId || '', { placeholder: 'Search room…' }))}
+        s?.roomId || '', { placeholder: 'Select room' }))}
       ${field('Instructor', comboInput('instructorId',
         [{ value: '', label: 'No default instructor' },
          ...instructorComboOptions(state.instructors.filter(i => i.status === 'Active' || i.id === s?.instructorId))],
-        s?.instructorId || '', { placeholder: 'Search instructor…' }))}
-      ${field('Status *', selectInput('status', ['Active', 'Inactive', 'Completed', 'Cancelled'], s?.status || 'Active', 'required'))}
+        s?.instructorId || '', { placeholder: 'Select instructor' }))}
       ${field('Branch', selectInput('branchId', branchOptions('Shared / all branches'), s?.branchId ?? ''))}
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Create Section')}</div>
-    </form>`));
+      ${field('Status *', segmentedInput('status', ['Active', 'Inactive', 'Completed', 'Cancelled'], s?.status || 'Active'))}
+      ${formButtons(s ? 'Save Changes' : 'Create Section')}
+    </form>`), 'lg');
   document.getElementById('section-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
       sectionName: fd.get('sectionName').trim(), status: fd.get('status') || 'Active',
@@ -2030,16 +2575,23 @@ function openSectionForm(sectionId = null) {
     renderCurrentView();
   }));
 }
-function sectionModuleCombo(modules, selected = '') {
-  return comboInput('moduleId',
+function sectionModuleField(courseId, modules, selected = '') {
+  if (!courseId) {
+    return field('Component', selectInput('moduleId', [], '', 'disabled',
+      { placeholder: 'Select component' }), 'Choose a course first');
+  }
+  if (!(modules || []).length) return '';
+  return field('Component', comboInput('moduleId',
     [{ value: '', label: 'Whole course' },
-     ...(modules || []).map(m => ({ value: m.id, label: m.name,
+     ...modules.map(m => ({ value: m.id, label: m.name,
        sub: m.sequenceOrder ? `Component ${num(m.sequenceOrder)}` : '' }))],
-    selected, { placeholder: 'Search component…' });
+    selected, { placeholder: 'Select component' }));
 }
 function refreshSectionModules(form) {
-  const course = state.courses.find(c => c.id === num(form.querySelector('[name="courseId"]').value));
-  document.getElementById('section-module-wrap').innerHTML = sectionModuleCombo(course?.modules || []);
+  const courseId = form.querySelector('[name="courseId"]').value;
+  const course = state.courses.find(c => c.id === num(courseId));
+  document.getElementById('section-module-wrap').innerHTML =
+    sectionModuleField(courseId, course?.modules || []);
 }
 async function deleteSection(sectionId) {
   if (!await confirmAction('Delete Section',
@@ -2079,22 +2631,23 @@ function openScheduleForm(sectionId, scheduleId = null) {
   const section = state.sections.find(s => s.id === sectionId);
   const schedule = scheduleId ? (section?.schedules || []).find(sc => sc.id === scheduleId) : null;
   openModal(modalShell(schedule ? 'Edit Schedule' : 'Add Schedule', `
-    <form id="schedule-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <p class="sm:col-span-2 text-sm text-slate-600">${esc(sectionDisplayLabel(section, true) || section?.sectionName || '')}</p>
-      ${field('Day *', selectInput('dayOfWeek', DAYS, schedule?.dayOfWeek || 'Saturday', 'required'))}
+    <form id="schedule-form" class="fk-form-grid">
+      <p class="fk-span-2 text-sm" style="color:var(--text-2)">${esc(sectionDisplayLabel(section, true) || section?.sectionName || '')}</p>
+      ${field('Day *', selectInput('dayOfWeek', DAYS, schedule?.dayOfWeek || '', 'required',
+        { placeholder: 'Select day', required: true }))}
       ${field('Time slot *', comboInput('timeSlotId', timeSlotComboOptions(),
-        schedule?.timeSlotId || '', { placeholder: 'Search time…', required: true }))}
+        schedule?.timeSlotId || '', { placeholder: 'Select time slot', required: true }))}
       ${field('Room', comboInput('roomId',
         [{ value: '', label: `Section default (${section?.roomName || 'none'})` },
          ...roomComboOptions(state.rooms.filter(r => r.status === 'Available'))],
         schedule && schedule.roomId !== section?.roomId ? schedule.roomId : '',
-        { placeholder: 'Search room…' }))}
+        { placeholder: 'Select room' }))}
       ${field('Instructor', comboInput('instructorId',
         [{ value: '', label: `Section default (${section?.instructorName || 'none'})` },
          ...instructorComboOptions(state.instructors.filter(i => i.status === 'Active'))],
         schedule && schedule.instructorId !== section?.instructorId ? schedule.instructorId : '',
-        { placeholder: 'Search instructor…' }))}
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(schedule ? 'Save Schedule' : 'Add Schedule')}</div>
+        { placeholder: 'Select instructor' }))}
+      ${formButtons(schedule ? 'Save Schedule' : 'Add Schedule')}
     </form>`));
   document.getElementById('schedule-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
@@ -2421,8 +2974,8 @@ function renderAttendanceToolbar() {
       <button type="button" class="btn btn-secondary" onclick="attendanceGoToday()">Today</button>
       <button type="button" class="btn btn-secondary" aria-label="Next" onclick="attendanceShift(1)"><i class="fa-solid fa-chevron-right"></i></button>
       <strong>${esc(ui.attendanceView === 'roster' ? friendlyDate(date) : range.label)}</strong>
-      <input type="date" value="${esc(date)}" aria-label="Jump to date"
-        onchange="attendanceJumpToDate(this.value)" class="${inputCls}" style="width:auto">
+      <span class="fk-toolbar-control">${dateInput('attendanceJump', date, '',
+        { ariaLabel: 'Jump to date', onchange: 'attendanceJumpToDate(this.value)' })}</span>
     </div>
     <div class="chip-row" role="group" aria-label="Class section">
       ${sections.length ? sections.map(sec => {
@@ -2936,15 +3489,14 @@ function renderCourses() {
 function openCategoryForm(categoryId = null) {
   const cat = categoryId ? state.categories.find(c => c.id === categoryId) : null;
   openModal(modalShell(cat ? 'Edit Category' : 'Add Category', `
-    <form id="category-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${field('Name *', textInput('name', cat?.name || '', 'required maxlength="100"'))}
-      ${field('Code *', textInput('code', cat?.code || '', 'required maxlength="30"'))}
+    <form id="category-form" class="fk-form-grid">
+      ${field('Name *', textInput('name', cat?.name || '', 'required maxlength="100" placeholder="Category name"'))}
+      ${field('Code *', textInput('code', cat?.code || '', 'required maxlength="30" placeholder="Category code"'))}
       ${field('Default days', textInput('defaultDays', cat?.defaultDays || 'Saturday to Wednesday', 'maxlength="100"'))}
-      ${field('Exams', selectInput('hasExams', [{ value: 'true', label: 'Has exams' }, { value: 'false', label: 'No exams' }],
-        String(cat?.hasExams ?? true)))}
-      <div class="sm:col-span-2">${field('Description',
-        `<textarea name="description" rows="3" class="${inputCls}" maxlength="500">${esc(cat?.description || '')}</textarea>`)}</div>
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(cat ? 'Save Changes' : 'Add Category')}</div>
+      ${field('Exams', switchInput('hasExams', cat?.hasExams ?? true,
+        { label: 'Has exams', description: 'Courses in this category can schedule exams' }))}
+      <div class="fk-span-2">${field('Description', textareaInput('description', cat?.description || '', 'maxlength="500"'))}</div>
+      ${formButtons(cat ? 'Save Changes' : 'Add Category')}
     </form>`));
   document.getElementById('category-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
@@ -2967,30 +3519,57 @@ async function deleteCategory(categoryId) {
   } catch (err) { showToast(err.message, 'error'); }
 }
 
+function refreshCourseCategory(form) {
+  if (!form) return;
+  const category = state.categories.find(cat => cat.id === num(form.querySelector('[name="categoryId"]')?.value));
+  const wrap = form.querySelector('[data-exams-switch]');
+  if (!wrap) return;
+  const button = wrap.querySelector('.fk-switch');
+  const hidden = wrap.querySelector('input[type="hidden"]');
+  const reason = wrap.querySelector('.fk-switch-reason');
+  const noExams = !!category && category.hasExams === false;
+  button.disabled = noExams;
+  if (noExams) {
+    hidden.value = 'false';
+    button.setAttribute('aria-checked', 'false');
+    reason.textContent = `The ${category.name} category has no exams, so exams are off for this course.`;
+    reason.style.display = '';
+  } else {
+    reason.textContent = '';
+    reason.style.display = 'none';
+  }
+}
 function openCourseForm(courseId = null) {
   const c = courseId ? state.courses.find(x => x.id === courseId) : null;
   openModal(modalShell(c ? 'Edit Course' : 'Add Course', `
-    <form id="course-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${field('Course name *', textInput('name', c?.name || '', 'required maxlength="120"'))}
-      ${field('Code', textInput('code', c?.code || '', 'maxlength="30" placeholder="Auto-generated if blank"'))}
+    <form id="course-form" class="fk-form-grid">
+      ${field('Course name *', textInput('name', c?.name || '', 'required maxlength="120" placeholder="Course name"'))}
+      ${field('Code', textInput('code', c?.code || '', 'maxlength="30"'), 'Auto-generated if blank')}
       ${field('Category *', comboInput('categoryId',
         state.categories.map(cat => ({ value: cat.id, label: cat.name, sub: cat.code || '' })),
-        c?.categoryId || '', { placeholder: 'Search category…', required: true }))}
-      ${field('Duration (months) *', numberInput('durationMonths', c?.durationMonths ?? 2, 'required min="1" max="60"'))}
-      ${field('Default fee ($) *', numberInput('defaultFee', c?.defaultFee ?? 15, 'required min="0" step="0.01"'))}
-      ${field('Schedule type', selectInput('defaultScheduleType', ['Normal', 'Weekend', 'Both'], c?.defaultScheduleType || 'Normal'))}
-      ${field('Exams', selectInput('hasExams', [{ value: 'true', label: 'Has exams' }, { value: 'false', label: 'No exams' }],
-        String(c?.hasExams ?? true)), 'Categories without exams always disable exams.')}
-      ${field('Certificate', selectInput('certificateRequired',
-        [{ value: 'true', label: 'Certificate required' }, { value: 'false', label: 'No certificate' }],
-        String(c?.certificateRequired ?? true)))}
-      ${field('Status', selectInput('isActive', [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }],
-        String(c?.isActive ?? true)))}
+        c?.categoryId || '', { placeholder: 'Select category', required: true,
+          onchange: 'refreshCourseCategory(this.form)' }))}
+      ${field('Duration *', numberInput('durationMonths', c?.durationMonths ?? 2,
+        'required min="1" max="60" step="1"', { suffix: 'months', stepper: true }))}
+      ${field('Default fee *', numberInput('defaultFee', c?.defaultFee ?? 15,
+        'required min="0" step="0.01"', { prefix: '$' }))}
+      <div class="fk-span-2">${field('Schedule type', radioCards('defaultScheduleType', [
+        { value: 'Normal', label: 'Normal', description: 'Sat–Wed' },
+        { value: 'Weekend', label: 'Weekend', description: 'Thu–Fri' },
+        { value: 'Both', label: 'Both', description: 'Normal and weekend days' }
+      ], c?.defaultScheduleType || 'Normal'))}</div>
+      <div data-exams-switch>${field('Exams', switchInput('hasExams', c?.hasExams ?? true,
+        { label: 'Has exams', description: 'Students sit exams for this course' }))}</div>
+      ${field('Certificate', switchInput('certificateRequired', c?.certificateRequired ?? true,
+        { label: 'Certificate required', description: 'A certificate is issued on completion' }))}
+      ${field('Status', switchInput('isActive', c?.isActive ?? true,
+        { label: 'Active', description: 'Course is open for enrollment' }))}
       ${field('Branch', selectInput('branchId', branchOptions('Shared / all branches'), c?.branchId ?? ''))}
-      <div class="sm:col-span-2">${field('Description',
-        `<textarea name="description" rows="3" class="${inputCls}" maxlength="2000">${esc(c?.description || '')}</textarea>`)}</div>
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(c ? 'Save Changes' : 'Add Course')}</div>
-    </form>`));
+      <div class="fk-span-2">${field('Description', textareaInput('description', c?.description || '', 'maxlength="2000"'))}</div>
+      ${formButtons(c ? 'Save Changes' : 'Add Course')}
+    </form>`), 'lg');
+  refreshCourseCategory(document.getElementById('course-form'));
+  modalSnapshot = modalControlValues();
   document.getElementById('course-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
       name: fd.get('name').trim(), code: fd.get('code').trim(), categoryId: num(fd.get('categoryId')),
@@ -3069,17 +3648,16 @@ function openIntakeForm(intakeId = null) {
   const defaultStart = i?.startDate || new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
   const defaultEnd = i?.endDate || new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString();
   openModal(modalShell(i ? 'Edit Intake' : 'New Intake', `
-    <form id="intake-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <form id="intake-form" class="fk-form-grid">
       ${field('Name *', textInput('name', i?.name || '', 'required maxlength="100" placeholder="January 2027 Batch"'))}
-      ${field('Code', textInput('code', i?.code || '', 'maxlength="40" placeholder="Auto-generated if blank"'))}
-      ${field('Start date *', dateInput('startDate', defaultStart, 'required'))}
-      ${field('End date *', dateInput('endDate', defaultEnd, 'required'))}
-      ${field('Registration', selectInput('registrationOpen',
-        [{ value: 'true', label: 'Open' }, { value: 'false', label: 'Closed' }], String(i?.registrationOpen ?? true)))}
+      ${field('Code', textInput('code', i?.code || '', 'maxlength="40"'), 'Auto-generated if blank')}
+      ${field('Start date *', dateInput('startDate', defaultStart, 'required', { ariaLabel: 'Start date' }))}
+      ${field('End date *', dateInput('endDate', defaultEnd, 'required', { ariaLabel: 'End date' }))}
+      ${field('Registration', switchInput('registrationOpen', i?.registrationOpen ?? true,
+        { label: 'Registration open', description: 'Students can enroll in this intake' }))}
       ${field('Branch', selectInput('branchId', branchOptions('Shared / all branches'), i?.branchId ?? ''))}
-      <div class="sm:col-span-2">${field('Notes',
-        `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000">${esc(i?.notes || '')}</textarea>`)}</div>
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(i ? 'Save Changes' : 'Create Intake')}</div>
+      <div class="fk-span-2">${field('Notes', textareaInput('notes', i?.notes || '', 'maxlength="2000"'))}</div>
+      ${formButtons(i ? 'Save Changes' : 'Create Intake')}
     </form>`));
   document.getElementById('intake-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
@@ -3205,16 +3783,13 @@ function renderPayments() {
       ${searchBox(ui.monthlySearch, "ui.monthlySearch=this.value;loadMonthlyLedgers()", 'Search ID, name or phone…')}
       <div style="min-width:200px">${comboInput('monthlyCourse',
         [{ value: '', label: 'All courses' }, ...courseComboOptions(state.courses)], ui.monthlyCourse,
-        { placeholder: 'Course…', onchange: 'ui.monthlyCourse=this.value;loadMonthlyLedgers()' })}</div>
+        { placeholder: 'Select course', onchange: 'ui.monthlyCourse=this.value;loadMonthlyLedgers()' })}</div>
       <div style="min-width:200px">${comboInput('monthlyIntake',
         [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], ui.monthlyIntake,
-        { placeholder: 'Batch…', onchange: 'ui.monthlyIntake=this.value;ui.intakeScope=this.value;loadMonthlyLedgers()' })}</div>
-      <input type="month" value="${esc(ui.monthlyMonth)}" aria-label="Month"
-        onchange="ui.monthlyMonth=this.value;loadMonthlyLedgers()" class="${inputCls}" style="width:auto">
-      <label class="flex items-center gap-2 text-sm font-semibold" style="min-height:44px">
-        <input type="checkbox" role="switch" ${ui.monthlyMissingOnly ? 'checked' : ''}
-          onchange="ui.monthlyMissingOnly=this.checked;loadMonthlyLedgers()" class="w-5 h-5 accent-emerald-600">
-        Missing only</label>
+        { placeholder: 'Select batch', onchange: 'ui.monthlyIntake=this.value;ui.intakeScope=this.value;loadMonthlyLedgers()' })}</div>
+      ${monthInput(ui.monthlyMonth, 'ui.monthlyMonth=this.value;loadMonthlyLedgers()', 'Month')}
+      ${switchInput('monthlyMissingOnly', ui.monthlyMissingOnly,
+        { label: 'Missing only', onchange: 'ui.monthlyMissingOnly=this.value===\'true\';loadMonthlyLedgers()' })}
     </div>
     <div id="monthly-results">${skeletonRows(4)}</div>`;
   }
@@ -3223,19 +3798,17 @@ function renderPayments() {
       ${searchBox(ui.paymentSearch, "ui.paymentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search receipt or student…')}
       <div style="min-width:180px">${comboInput('paymentCourse',
         [{ value: '', label: 'All courses' }, ...courseComboOptions(state.courses)], ui.paymentCourse,
-        { placeholder: 'Course…', onchange: 'ui.paymentCourse=this.value;renderCurrentView()' })}</div>
+        { placeholder: 'Select course', onchange: 'ui.paymentCourse=this.value;renderCurrentView()' })}</div>
       <div style="min-width:180px">${comboInput('paymentIntake',
         [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], ui.paymentIntake,
-        { placeholder: 'Batch…', onchange: 'ui.paymentIntake=this.value;ui.intakeScope=this.value;renderCurrentView()' })}</div>
-      <label class="text-sm" style="color:var(--text-2)">From <input type="date" value="${esc(ui.paymentFrom)}"
-        onchange="ui.paymentFrom=this.value;renderCurrentView()" class="${inputCls}" style="width:auto"></label>
-      <label class="text-sm" style="color:var(--text-2)">To <input type="date" value="${esc(ui.paymentTo)}"
-        onchange="ui.paymentTo=this.value;renderCurrentView()" class="${inputCls}" style="width:auto"></label>
-      <select aria-label="Payment method" onchange="ui.paymentMethod=this.value;renderCurrentView()"
-        class="border border-slate-300 rounded-lg px-2 bg-white text-sm">
-        <option value="">Method</option>
-        ${PAYMENT_METHODS.map(m => `<option ${ui.paymentMethod === m ? 'selected' : ''}>${m}</option>`).join('')}
-      </select>
+        { placeholder: 'Select batch', onchange: 'ui.paymentIntake=this.value;ui.intakeScope=this.value;renderCurrentView()' })}</div>
+      <span class="fk-toolbar-control">${field('From', dateInput('paymentFrom', ui.paymentFrom, '',
+        { ariaLabel: 'From date', onchange: 'ui.paymentFrom=this.value;renderCurrentView()' }))}</span>
+      <span class="fk-toolbar-control">${field('To', dateInput('paymentTo', ui.paymentTo, '',
+        { ariaLabel: 'To date', onchange: 'ui.paymentTo=this.value;renderCurrentView()' }))}</span>
+      ${filterControl('paymentMethodFilter', 'Method', ui.paymentMethod,
+        [['', 'Method'], ...PAYMENT_METHODS.map(m => [m, m])],
+        'ui.paymentMethod=this.value;renderCurrentView()')}
       <span class="text-sm" style="color:var(--text-2)">${plural(rows.length, 'payment')}</span>
     </div>
     ${filterChips([
@@ -3273,7 +3846,8 @@ function openPaymentForm(preset = {}) {
     const presetEnrollment = state.enrollments.find(e => e.id === preset.enrollmentId);
     if (presetEnrollment) options = [presetEnrollment, ...options];
   }
-  const selected = options.find(e => e.id === preset.enrollmentId) || options[0];
+  const selected = options.find(e => e.id === preset.enrollmentId) ||
+    (preset.studentId && options.length === 1 ? options[0] : null);
   if (!options.length) {
     openModal(modalShell('Record Payment',
       '<p class="text-sm text-slate-600">There is no student with an outstanding balance to pay. Enroll a student first, or check that fees are not already settled.</p>',
@@ -3282,17 +3856,19 @@ function openPaymentForm(preset = {}) {
   }
   const idempotencyKey = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
   openModal(modalShell('Record Payment', `
-    <form id="payment-form" class="space-y-4">
-      ${field('Student *', comboInput('enrollmentId', enrollmentComboOptions(options), selected.id,
-        { placeholder: 'Search student ID, name or phone…', required: true,
-          onchange: 'refreshPaymentBalance(this.form)' }))}
-      <div id="payment-balance" class="bg-slate-50 rounded-2xl px-4 py-3 text-sm"></div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        ${field('Amount ($) *', numberInput('amount', '', 'required min="0.01" step="0.01"'))}
-        ${field('Method *', selectInput('paymentMethod', PAYMENT_METHODS, 'Cash', 'required'))}
+    <form id="payment-form" style="display:grid;row-gap:20px">
+      ${field('Student *', comboInput('enrollmentId', enrollmentComboOptions(options), selected?.id || '',
+        { placeholder: 'Select student', required: true, forceCombo: true,
+          onchange: 'refreshPaymentBalance(this.form)' }),
+        '', { prefilled: !!selected })}
+      <div id="payment-balance" class="card" style="display:none"></div>
+      <div>
+        ${field('Amount *', numberInput('amount', '', 'required min="0.01" step="0.01"', { prefix: '$' }))}
+        <div id="payment-quick-fill" style="margin-top:8px"></div>
       </div>
-      ${field('Notes', `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000"></textarea>`)}
-      <div class="flex gap-3 justify-end">${formButtons('Record Payment')}</div>
+      ${field('Method *', segmentedInput('paymentMethod', PAYMENT_METHODS, 'Cash'))}
+      ${field('Notes', textareaInput('notes', '', 'maxlength="2000"'))}
+      ${formButtons('Record Payment')}
     </form>`));
   const form = document.getElementById('payment-form');
   refreshPaymentBalance(form);
@@ -3317,24 +3893,48 @@ function openPaymentForm(preset = {}) {
   }));
 }
 function refreshPaymentBalance(form) {
-  const enrollment = state.enrollments.find(e => e.id === num(form.querySelector('[name="enrollmentId"]').value));
+  const enrollment = state.enrollments.find(e => e.id === num(form.querySelector('[name="enrollmentId"]')?.value));
   const box = document.getElementById('payment-balance');
-  if (!enrollment || !box) return;
+  const quickFill = document.getElementById('payment-quick-fill');
+  if (!box) return;
+  if (!enrollment) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    if (quickFill) quickFill.innerHTML = '';
+    return;
+  }
+  box.style.display = '';
   const ledger = (state.monthlyLedgers || []).find(l => num(l.enrollmentId) === num(enrollment.id));
   const info = stageInfo(ledger || enrollment, enrollment.courseId, enrollment.totalPaid) ||
     stageInfo(enrollment, enrollment.courseId, enrollment.totalPaid);
+  const due = info && info.due !== null ? num(info.due)
+    : ledger ? num(ledger.currentMonthOutstanding) : num(enrollment.remainingBalance);
   const stageLine = info && (info.label || info.due !== null)
-    ? `<span class="block mt-2">Current stage <strong>${esc(info.label || '—')}</strong>${info.due !== null ? ` · due <strong class="text-rose-600">${money(info.due)}</strong>` : ''}${info.totalStages ? ` · ${num(info.paidStages)}/${num(info.totalStages)} stages paid` : ''}</span>`
-    : (ledger ? `<span class="block mt-2">Current month outstanding <strong class="text-rose-600">${money(ledger.currentMonthOutstanding)}</strong></span>` : '');
-  box.innerHTML = (isDiplomaCourse(enrollment.courseName)
-    ? `Paid so far <strong class="text-emerald-700">${money(enrollment.totalPaid)}</strong>`
-    : `Expected <strong>${money(enrollment.totalExpectedAmount)}</strong> ·
-    Paid <strong class="text-emerald-700">${money(enrollment.totalPaid)}</strong> ·
-    Remaining <strong class="text-rose-600">${money(enrollment.remainingBalance)}</strong>`) +
-    stageLine +
-    `${ledger && (ledger.missingMonths || []).length ? `<span class="flex flex-wrap items-center gap-2 mt-1.5"><span class="text-xs font-bold text-rose-700">Missing:</span>${missingChips(ledger.missingMonths)}</span>` : ''}`;
+    ? `<span class="block mt-2">Current stage <strong>${esc(info.label || '—')}</strong> · amount due <strong style="color:var(--danger)">${money(due)}</strong></span>`
+    : (ledger ? `<span class="block mt-2">Current month outstanding <strong style="color:var(--danger)">${money(ledger.currentMonthOutstanding)}</strong></span>` : '');
+  const progress = info?.totalStages
+    ? `<span class="block mt-3"><span class="progress block"><span style="display:block;height:100%;width:${Math.min(100, Math.round(num(info.paidStages) / num(info.totalStages) * 100))}%;background:var(--brand)"></span></span>
+       <span class="block text-xs mt-1" style="color:var(--text-2)">${num(info.paidStages)} of ${num(info.totalStages)} stages paid</span></span>`
+    : '';
+  box.innerHTML = `<span class="block text-sm">Paid so far <strong style="color:var(--success)">${money(enrollment.totalPaid)}</strong>` +
+    (isDiplomaCourse(enrollment.courseName) ? '' :
+      ` · Expected <strong>${money(enrollment.totalExpectedAmount)}</strong> · Remaining <strong style="color:var(--danger)">${money(enrollment.remainingBalance)}</strong>`) +
+    `</span>` + stageLine + progress +
+    `${ledger && (ledger.missingMonths || []).length ? `<span class="flex flex-wrap items-center gap-2 mt-2"><span class="text-xs font-bold" style="color:var(--danger)">Missing:</span>${missingChips(ledger.missingMonths)}</span>` : ''}`;
   const amount = form.querySelector('[name="amount"]');
   amount.max = enrollment.remainingBalance;
+  if (quickFill) {
+    quickFill.innerHTML = due > 0
+      ? `<button type="button" class="fk-quick-chip" onclick="fkFillAmount(this, ${due})">Pay due ${money(due)}</button>`
+      : '';
+  }
+}
+function fkFillAmount(button, amount) {
+  const input = button.closest('form')?.querySelector('[name="amount"]');
+  if (!input) return;
+  input.value = amount;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
 }
 async function voidPayment(paymentId) {
   const reason = await reasonPrompt('Void Payment', 'Reason for voiding this payment *');
@@ -3371,6 +3971,7 @@ async function showReceiptModal(receiptNumber) {
   const modal = document.getElementById('receipt-modal');
   modal.classList.remove('hidden');
   modal.classList.add('flex');
+  modal.querySelector('button')?.focus();
 }
 function closeReceiptModal() {
   const modal = document.getElementById('receipt-modal');
@@ -3437,31 +4038,37 @@ function renderExams() {
 function examCourseOptions() {
   return courseComboOptions(state.courses.filter(c => c.isActive && c.hasExams));
 }
-function examModuleCombo(modules, selected = '') {
-  return comboInput('moduleId',
+function examModuleField(courseId, modules, selected = '') {
+  if (!courseId) {
+    return field('Component', selectInput('moduleId', [], '', 'disabled',
+      { placeholder: 'Select component' }), 'Choose a course first');
+  }
+  if (!(modules || []).length) return '';
+  return field('Component', comboInput('moduleId',
     [{ value: '', label: 'Whole course' },
-     ...(modules || []).map(m => ({ value: m.id, label: m.name,
+     ...modules.map(m => ({ value: m.id, label: m.name,
        sub: m.sequenceOrder ? `Component ${num(m.sequenceOrder)}` : '' }))],
-    selected, { placeholder: 'Search component…' });
+    selected, { placeholder: 'Select component' }));
 }
 function openExamForm(examId = null) {
   const e = examId ? state.exams.find(x => x.id === examId) : null;
-  const courseId = e?.courseId || examCourseOptions()[0]?.value || '';
+  const courseId = e?.courseId || '';
   const modules = (state.courses.find(c => c.id === num(courseId))?.modules || []).filter(m => m.examRequired);
   openModal(modalShell(e ? 'Edit Exam' : 'Schedule Exam', `
-    <form id="exam-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <div class="sm:col-span-2">${field('Exam title *', textInput('title', e?.title || '', 'required maxlength="120"'))}</div>
+    <form id="exam-form" class="fk-form-grid">
+      <div class="fk-span-2">${field('Exam title *', textInput('title', e?.title || '', 'required maxlength="120" placeholder="Exam title"'))}</div>
       ${field('Course *', comboInput('courseId', examCourseOptions(), courseId,
-        { placeholder: 'Search course…', required: true, onchange: 'refreshExamModules(this.form)' }))}
-      ${field('Component / Module', `<span id="exam-module-wrap">${examModuleCombo(modules, e?.moduleId || '')}</span>`)}
+        { placeholder: 'Select course', required: true, onchange: 'refreshExamModules(this.form)' }))}
+      <div id="exam-module-wrap" class="contents">${examModuleField(courseId, modules, e?.moduleId || '')}</div>
       ${field('Batch *', comboInput('intakeId', batchComboOptions(state.intakes), e?.intakeId || '',
-        { placeholder: 'Search batch…', required: true }))}
-      ${field('Exam date *', dateInput('examDate', e?.examDate || todayInput(), 'required'))}
-      ${field('Max marks *', numberInput('maxMarks', e?.maxMarks ?? 100, 'required min="0.01" step="0.01"'))}
-      ${field('Pass marks *', numberInput('passMarks', e?.passMarks ?? 50, 'required min="0" step="0.01"'))}
-      <div class="sm:col-span-2">${field('Remarks',
-        `<textarea name="remarks" rows="2" class="${inputCls}" maxlength="2000">${esc(e?.remarks || '')}</textarea>`)}</div>
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(e ? 'Save Changes' : 'Schedule Exam')}</div>
+        { placeholder: 'Select batch', required: true }))}
+      ${field('Exam date *', dateInput('examDate', e?.examDate || todayInput(), 'required', { ariaLabel: 'Exam date' }))}
+      ${field('Max marks *', numberInput('maxMarks', e?.maxMarks ?? 100,
+        'required min="0.01" step="0.01"', { suffix: 'marks' }))}
+      ${field('Pass marks *', numberInput('passMarks', e?.passMarks ?? 50,
+        'required min="0" step="0.01"', { suffix: 'marks' }))}
+      <div class="fk-span-2">${field('Remarks', textareaInput('remarks', e?.remarks || '', 'maxlength="2000"'))}</div>
+      ${formButtons(e ? 'Save Changes' : 'Schedule Exam')}
     </form>`));
   document.getElementById('exam-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
@@ -3479,9 +4086,10 @@ function openExamForm(examId = null) {
   }));
 }
 function refreshExamModules(form) {
-  const course = state.courses.find(c => c.id === num(form.querySelector('[name="courseId"]').value));
+  const courseId = form.querySelector('[name="courseId"]').value;
+  const course = state.courses.find(c => c.id === num(courseId));
   document.getElementById('exam-module-wrap').innerHTML =
-    examModuleCombo((course?.modules || []).filter(m => m.examRequired));
+    examModuleField(courseId, (course?.modules || []).filter(m => m.examRequired));
 }
 async function deleteExam(examId) {
   if (!await confirmAction('Delete Exam', 'Delete this exam? This only works if no marks are recorded.', 'Delete')) return;
@@ -3504,13 +4112,14 @@ async function openExamResults(examId) {
   openModal(modalShell(`${exam.title} — Results`, `
     <p class="text-sm text-slate-500 mb-4">${esc(exam.courseName)}${exam.moduleName ? ' · ' + esc(exam.moduleName) : ''} ·
       ${esc(exam.intakeName)} · ${fmtDate(exam.examDate)} · pass ${num(exam.passMarks)} / ${num(exam.maxMarks)}</p>
-    <form id="marks-form" class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 bg-slate-50 rounded-2xl p-4">
+    <form id="marks-form" class="card fk-form-grid" style="margin-bottom:24px">
       ${field('Student *', comboInput('enrollmentId', enrollmentComboOptions(candidates), '',
-        { placeholder: 'Search student ID, name or phone…', required: true }))}
-      ${field(`Marks (0–${num(exam.maxMarks)}) *`, numberInput('marksObtained', '', `required min="0" max="${num(exam.maxMarks)}" step="0.01"`))}
+        { placeholder: 'Select student', required: true, forceCombo: true }))}
+      ${field('Marks *', numberInput('marksObtained', '',
+        `required min="0" max="${num(exam.maxMarks)}" step="0.01"`, { suffix: `/ ${num(exam.maxMarks)}` }))}
       ${field('Remarks', textInput('remarks', '', 'maxlength="2000"'))}
-      <div class="sm:col-span-3 flex justify-end">
-        <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow">Record Marks</button>
+      <div class="fk-span-2" style="display:flex;justify-content:flex-end">
+        <button type="submit" class="btn btn-primary">Record Marks</button>
       </div>
     </form>
     ${results.length ? tableWrap(['Student', 'Marks', 'Percentage', 'Grade', 'Result', 'Remarks', ''],
@@ -3587,13 +4196,13 @@ function openCertificateForm() {
     return;
   }
   openModal(modalShell('Issue Certificate', `
-    <form id="certificate-form" class="space-y-4">
-      ${field('Student (completed course) *', comboInput('enrollmentId',
+    <form id="certificate-form" style="display:grid;row-gap:20px">
+      ${field('Student *', comboInput('enrollmentId',
         enrollmentComboOptions(eligible), '',
-        { placeholder: 'Search student ID, name or phone…', required: true }))}
-      <p class="text-xs text-slate-500">Classification and fee-paid status are calculated by the system from exam results and the ledger.</p>
-      ${field('Notes', `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000"></textarea>`)}
-      <div class="flex gap-3 justify-end">${formButtons('Issue Certificate')}</div>
+        { placeholder: 'Select student', required: true, forceCombo: true }),
+        'Completed course, fees settled. Classification is calculated from exam results and the ledger.')}
+      ${field('Notes', textareaInput('notes', '', 'maxlength="2000"'))}
+      ${formButtons('Issue Certificate')}
     </form>`));
   document.getElementById('certificate-form').addEventListener('submit', event => submitForm(event, async fd => {
     const enrollment = eligible.find(e => e.id === num(fd.get('enrollmentId')));
@@ -3665,11 +4274,11 @@ async function revokeCertificate(certificateId) {
 }
 function openVerifyCertificate() {
   openModal(modalShell('Verify Certificate', `
-    <form id="verify-form" class="space-y-4">
+    <form id="verify-form" style="display:grid;row-gap:20px">
       ${field('Certificate number *', textInput('number', '', 'required placeholder="TC-CERT-2027-00001"'))}
       <div id="verify-result"></div>
-      <div class="flex gap-3 justify-end">${formButtons('Verify')}</div>
-    </form>`));
+      ${formButtons('Verify')}
+    </form>`), 'sm');
   document.getElementById('verify-form').addEventListener('submit', event => submitForm(event, async fd => {
     const number = fd.get('number').trim();
     const result = await api(`/api/certificates/verify/${encodeURIComponent(number)}`);
@@ -3700,14 +4309,14 @@ function renderBranches() {
 function openBranchForm(branchId = null) {
   const b = branchId ? state.branches.find(x => x.id === branchId) : null;
   openModal(modalShell(b ? 'Edit Branch' : 'Add Branch', `
-    <form id="branch-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${field('Branch name *', textInput('name', b?.name || '', 'required maxlength="100"'))}
-      ${field('Code', textInput('code', b?.code || '', 'maxlength="20"'))}
-      <div class="sm:col-span-2">${field('Address', textInput('address', b?.address || '', 'maxlength="500"'))}</div>
-      ${field('Phone', textInput('phone', b?.phone || '', 'maxlength="30" inputmode="tel"'))}
-      ${field('Status', selectInput('isActive',
-        [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }], String(b?.isActive ?? true)))}
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(b ? 'Save Changes' : 'Add Branch')}</div>
+    <form id="branch-form" class="fk-form-grid">
+      ${field('Branch name *', textInput('name', b?.name || '', 'required maxlength="100" placeholder="Branch name"'))}
+      ${field('Code', textInput('code', b?.code || '', 'maxlength="20" placeholder="Branch code"'))}
+      <div class="fk-span-2">${field('Address', textInput('address', b?.address || '', 'maxlength="500" placeholder="Address"'))}</div>
+      ${field('Phone', textInput('phone', b?.phone || '', 'maxlength="30" inputmode="tel" placeholder="Phone number"'))}
+      ${field('Status', switchInput('isActive', b?.isActive ?? true,
+        { label: 'Active', description: 'Branch is in use' }))}
+      ${formButtons(b ? 'Save Changes' : 'Add Branch')}
     </form>`));
   document.getElementById('branch-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = { name: fd.get('name').trim(), code: fd.get('code').trim(),
@@ -3769,12 +4378,12 @@ function renderRooms() {
 function openRoomForm(roomId = null) {
   const r = roomId ? state.rooms.find(x => x.id === roomId) : null;
   openModal(modalShell(r ? 'Edit Room' : 'Add Room', `
-    <form id="room-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${field('Room name *', textInput('name', r?.name || '', 'required maxlength="60"'))}
-      ${field('Capacity *', numberInput('capacity', r?.capacity ?? 30, 'required min="1" max="10000"'))}
-      <div class="sm:col-span-2">${field('Notes',
-        `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000">${esc(r?.notes || '')}</textarea>`)}</div>
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(r ? 'Save Changes' : 'Add Room')}</div>
+    <form id="room-form" class="fk-form-grid">
+      ${field('Room name *', textInput('name', r?.name || '', 'required maxlength="60" placeholder="e.g. Room 1"'))}
+      ${field('Capacity *', numberInput('capacity', r?.capacity ?? 30,
+        'required min="1" max="10000" step="1"', { suffix: 'seats', stepper: true }))}
+      <div class="fk-span-2">${field('Notes', textareaInput('notes', r?.notes || '', 'maxlength="2000"'))}</div>
+      ${formButtons(r ? 'Save Changes' : 'Add Room')}
     </form>`));
   document.getElementById('room-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = { name: fd.get('name').trim(), capacity: num(fd.get('capacity')),
@@ -3796,14 +4405,13 @@ async function deleteRoom(roomId) {
 function openInstructorForm(instructorId = null) {
   const i = instructorId ? state.instructors.find(x => x.id === instructorId) : null;
   openModal(modalShell(i ? 'Edit Instructor' : 'Add Instructor', `
-    <form id="instructor-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${field('Name *', textInput('name', i?.name || '', 'required maxlength="120"'))}
-      ${field('Specialization', textInput('specialization', i?.specialization || '', 'maxlength="120"'))}
-      ${field('Phone', textInput('phone', i?.phone || '', 'maxlength="30" inputmode="tel"'))}
-      ${field('Email', `<input name="email" type="email" value="${esc(i?.email || '')}" class="${inputCls}" maxlength="120">`)}
-      <div class="sm:col-span-2">${field('Notes',
-        `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000">${esc(i?.notes || '')}</textarea>`)}</div>
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(i ? 'Save Changes' : 'Add Instructor')}</div>
+    <form id="instructor-form" class="fk-form-grid">
+      ${field('Name *', textInput('name', i?.name || '', 'required maxlength="120" placeholder="Instructor name"'))}
+      ${field('Specialization', textInput('specialization', i?.specialization || '', 'maxlength="120" placeholder="Specialization"'))}
+      ${field('Phone', textInput('phone', i?.phone || '', 'maxlength="30" inputmode="tel" placeholder="Phone number"'))}
+      ${field('Email', textInput('email', i?.email || '', 'maxlength="120" placeholder="name@example.com"', { type: 'email' }))}
+      <div class="fk-span-2">${field('Notes', textareaInput('notes', i?.notes || '', 'maxlength="2000"'))}</div>
+      ${formButtons(i ? 'Save Changes' : 'Add Instructor')}
     </form>`));
   document.getElementById('instructor-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = { name: fd.get('name').trim(), specialization: fd.get('specialization').trim(),
@@ -3826,14 +4434,15 @@ async function deleteInstructor(instructorId) {
 function openTimeSlotForm(slotId = null) {
   const t = slotId ? state.slots.find(x => x.id === slotId) : null;
   openModal(modalShell(t ? 'Edit Time Slot' : 'Add Time Slot', `
-    <form id="slot-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${field('Start time *', `<input name="startTime" type="time" value="${esc(t?.startTime || '08:00')}" required class="${inputCls}">`)}
-      ${field('End time *', `<input name="endTime" type="time" value="${esc(t?.endTime || '09:00')}" required class="${inputCls}">`)}
-      ${field('Session', selectInput('sessionType', ['Morning', 'Afternoon', 'Evening'], t?.sessionType || 'Morning'))}
-      ${field('Status', selectInput('isActive',
-        [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }], String(t?.isActive ?? true)))}
-      <div class="sm:col-span-2">${field('Name (optional)', textInput('name', t?.name || '', 'maxlength="60" placeholder="Auto-generated from times"'))}</div>
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(t ? 'Save Changes' : 'Add Time Slot')}</div>
+    <form id="slot-form" class="fk-form-grid">
+      ${field('Start time *', timeInput('startTime', t?.startTime || '08:00', 'required'))}
+      ${field('End time *', timeInput('endTime', t?.endTime || '09:00', 'required'))}
+      ${field('Session', segmentedInput('sessionType', ['Morning', 'Afternoon', 'Evening'], t?.sessionType || 'Morning'))}
+      ${field('Status', switchInput('isActive', t?.isActive ?? true,
+        { label: 'Active', description: 'Time slot can be assigned' }))}
+      <div class="fk-span-2">${field('Name', textInput('name', t?.name || '', 'maxlength="60"'),
+        'Auto-generated from times if blank')}</div>
+      ${formButtons(t ? 'Save Changes' : 'Add Time Slot')}
     </form>`));
   document.getElementById('slot-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = { name: fd.get('name').trim(), startTime: fd.get('startTime'),
@@ -3978,23 +4587,24 @@ function refreshUserBranch(form) {
 function openUserForm(userId = null) {
   const u = userId ? state.users.find(x => x.id === userId) : null;
   openModal(modalShell(u ? 'Edit User' : 'Add User', `
-    <form id="user-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      ${u ? '' : field('Username *', textInput('username', '', 'required minlength="3" maxlength="50" autocomplete="off"'))}
-      ${field('Full name *', textInput('fullName', u?.fullName || '', 'required maxlength="100"'))}
-      ${field('Email *', `<input name="email" type="email" value="${esc(u?.email || '')}" required class="${inputCls}" maxlength="100">`)}
-      ${field('Role *', selectInput('role',
+    <form id="user-form" class="fk-form-grid">
+      ${u ? '' : field('Username *', textInput('username', '', 'required minlength="3" maxlength="50" autocomplete="off" placeholder="Username"'))}
+      ${field('Full name *', textInput('fullName', u?.fullName || '', 'required maxlength="100" placeholder="Full name"'))}
+      ${field('Email *', textInput('email', u?.email || '', 'required maxlength="100" placeholder="name@example.com"', { type: 'email' }))}
+      <div class="fk-span-2">${field('Role *', segmentedInput('role',
         [{ value: 'Admin', label: 'Admin (Super Admin)' }, 'Staff', 'Cashier', 'Teacher'],
-        u?.role || 'Staff', 'required onchange="refreshUserBranch(this.form)"'))}
+        u?.role || 'Staff', 'onchange="refreshUserBranch(this.form)"'))}</div>
       ${field('Branch', selectInput('branchId',
         branchOptions('All branches (Super Admin)'), u?.branchId ?? ''),
         'Required for Staff, Cashier and Teacher. Admin sees all branches.')}
-      ${u ? '' : field('Password *', `<input name="password" type="password" required minlength="12" autocomplete="new-password" class="${inputCls}">`,
+      ${u ? '' : field('Password *', textInput('password', '', 'required minlength="12" autocomplete="new-password"', { type: 'password' }),
         'At least 12 characters.')}
-      ${field('Status', selectInput('isActive',
-        [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }], String(u?.isActive ?? true)))}
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(u ? 'Save Changes' : 'Add User')}</div>
-    </form>`));
+      ${field('Status', switchInput('isActive', u?.isActive ?? true,
+        { label: 'Active', description: 'User can sign in' }))}
+      ${formButtons(u ? 'Save Changes' : 'Add User')}
+    </form>`), 'lg');
   refreshUserBranch(document.getElementById('user-form'));
+  modalSnapshot = modalControlValues();
   document.getElementById('user-form').addEventListener('submit', event => submitForm(event, async fd => {
     const role = fd.get('role');
     const branchId = role === 'Admin' ? null : (fd.get('branchId') ? num(fd.get('branchId')) : null);
@@ -4018,13 +4628,13 @@ function openUserForm(userId = null) {
 async function resetUserPassword(userId) {
   const u = state.users.find(x => x.id === userId);
   openModal(modalShell('Reset Password', `
-    <form id="reset-form" class="space-y-4">
-      <p class="text-sm text-slate-600">Set a new password for <strong>${esc(u?.fullName || '')}</strong> (${esc(u?.username || '')}).
+    <form id="reset-form" style="display:grid;row-gap:20px">
+      <p class="text-sm" style="color:var(--text-2)">Set a new password for <strong>${esc(u?.fullName || '')}</strong> (${esc(u?.username || '')}).
       Their current sessions will be signed out.</p>
-      ${field('New password *', `<input name="newPassword" type="password" required minlength="12" autocomplete="new-password" class="${inputCls}">`,
+      ${field('New password *', textInput('newPassword', '', 'required minlength="12" autocomplete="new-password"', { type: 'password' }),
         'At least 12 characters.')}
-      <div class="flex gap-3 justify-end">${formButtons('Reset Password')}</div>
-    </form>`));
+      ${formButtons('Reset Password')}
+    </form>`), 'sm');
   document.getElementById('reset-form').addEventListener('submit', event => submitForm(event, async fd => {
     await apiJson(`/api/users/${userId}/reset-password`, 'POST', { newPassword: fd.get('newPassword') });
     closeModal(); showToast('Password reset.', 'success');
@@ -4049,11 +4659,11 @@ function renderSettings() {
       <section class="card">
         <h4 class="font-semibold text-slate-900 mb-3">My Account</h4>
         <p class="text-sm"><strong>${esc(user.fullName || '')}</strong> · ${esc(user.username || '')} · ${badge(roleLabel(user.role), 'amber')}${user.branchName ? ' · ' + esc(user.branchName) : ''}</p>
-        <form id="change-password-form" class="space-y-4 mt-5">
-          ${field('Current password *', `<input name="currentPassword" type="password" required autocomplete="current-password" class="${inputCls}">`)}
-          ${field('New password *', `<input name="newPassword" type="password" required minlength="12" autocomplete="new-password" class="${inputCls}">`,
+        <form id="change-password-form" class="mt-5" style="display:grid;row-gap:20px" novalidate>
+          ${field('Current password *', textInput('currentPassword', '', 'required autocomplete="current-password"', { type: 'password' }))}
+          ${field('New password *', textInput('newPassword', '', 'required minlength="12" autocomplete="new-password"', { type: 'password' }),
             'At least 12 characters. You will be signed out after changing it.')}
-          <div class="flex justify-end">
+          <div style="display:flex;justify-content:flex-end">
             <button type="submit" class="btn btn-primary">Change password</button>
           </div>
         </form>
@@ -4117,13 +4727,16 @@ function bindSettings() {
 function openGradeScaleForm(scaleId = null) {
   const g = scaleId ? state.gradeScales.find(x => x.id === scaleId) : null;
   openModal(modalShell(g ? 'Edit Grade Scale' : 'Add Grade Scale', `
-    <form id="grade-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <form id="grade-form" class="fk-form-grid">
       ${field('Grade *', textInput('grade', g?.grade || '', 'required maxlength="10" placeholder="A+"'))}
-      ${field('Grade point *', numberInput('gradePoint', g?.gradePoint ?? '', 'required min="0" max="10" step="0.01"'))}
-      ${field('Min % *', numberInput('minPercentage', g?.minPercentage ?? '', 'required min="0" max="100" step="0.01"'))}
-      ${field('Max % *', numberInput('maxPercentage', g?.maxPercentage ?? '', 'required min="0" max="100" step="0.01"'))}
-      <div class="sm:col-span-2">${field('Description', textInput('description', g?.description || '', 'maxlength="100"'))}</div>
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(g ? 'Save Changes' : 'Add Scale')}</div>
+      ${field('Grade point *', numberInput('gradePoint', g?.gradePoint ?? '',
+        'required min="0" max="10" step="0.01"', { suffix: 'points' }))}
+      ${field('Min *', numberInput('minPercentage', g?.minPercentage ?? '',
+        'required min="0" max="100" step="0.01"', { suffix: '%' }))}
+      ${field('Max *', numberInput('maxPercentage', g?.maxPercentage ?? '',
+        'required min="0" max="100" step="0.01"', { suffix: '%' }))}
+      <div class="fk-span-2">${field('Description', textInput('description', g?.description || '', 'maxlength="100" placeholder="Description"'))}</div>
+      ${formButtons(g ? 'Save Changes' : 'Add Scale')}
     </form>`));
   document.getElementById('grade-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = { grade: fd.get('grade').trim(), gradePoint: num(fd.get('gradePoint')),
@@ -4147,39 +4760,43 @@ async function deleteGradeScale(scaleId) {
 function feeItemRow(item = {}) {
   const isCertificate = item.isCertificate || /certificate/i.test(item.itemName || '');
   return `<div>
-  <div class="fee-item grid grid-cols-2 sm:grid-cols-4 gap-2">
-    <input name="itemName" value="${esc(item.itemName || '')}" placeholder="Item name" required class="${inputCls}">
-    <input name="itemAmount" type="number" value="${esc(item.amount ?? '')}" placeholder="Amount" required min="0" step="0.01" class="${inputCls}">
-    <input name="itemDueMonth" type="number" value="${esc(item.dueMonth ?? 1)}" placeholder="Due month" required min="1" max="60" class="${inputCls}">
-    <button type="button" onclick="this.closest('.fee-item').parentElement.remove()" class="px-3 py-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">Remove</button>
+  <div class="fee-item fk-form-grid" style="row-gap:12px">
+    ${field('Item name *', textInput('itemName', item.itemName || '', 'required placeholder="Item name"'))}
+    ${field('Amount *', numberInput('itemAmount', item.amount ?? '',
+      'required min="0" step="0.01" placeholder="Amount"', { prefix: '$' }))}
+    ${field('Due stage *', numberInput('itemDueMonth', item.dueMonth ?? 1,
+      'required min="1" max="60" step="1"', { suffix: 'stage', stepper: true }))}
+    <div style="display:flex;align-items:flex-end">
+      <button type="button" onclick="this.closest('.fee-item').parentElement.remove()" class="btn btn-ghost" style="color:var(--danger)">Remove</button>
+    </div>
   </div>
-  ${isCertificate ? '<p class="text-xs text-amber-700 font-semibold mt-1">Certificate Fee — $65. Change the amount here if it ever changes.</p>' : ''}
+  ${isCertificate ? '<p class="fk-hint" style="color:var(--warning);font-weight:600">Certificate Fee — $65. Change the amount here if it ever changes.</p>' : ''}
   </div>`;
 }
 function openFeeStructureForm(feeId = null) {
   const f = feeId ? state.feeStructures.find(x => x.id === feeId) : null;
   openModal(modalShell(f ? 'Edit Fee Structure' : 'Add Fee Structure', `
-    <form id="fee-form" class="space-y-4">
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        ${field('Name *', textInput('name', f?.name || '', 'required maxlength="100"'))}
+    <form id="fee-form" style="display:grid;row-gap:20px">
+      <div class="fk-form-grid">
+        ${field('Name *', textInput('name', f?.name || '', 'required maxlength="100" placeholder="Fee structure name"'))}
         ${field('Course *', comboInput('courseId', courseComboOptions(state.courses), f?.courseId || '',
-          { placeholder: 'Search course…', required: true }))}
-        ${field('Batch (optional)', comboInput('intakeId',
+          { placeholder: 'Select course', required: true }))}
+        ${field('Batch', comboInput('intakeId',
           [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], f?.intakeId || '',
-          { placeholder: 'Search batch…' }))}
+          { placeholder: 'Select batch' }))}
       </div>
-      <p class="text-xs text-slate-500 bg-slate-50 rounded-xl px-3 py-2">For Diploma, keep one stage per component ($15 each) plus an item named
-        <strong>Certificate Fee</strong> — $65; change it here if it ever changes.</p>
+      <p class="fk-info-row"><span>For Diploma, keep one stage per component ($15 each) plus an item named
+        <strong>Certificate Fee</strong> — $65; change it here if it ever changes.</span></p>
       <div>
-        <p class="text-xs font-bold text-slate-600 mb-2">Fee items (name · amount · due stage/month)</p>
-        <div id="fee-items" class="space-y-2">
+        ${formSection('Fee items')}
+        <div id="fee-items" style="display:grid;row-gap:16px;margin-top:16px">
           ${(f?.items?.length ? f.items : [{}]).map(item => feeItemRow(item)).join('')}
         </div>
         <button type="button" onclick="document.getElementById('fee-items').insertAdjacentHTML('beforeend', feeItemRow())"
-          class="mt-3 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">+ Add Item</button>
+          class="btn btn-secondary btn-sm" style="margin-top:12px">+ Add Item</button>
       </div>
-      <div class="flex gap-3 justify-end">${formButtons(f ? 'Save Changes' : 'Add Fee Structure')}</div>
-    </form>`), true);
+      ${formButtons(f ? 'Save Changes' : 'Add Fee Structure')}
+    </form>`), 'lg');
   document.getElementById('fee-form').addEventListener('submit', event => submitForm(event, async fd => {
     const names = fd.getAll('itemName'), amounts = fd.getAll('itemAmount'), months = fd.getAll('itemDueMonth');
     const items = names.map((name, i) => ({

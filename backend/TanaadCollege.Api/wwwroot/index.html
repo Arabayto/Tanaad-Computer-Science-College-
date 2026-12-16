@@ -234,6 +234,146 @@
       #sidebar.sidebar-collapsed .sidebar-brand-full,#sidebar.sidebar-collapsed .sidebar-profile-full{display:flex!important}
       #sidebar.sidebar-collapsed .sidebar-brand-mini,#sidebar.sidebar-collapsed .sidebar-profile-mini{display:none!important}
     }
+
+    /* ===== Shared form kit + modal shell (forms redesign) ===== */
+    .fk-field{display:block;min-width:0}
+    .fk-label{display:block;font-size:14px;line-height:20px;font-weight:500;color:#334155;margin-bottom:6px}
+    .fk-required{color:#dc2626;font-weight:700}
+    .fk-hint{display:block;font-size:12px;line-height:16px;color:#475569;margin-top:6px}
+    .fk-prefilled{display:inline-block;font-size:12px;line-height:16px;font-weight:600;color:var(--brand-700);
+      background:var(--brand-50);border:1px solid #bbf7d0;border-radius:999px;padding:0 8px;margin-left:8px;vertical-align:1px}
+    .fk-error{display:none;font-size:12px;line-height:16px;color:#b91c1c;margin-top:6px;font-weight:500}
+    .fk-field.fk-invalid .fk-error{display:block}
+    .fk-field.fk-invalid .fk-control{border-color:#ef4444}
+    .fk-control{width:100%;height:40px;min-height:40px;padding:0 12px;border:1px solid #cbd5e1;border-radius:8px;
+      background:#fff;color:var(--text);font-size:14px;line-height:20px;font-variant-numeric:tabular-nums;box-sizing:border-box}
+    textarea.fk-control{height:auto;min-height:76px;padding:10px 12px;resize:vertical}
+    .fk-control::placeholder{color:#64748b;opacity:1}
+    .fk-control:hover{border-color:#94a3b8}
+    .fk-control:focus{outline:none;border-color:#16a34a;box-shadow:0 0 0 3px #dcfce7}
+    .fk-control:disabled{background:#f8fafc;color:#64748b;cursor:not-allowed}
+    .fk-control:disabled:hover{border-color:#cbd5e1}
+    @media(max-width:639px){.fk-control{height:44px;min-height:44px}textarea.fk-control{height:auto}}
+    .fk-affix{position:relative;display:flex;align-items:stretch}
+    .fk-affix .fk-control{flex:1;min-width:0}
+    .fk-prefix,.fk-suffix{display:flex;align-items:center;padding:0 10px;border:1px solid #cbd5e1;background:#f8fafc;
+      color:#475569;font-size:14px;white-space:nowrap}
+    .fk-prefix{border-right:0;border-radius:8px 0 0 8px}
+    .fk-prefix + .fk-control{border-radius:0 8px 8px 0}
+    .fk-suffix{border-left:0;border-radius:0 8px 8px 0}
+    .fk-affix:has(.fk-suffix) .fk-control{border-radius:8px 0 0 8px}
+    .fk-affix:focus-within .fk-prefix,.fk-affix:focus-within .fk-suffix{border-color:#16a34a}
+    .fk-step{display:flex;flex-direction:column;border:1px solid #cbd5e1;border-left:0;border-radius:0 8px 8px 0;overflow:hidden}
+    .fk-step button{flex:1;width:28px;background:#f8fafc;color:#334155;font-size:12px;line-height:1;cursor:pointer;border:0;padding:0}
+    .fk-step button:hover{background:#f1f5f9}
+    .fk-select-wrap,.fk-combo,.fk-date{position:relative}
+    .fk-select-wrap select.fk-control{appearance:none;-webkit-appearance:none;padding-right:64px;cursor:pointer}
+    .fk-combo .fk-control,.fk-date .fk-control{padding-right:64px}
+    .fk-chevron{position:absolute;right:12px;top:50%;transform:translateY(-50%);color:#64748b;font-size:12px;pointer-events:none}
+    .fk-clear{position:absolute;right:30px;top:50%;transform:translateY(-50%);width:24px;height:24px;border-radius:6px;
+      border:0;background:transparent;color:#64748b;cursor:pointer;display:none;align-items:center;justify-content:center;font-size:12px}
+    .fk-clear:hover{background:#f1f5f9;color:#0f172a}
+    .fk-select-wrap:hover .fk-clear.has-value,.fk-select-wrap:focus-within .fk-clear.has-value,
+    .fk-combo:hover .fk-clear.has-value,.fk-combo:focus-within .fk-clear.has-value,
+    .fk-date:hover .fk-clear.has-value,.fk-date:focus-within .fk-clear.has-value{display:flex}
+    .combo-list{scrollbar-width:thin}
+    .combo-option{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:14px;cursor:pointer}
+    .combo-option.combo-active{background:#f0fdf4}
+    .combo-option .avatar{width:32px;height:32px}
+    .fk-seg{display:flex;flex-wrap:wrap;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;background:#fff;min-height:40px}
+    .fk-seg button{flex:1 1 auto;padding:8px 12px;font-size:14px;font-weight:500;background:#fff;color:#475569;
+      cursor:pointer;border:0;border-right:1px solid #e2e8f0;min-height:40px;white-space:nowrap}
+    .fk-seg button:last-child{border-right:0}
+    .fk-seg button:hover{background:#f8fafc}
+    .fk-seg button[aria-checked=true]{background:var(--brand-50);color:var(--brand-700);font-weight:600;
+      box-shadow:inset 0 0 0 1px var(--brand)}
+    .fk-seg button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+    @media(max-width:639px){.fk-seg button{min-height:44px}}
+    .fk-switch-row{display:flex;align-items:center;gap:12px;min-height:40px}
+    .fk-switch{position:relative;width:44px;height:24px;border-radius:999px;border:1px solid #cbd5e1;background:#e2e8f0;
+      cursor:pointer;flex-shrink:0;padding:0;transition:background .15s}
+    .fk-switch::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:999px;
+      background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.25);transition:left .15s}
+    .fk-switch[aria-checked=true]{background:var(--brand);border-color:var(--brand)}
+    .fk-switch[aria-checked=true]::after{left:22px}
+    .fk-switch:disabled{opacity:.5;cursor:not-allowed}
+    .fk-switch:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+    .fk-switch-text{font-size:14px;font-weight:500;color:var(--text)}
+    .fk-switch-desc{display:block;font-size:12px;line-height:16px;color:#475569;font-weight:400}
+    .fk-radio-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+    .fk-radio-card{text-align:left;border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:12px;cursor:pointer;min-height:64px}
+    .fk-radio-card:hover{border-color:#94a3b8}
+    .fk-radio-card[aria-checked=true]{border-color:var(--brand);background:var(--brand-50);box-shadow:0 0 0 3px #dcfce7}
+    .fk-radio-card:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+    .fk-radio-card .fk-rc-label{display:block;font-size:14px;font-weight:600;color:var(--text)}
+    .fk-radio-card .fk-rc-desc{display:block;font-size:12px;line-height:16px;color:#475569;margin-top:2px}
+    .fk-date-pop{position:absolute;left:0;top:calc(100% + 4px);z-index:60;width:280px;max-width:calc(100vw - 32px);
+      background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 12px 32px rgba(15,23,42,.16)!important;padding:12px}
+    .fk-date-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+    .fk-date-head strong{font-size:14px}
+    .fk-date-nav{width:32px;height:32px;border-radius:8px;border:1px solid #e2e8f0;background:#fff;cursor:pointer;color:#334155}
+    .fk-date-nav:hover{background:#f8fafc}
+    .fk-date-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+    .fk-date-dow{font-size:12px;font-weight:600;color:#64748b;padding:4px 0}
+    .fk-date-day{height:36px;border:0;border-radius:8px;background:transparent;font-size:14px;color:var(--text);cursor:pointer}
+    .fk-date-day:hover{background:#f0fdf4}
+    .fk-date-day.fk-today{box-shadow:inset 0 0 0 1px var(--brand);font-weight:700}
+    .fk-date-day[aria-selected=true]{background:var(--brand);color:#fff;font-weight:700}
+    .fk-date-foot{display:flex;justify-content:space-between;margin-top:8px}
+    .fk-month-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+    .fk-month-btn{height:40px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;font-size:14px;cursor:pointer;color:var(--text)}
+    .fk-month-btn:hover{background:#f0fdf4}
+    .fk-month-btn[aria-selected=true]{background:var(--brand);color:#fff;font-weight:700;border-color:var(--brand)}
+    .fk-form-section{grid-column:1/-1;font-size:14px;line-height:20px;font-weight:600;color:var(--text);
+      border-bottom:1px solid var(--border);padding-bottom:8px;margin-top:4px}
+    .fk-form-grid{display:grid;grid-template-columns:1fr;column-gap:16px;row-gap:20px}
+    @media(min-width:640px){.fk-form-grid{grid-template-columns:1fr 1fr}.fk-span-2{grid-column:span 2}}
+    .fk-info-row{display:flex;align-items:center;gap:8px;font-size:12px;line-height:16px;color:#475569;
+      background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;margin-top:8px}
+    .fk-summary{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:14px;color:#334155;
+      background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px}
+    .fk-quick-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid #bbf7d0;background:var(--brand-50);
+      color:var(--brand-700);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;cursor:pointer;min-height:32px}
+    .fk-quick-chip:hover{background:#dcfce7}
+    .fk-checkbox{width:18px;height:18px;accent-color:var(--brand);cursor:pointer;flex-shrink:0}
+    .fk-spinner{display:inline-block;width:16px;height:16px;border:2px solid rgba(255,255,255,.4);
+      border-top-color:#fff;border-radius:999px;animation:fk-spin .7s linear infinite;vertical-align:-3px}
+    @keyframes fk-spin{to{transform:rotate(360deg)}}
+    .btn[disabled]{opacity:.65;cursor:not-allowed}
+    /* Modal shell */
+    #modal-backdrop{padding:16px}
+    #modal-container{background:#fff;border:1px solid #e2e8f0;border-radius:12px;display:flex;flex-direction:column;
+      width:100%;max-height:90vh;overflow:hidden;box-shadow:0 24px 48px rgba(15,23,42,.2)!important}
+    #modal-container.fk-modal-sm{max-width:480px}
+    #modal-container.fk-modal-md{max-width:640px}
+    #modal-container.fk-modal-lg{max-width:800px}
+    .fk-modal-head{display:flex;align-items:center;justify-content:space-between;gap:16px;
+      padding:16px 24px;border-bottom:1px solid #e2e8f0;flex-shrink:0}
+    .fk-modal-title{font-size:18px;line-height:28px;font-weight:600;color:var(--text);margin:0}
+    .fk-modal-close{width:32px;height:32px;border-radius:8px;border:0;background:transparent;color:#64748b;
+      cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+    .fk-modal-close:hover{background:#f1f5f9;color:#0f172a}
+    .fk-modal-body{padding:24px;overflow-y:auto;flex:1;min-height:0}
+    .fk-modal-foot{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:12px;justify-content:flex-end;
+      padding:16px;border-top:1px solid #e2e8f0;background:#fff;flex-shrink:0}
+    .fk-modal-foot:empty{display:none}
+    @media(max-width:639px){
+      #modal-backdrop{padding:0}
+      #modal-container{max-width:none!important;height:100dvh;max-height:100dvh;border-radius:0;border:0}
+      .fk-modal-body{padding:16px}
+      .fk-modal-head{padding:12px 16px}
+    }
+
+    .fk-chevron-btn{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:28px;height:28px;
+      border:0;background:transparent;color:#64748b;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:12px}
+    .fk-combo .fk-clear{right:34px}
+    .fk-form-foot{position:sticky;bottom:-24px;z-index:5;display:flex;flex-wrap:wrap;gap:12px;justify-content:flex-end;
+      margin:20px -24px -24px;padding:16px;border-top:1px solid #e2e8f0;background:#fff}
+    @media(max-width:639px){.fk-form-foot{bottom:-16px;margin:20px -16px -16px}}
+    .fk-toolbar-control{min-width:170px}
+    .fk-search{position:relative;flex:1;min-width:200px;max-width:420px}
+    .fk-search .fk-control{padding-left:36px}
+    .fk-search-icon{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:#64748b;font-size:14px;pointer-events:none}
   </style>
 </head>
 <body class="h-full font-sans antialiased flex flex-col">
@@ -427,13 +567,10 @@
         </div>
 
         <div class="flex items-center gap-3">
-          <label id="intake-scope-wrap" class="hidden sm:flex items-center gap-2 text-sm" style="color:var(--text-2)">
+          <span id="intake-scope-wrap" class="hidden sm:flex items-center gap-2 text-sm" style="color:var(--text-2)">
             <span class="font-semibold">Intake:</span>
-            <select id="intake-scope" onchange="setIntakeScope(this.value)" aria-label="Intake scope"
-              class="border border-slate-300 rounded-lg px-2 bg-white text-sm" style="min-height:40px">
-              <option value="">All intakes</option>
-            </select>
-          </label>
+            <span id="intake-scope-slot" style="min-width:180px"></span>
+          </span>
           <span class="row-menu">
             <button type="button" class="btn btn-secondary" aria-haspopup="menu" aria-expanded="false"
               onclick="toggleRowMenu(event, 'quick-add-menu')">+ Quick add <i class="fa-solid fa-chevron-down"></i></button>
@@ -464,8 +601,8 @@
   </div>
 
   <!-- ALL MODALS INCLUDED BELOW -->
-  <div id="modal-backdrop" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 hidden flex items-center justify-center p-4">
-    <div id="modal-container" role="dialog" aria-modal="true" class="w-full max-w-2xl bg-white rounded-xl shadow-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[90vh]">
+  <div id="modal-backdrop" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 hidden flex items-center justify-center">
+    <div id="modal-container" role="dialog" aria-modal="true" aria-labelledby="modal-title" class="fk-modal-md">
       <!-- Injected modal content -->
     </div>
   </div>
@@ -532,10 +669,10 @@
       <div class="pt-4 border-t border-slate-200 text-center space-y-3">
         <p class="text-xs text-slate-400 italic">Thank you for studying at Tanaad College. This receipt is computer generated and valid without stamp.</p>
         <div class="flex gap-3 justify-center no-print">
-          <button onclick="printReceipt()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow flex items-center gap-2">
+          <button onclick="printReceipt()" class="btn btn-primary">
             <i class="fa-solid fa-print"></i> Print Receipt
           </button>
-          <button onclick="closeReceiptModal()" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold">
+          <button onclick="closeReceiptModal()" class="btn btn-secondary">
             Close
           </button>
         </div>
