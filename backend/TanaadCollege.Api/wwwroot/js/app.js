@@ -606,6 +606,42 @@ function renderCurrentViewKeepFocus(input) {
   if (next) { next.focus(); next.setSelectionRange(pos, pos); }
 }
 
+
+// First payment = first fee-structure item (Basic: Month 1 = $10), else course fee.
+const FIRST_PAYMENT_METHODS = ['Cash', 'Zaad', 'E-Dahab', 'Bank Transfer', 'Card'];
+function feeStructureFor(courseId) {
+  return state.feeStructures.find(f => f.courseId === num(courseId)) || null;
+}
+function firstPaymentDefault(courseId) {
+  const course = state.courses.find(c => c.id === num(courseId));
+  const items = [...(feeStructureFor(courseId)?.items || [])]
+    .sort((a, b) => num(a.sequenceOrder) - num(b.sequenceOrder));
+  return items.length ? num(items[0].amount) : num(course?.defaultFee ?? 0);
+}
+function certificateFeeFor(courseId) {
+  const item = (feeStructureFor(courseId)?.items || [])
+    .find(i => /certificate/i.test(i.itemName || ''));
+  return item ? num(item.amount) : 0;
+}
+function firstPaymentFields(courseId) {
+  return `
+      ${field('First payment ($)', numberInput('firstPayment', firstPaymentDefault(courseId), 'min="0" step="0.01"'))}
+      ${field('Payment method', selectInput('paymentMethod', FIRST_PAYMENT_METHODS, 'Cash'))}
+      ${field('Discount ($)', numberInput('discount', 0, 'min="0" step="0.01"'))}`;
+}
+async function recordFirstPayment(studentId, enrollmentId, fd) {
+  const amount = num(fd.get('firstPayment'));
+  if (!(amount > 0)) return;
+  await apiJson('/api/payments', 'POST', {
+    studentId: num(studentId), enrollmentId: num(enrollmentId), amount,
+    paymentMethod: fd.get('paymentMethod') || 'Cash',
+    idempotencyKey: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random())
+  });
+}
+function refreshFirstPayment(form) {
+  const input = form.querySelector('[name="firstPayment"]');
+  if (input) input.value = firstPaymentDefault(form.querySelector('[name="courseId"]').value);
+}
 function openStudentForm(studentId = null) {
   const s = studentId ? state.students.find(x => x.id === studentId) : null;
   const courseId = state.courses.find(c => c.isActive)?.id || '';
@@ -623,13 +659,14 @@ function openStudentForm(studentId = null) {
         [{ value: '', label: 'Select course…' },
          ...state.courses.filter(c => c.isActive)
           .map(c => ({ value: c.id, label: `${c.name} — ${money(c.defaultFee)}` }))], courseId,
-        'required onchange="refreshStudentSections(this.form)"'))}
+        'required onchange="refreshStudentSections(this.form);refreshFirstPayment(this.form)"'))}
       ${field('Intake *', selectInput('intakeId',
         [{ value: '', label: 'Select intake…' },
          ...sortedIntakes.map(i => ({ value: i.id, label: i.name + (i.registrationOpen ? ' (open)' : ' (closed)') }))],
         intakeId, 'required onchange="refreshStudentSections(this.form)"'))}
       <div class="sm:col-span-2">${field('Class section (optional)',
-        `<span id="student-section-wrap">${sectionOptions(courseId, intakeId, '')}</span>`)}</div>`}
+        `<span id="student-section-wrap">${sectionOptions(courseId, intakeId, '')}</span>`)}</div>
+      ${firstPaymentFields(courseId)}`}
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Register & Enroll')}</div>
     </form>`));
   document.getElementById('student-form').addEventListener('submit', event => submitForm(event, async fd => {
@@ -651,21 +688,33 @@ function openStudentForm(studentId = null) {
     const course = state.courses.find(c => c.id === num(fd.get('courseId')));
     try {
       if (!newStudentId) throw new Error('Student was created but no student ID was returned.');
-      await apiJson('/api/enrollments', 'POST', {
+      const enrolled = await apiJson('/api/enrollments', 'POST', {
         studentId: num(newStudentId), courseId: num(fd.get('courseId')),
         intakeId: num(fd.get('intakeId')),
         primarySectionId: fd.get('primarySectionId') ? num(fd.get('primarySectionId')) : null,
         scheduleType: course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal',
         startDate: todayInput(), expectedEndDate: todayInput(),
-        tuitionFee: null, certificateFee: 0, discount: 0
+        tuitionFee: num(course?.defaultFee ?? 0),
+        certificateFee: certificateFeeFor(fd.get('courseId')),
+        discount: num(fd.get('discount'))
       });
+      const enrollmentId = enrolled?.enrollmentId ?? enrolled?.enrollment?.id ?? enrolled?.id;
+      try {
+        await recordFirstPayment(newStudentId, enrollmentId, fd);
+      } catch (payErr) {
+        closeModal();
+        showToast(`Student registered and enrolled, but first payment failed: ${payErr.message}`, 'error');
+        await reload(['students', 'enrollments', 'sections', 'dashboard', 'payments']);
+        renderCurrentView();
+        return;
+      }
       closeModal();
       showToast('Student registered and enrolled.', 'success');
     } catch (err) {
       closeModal();
       showToast(`Student registered, but enrollment failed: ${err.message}`, 'error');
     }
-    await reload(['students', 'enrollments', 'sections', 'dashboard']);
+    await reload(['students', 'enrollments', 'sections', 'dashboard', 'payments']);
     renderCurrentView();
   }));
 }
@@ -821,7 +870,7 @@ function openEnrollmentForm(preset = {}) {
       ${field('Course *', selectInput('courseId',
         state.courses.filter(c => c.isActive || c.id === num(courseId))
           .map(c => ({ value: c.id, label: `${c.name} — ${money(c.defaultFee)}` })), courseId,
-        'required onchange="refreshEnrollmentSections(this.form)"'))}
+        'required onchange="refreshEnrollmentSections(this.form);refreshFirstPayment(this.form)"'))}
       ${field('Intake *', selectInput('intakeId',
         state.intakes.map(i => ({ value: i.id, label: i.name + (i.registrationOpen ? ' (open)' : ' (closed)') })),
         intakeId, 'required onchange="refreshEnrollmentSections(this.form)"'))}
@@ -829,38 +878,47 @@ function openEnrollmentForm(preset = {}) {
       ${field('Schedule type', selectInput('scheduleType', ['Normal', 'Weekend'],
         existing?.scheduleType || (course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal')))}
       ${field('Start date', dateInput('startDate', existing?.startDate || todayInput()))}
-      ${field('Expected end date', dateInput('expectedEndDate', existing?.expectedEndDate || ''), 'Leave blank to calculate from course duration.')}
-      ${field('Tuition fee ($)', numberInput('tuitionFee', existing?.tuitionFee ?? course?.defaultFee ?? '', 'min="0" step="0.01"'))}
-      ${field('Certificate fee ($)', numberInput('certificateFee', existing?.certificateFee ?? 0, 'min="0" step="0.01"'))}
-      ${field('Discount ($)', numberInput('discount', existing?.discount ?? 0, 'min="0" step="0.01"'))}
+      ${existing
+        ? field('Discount ($)', numberInput('discount', existing?.discount ?? 0, 'min="0" step="0.01"'))
+        : firstPaymentFields(courseId)}
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(existing ? 'Save Changes' : 'Create Enrollment')}</div>
     </form>`));
   document.getElementById('enrollment-form').addEventListener('submit', event => submitForm(event, async fd => {
+    const chosenCourse = state.courses.find(c => c.id === num(fd.get('courseId')));
+    const startDate = fd.get('startDate') || todayInput();
     const body = {
       studentId: num(fd.get('studentId')), courseId: num(fd.get('courseId')),
       intakeId: num(fd.get('intakeId')),
       primarySectionId: fd.get('primarySectionId') ? num(fd.get('primarySectionId')) : null,
-      scheduleType: fd.get('scheduleType'), status: fd.get('status'),
-      startDate: fd.get('startDate') || todayInput(),
-      expectedEndDate: fd.get('expectedEndDate') || fd.get('startDate') || todayInput(),
-      tuitionFee: fd.get('tuitionFee') === '' ? null : num(fd.get('tuitionFee')),
-      certificateFee: num(fd.get('certificateFee')), discount: num(fd.get('discount'))
+      scheduleType: fd.get('scheduleType'), status: existing?.status || 'Active',
+      startDate, expectedEndDate: existing?.expectedEndDate || startDate,
+      tuitionFee: existing ? num(existing.tuitionFee) : num(chosenCourse?.defaultFee ?? 0),
+      certificateFee: existing ? num(existing.certificateFee) : certificateFeeFor(fd.get('courseId')),
+      discount: num(fd.get('discount'))
     };
-    if (existing) await apiJson(`/api/enrollments/${existing.id}`, 'PUT', body);
-    else await apiJson('/api/enrollments', 'POST', body);
-    closeModal();
-    showToast(existing ? 'Enrollment updated.' : 'Student enrolled.', 'success');
-    await reload(['enrollments', 'students', 'sections', 'dashboard']);
+    if (existing) {
+      await apiJson(`/api/enrollments/${existing.id}`, 'PUT', body);
+      closeModal();
+      showToast('Enrollment updated.', 'success');
+    } else {
+      const enrolled = await apiJson('/api/enrollments', 'POST', body);
+      const enrollmentId = enrolled?.enrollmentId ?? enrolled?.enrollment?.id ?? enrolled?.id;
+      try {
+        await recordFirstPayment(body.studentId, enrollmentId, fd);
+        closeModal();
+        showToast('Student enrolled.', 'success');
+      } catch (payErr) {
+        closeModal();
+        showToast(`Enrollment created, but first payment failed: ${payErr.message}`, 'error');
+      }
+    }
+    await reload(['enrollments', 'students', 'sections', 'dashboard', 'payments']);
     renderCurrentView();
   }));
 }
 function refreshEnrollmentSections(form) {
   const courseId = form.querySelector('[name="courseId"]').value;
   const intakeId = form.querySelector('[name="intakeId"]').value;
-  const course = state.courses.find(c => c.id === num(courseId));
-  if (course && form.querySelector('[name="tuitionFee"]').value === '') {
-    form.querySelector('[name="tuitionFee"]').value = course.defaultFee;
-  }
   document.getElementById('enrollment-section-wrap').innerHTML = sectionOptions(courseId, intakeId);
 }
 
@@ -1414,7 +1472,6 @@ function refreshPaymentBalance(form) {
     Remaining <strong class="text-rose-600">${money(enrollment.remainingBalance)}</strong>`;
   const amount = form.querySelector('[name="amount"]');
   amount.max = enrollment.remainingBalance;
-  if (!amount.value) amount.value = enrollment.remainingBalance;
 }
 async function voidPayment(paymentId) {
   const reason = await reasonPrompt('Void Payment', 'Reason for voiding this payment *');
