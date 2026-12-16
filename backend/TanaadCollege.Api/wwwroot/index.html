@@ -130,17 +130,121 @@
     .att-blank:hover { background: #f0fdf4; }
     .att-dirty { box-shadow: inset 0 0 0 2px #f59e0b; }
     .att-total { padding: 5px 8px; min-width: 92px; background: #f8fafc; }
+
+    /* ===== Design tokens + base components (UI redesign phase 0) ===== */
+    :root{--brand:#15803d;--brand-hover:#166534;--brand-50:#f0fdf4;--brand-700:#15803d;
+      --text:#0F172A;--text-2:#475569;--text-3:#64748B;--border:#e2e8f0;--bg:#f8fafc;
+      --success:#166534;--success-bg:#dcfce7;--warning:#92400e;--warning-bg:#fef3c7;
+      --danger:#b91c1c;--danger-bg:#fee2e2;--info:#1d4ed8;--info-bg:#dbeafe;--neutral-bg:#f1f5f9}
+    html{font-size:14px} body{color:var(--text);background:var(--bg);font-size:14px;line-height:20px}
+    #main-view{font-variant-numeric:tabular-nums}
+    .text-slate-400,.text-slate-300{color:var(--text-3)!important}
+    .text-slate-500{color:var(--text-2)!important}
+    .text-\[10px\],.text-\[11px\],.text-\[10\.5px\]{font-size:12px!important;line-height:16px!important}
+    .rounded-3xl,.rounded-2xl{border-radius:12px!important}
+    .rounded-xl{border-radius:8px!important}
+    [class*="shadow"]{box-shadow:none!important}
+    :focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:8px 14px;
+      border-radius:8px;font-size:14px;line-height:20px;font-weight:600;border:1px solid transparent;cursor:pointer;white-space:nowrap}
+    .btn-primary{background:var(--brand);color:#fff}.btn-primary:hover{background:var(--brand-hover)}
+    .btn-secondary{background:#fff;color:var(--text);border-color:#cbd5e1}.btn-secondary:hover{background:var(--bg)}
+    .btn-ghost{background:transparent;color:var(--text-2)}.btn-ghost:hover{background:var(--neutral-bg);color:var(--text)}
+    .btn-destructive{background:var(--danger);color:#fff}.btn-destructive:hover{background:#991b1b}
+    .btn-sm{min-height:36px;padding:6px 10px;font-size:12px}
+    @media(max-width:640px){.btn{min-height:44px}}
+    .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:12px;line-height:16px;font-weight:600;white-space:nowrap}
+    .badge-neutral{background:var(--neutral-bg);color:#334155}.badge-success{background:var(--success-bg);color:var(--success)}
+    .badge-warning{background:var(--warning-bg);color:var(--warning)}.badge-danger{background:var(--danger-bg);color:var(--danger)}
+    .badge-info{background:var(--info-bg);color:var(--info)}
+    .card{background:#fff;border:1px solid var(--border);border-radius:12px;padding:16px}
+    .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:16px}
+    .toolbar .spacer{flex:1}
+    .filter-chip{display:inline-flex;align-items:center;gap:6px;background:var(--brand-50);color:var(--brand-700);
+      border:1px solid #bbf7d0;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600}
+    .filter-chip button{font-weight:700;cursor:pointer}
+    input,select,textarea{font-size:14px}
+    #main-view input:not([type=checkbox]):not([type=radio]),#main-view select{min-height:40px;border-radius:8px}
+    .ds-table-wrap{background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+    .ds-table-scroll{overflow-x:auto}
+    .ds-table{width:100%;min-width:720px;border-collapse:collapse;font-size:14px}
+    .ds-table thead th{position:sticky;top:0;z-index:2;background:var(--bg);color:var(--text-2);text-align:left;
+      font-size:12px;line-height:16px;text-transform:uppercase;letter-spacing:.04em;padding:10px 16px;white-space:nowrap;cursor:pointer;user-select:none}
+    .ds-table tbody td{padding:8px 16px;min-height:48px;vertical-align:middle;border-top:1px solid #f1f5f9;color:var(--text)}
+    .ds-table tbody tr{height:52px}.ds-table tbody tr:hover{background:var(--bg)}
+    .ds-table td.num,.ds-table th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+    .ds-table .nowrap{white-space:nowrap}
+    .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
+    .avatar{width:36px;height:36px;border-radius:999px;background:var(--brand-50);color:var(--brand-700);
+      display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0}
+    .row-menu{position:relative;display:inline-block}
+    .row-menu-list{position:absolute;right:0;top:calc(100% + 4px);z-index:40;background:#fff;border:1px solid var(--border);
+      border-radius:8px;min-width:180px;padding:4px;box-shadow:0 8px 24px rgba(15,23,42,.12)!important}
+    .row-menu-list button{display:flex;width:100%;align-items:center;gap:8px;padding:8px 10px;border-radius:6px;
+      font-size:14px;color:var(--text);text-align:left;cursor:pointer;background:none;border:0}
+    .row-menu-list button:hover{background:var(--bg)}
+    .row-menu-list .menu-danger{color:var(--danger);border-top:1px solid var(--border);margin-top:4px;padding-top:10px}
+    .skeleton{border-radius:8px;background:linear-gradient(90deg,#f1f5f9,#e2e8f0,#f1f5f9);background-size:200% 100%;animation:sk 1.2s infinite}
+    @keyframes sk{to{background-position:-200% 0}}
+    .progress{height:6px;border-radius:999px;background:var(--neutral-bg);overflow:hidden;min-width:80px}
+    .progress>div{height:100%;background:var(--brand)}
+    .tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:16px;overflow-x:auto}
+    .tab{padding:10px 14px;font-size:14px;font-weight:600;color:var(--text-2);border-bottom:2px solid transparent;white-space:nowrap;cursor:pointer;background:none;border-top:0;border-left:0;border-right:0}
+    .tab[aria-selected=true]{color:var(--brand-700);border-bottom-color:var(--brand)}
+    .seg{display:inline-flex;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden}
+    .seg button{padding:8px 12px;font-size:12px;font-weight:700;background:#fff;color:var(--text-2);cursor:pointer;border:0;min-height:40px}
+    .seg button[aria-pressed=true].seg-p{background:var(--success-bg);color:var(--success)}
+    .seg button[aria-pressed=true].seg-l{background:var(--warning-bg);color:var(--warning)}
+    .seg button[aria-pressed=true].seg-a{background:var(--danger-bg);color:var(--danger)}
+    .seg button[aria-pressed=true].seg-e{background:var(--info-bg);color:var(--info)}
+    .chip-row{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px;scrollbar-width:thin}
+    .section-chip{flex-shrink:0;border:1px solid #cbd5e1;background:#fff;border-radius:999px;padding:8px 14px;
+      font-size:14px;font-weight:600;color:var(--text);cursor:pointer;min-height:44px;white-space:nowrap}
+    .section-chip[aria-pressed=true]{background:var(--brand-50);border-color:var(--brand);color:var(--brand-700)}
+    .sticky-save{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--border);padding:12px 16px;
+      display:flex;flex-wrap:wrap;gap:12px;align-items:center;z-index:5}
+    @media(max-width:639px){
+      #main-view{padding:16px!important}
+      .ds-table{min-width:0}.ds-table thead{display:none}
+      .ds-table tbody tr{display:block;height:auto;padding:8px 0;border-top:1px solid var(--border)}
+      .ds-table tbody td{display:block;border-top:0;padding:4px 16px;min-height:0}
+      .ds-table td.num{text-align:left}
+    }
+
+    /* Shell (phase 1) */
+    #app-shell{padding:0!important;gap:0!important;background:var(--bg)}
+    #sidebar{width:240px;border:0;border-right:1px solid var(--border);border-radius:0!important;background:#fff}
+    #sidebar.sidebar-collapsed{width:72px!important}
+    .nav-link{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:8px;color:var(--text-2);
+      font-size:14px;font-weight:500;position:relative;min-height:44px}
+    .nav-link:hover{background:var(--bg);color:var(--text)}
+    .nav-link.nav-active{background:var(--brand-50);color:var(--brand-700);font-weight:600}
+    .nav-link.nav-active::before{content:'';position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--brand)}
+    .nav-link:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+    .sidebar-heading{font-size:12px!important;line-height:16px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);font-weight:700;padding:16px 12px 4px}
+    #page-title{font-size:24px;line-height:32px;font-weight:600;color:var(--text)}
+    #page-subtitle{font-size:14px;line-height:20px;color:var(--text-2)}
+    #main-view{background:var(--bg);padding:24px}
+    .topbar{background:#fff;border-bottom:1px solid var(--border)}
+    @media(max-width:1023px){
+      #sidebar{position:fixed;top:0;bottom:0;left:0;transform:translateX(-105%);z-index:40}
+      #sidebar.mobile-open{transform:translateX(0)}
+      #sidebar.sidebar-collapsed{width:240px!important}
+      #sidebar.sidebar-collapsed .sidebar-text,#sidebar.sidebar-collapsed .sidebar-heading,
+      #sidebar.sidebar-collapsed .sidebar-brand-full,#sidebar.sidebar-collapsed .sidebar-profile-full{display:flex!important}
+      #sidebar.sidebar-collapsed .sidebar-brand-mini,#sidebar.sidebar-collapsed .sidebar-profile-mini{display:none!important}
+    }
   </style>
 </head>
-<body class="h-full font-sans antialiased text-slate-800 bg-[#f4f7fb] flex flex-col">
+<body class="h-full font-sans antialiased flex flex-col">
 
-  <div id="app-shell" class="flex h-screen overflow-hidden p-2 md:p-3 gap-3 bg-[#f4f7fb]">
+  <div id="app-shell" class="flex h-screen overflow-hidden">
     <!-- SIDEBAR -->
     <!-- MOBILE BACKDROP -->
-    <div id="sidebar-backdrop" onclick="toggleMobileSidebar()" class="fixed inset-0 bg-slate-900/30 backdrop-blur-xs z-30 hidden md:hidden"></div>
+    <div id="sidebar-backdrop" onclick="toggleMobileSidebar()" class="fixed inset-0 bg-slate-900/30 z-30 hidden lg:hidden"></div>
 
     <!-- SIDEBAR (Modern Floating White Rounded Aesthetic matching Picture 1) -->
-    <aside id="sidebar" class="w-64 bg-white rounded-3xl border border-slate-200/80 shadow-[0_4px_25px_rgba(0,0,0,0.03)] flex flex-col flex-shrink-0 transition-all duration-300 z-40 overflow-hidden select-none">
+    <aside id="sidebar" class="flex flex-col flex-shrink-0 z-40 overflow-hidden select-none">
       
       <!-- Top Brand Header -->
       <div class="p-4 flex items-center justify-between border-b border-slate-100">
@@ -148,8 +252,8 @@
         <div class="sidebar-brand-full flex items-center gap-3 overflow-hidden">
           <img src="/images/tanaad-logo.jpg" alt="Tanaad College" class="w-9 h-9 rounded-full border border-emerald-400 shadow-sm object-cover flex-shrink-0">
           <div class="overflow-hidden">
-            <h1 class="text-sm font-black text-slate-900 tracking-tight leading-none truncate">TANAAD</h1>
-            <p class="text-[10px] text-slate-400 font-semibold tracking-wider uppercase mt-1 truncate">Leading IT & Tech</p>
+            <div class="text-sm font-bold truncate" style="color:var(--text)">TANAAD</div>
+            <p class="text-xs uppercase truncate" style="color:var(--text-3)">Leading IT &amp; Tech</p>
           </div>
         </div>
 
@@ -171,104 +275,106 @@
       <nav class="flex-1 overflow-y-auto px-3 py-3 space-y-1 custom-scrollbar text-sm font-medium">
         
         <!-- SECTION: NAVIGATION -->
-        <div class="sidebar-heading text-[10px] font-bold text-slate-400 tracking-wider uppercase px-3 pt-2 pb-1">Navigation</div>
+        <div class="sidebar-heading">Navigation</div>
         <div class="sidebar-divider h-px bg-slate-100 my-2 mx-1"></div>
 
-        <a href="#dashboard" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-dashboard">
+        <a href="#dashboard" class="nav-link group relative" id="nav-dashboard">
           <i data-lucide="layout-dashboard" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Dashboard</span>
+          <span class="sidebar-text whitespace-nowrap">Dashboard</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Dashboard</span>
         </a>
 
-        <a href="#students" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-students">
+        <a href="#students" class="nav-link group relative" id="nav-students">
           <i data-lucide="graduation-cap" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Students</span>
+          <span class="sidebar-text whitespace-nowrap">Students</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Students</span>
         </a>
 
 
         <!-- SECTION: ACADEMICS -->
-        <div class="sidebar-heading text-[10px] font-bold text-slate-400 tracking-wider uppercase px-3 pt-4 pb-1">Academics</div>
+        <div class="sidebar-heading">Academics</div>
         <div class="sidebar-divider h-px bg-slate-100 my-2 mx-1"></div>
 
-        <a href="#classes" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-classes">
+        <a href="#classes" class="nav-link group relative" id="nav-classes">
           <i data-lucide="presentation" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Class Sections</span>
+          <span class="sidebar-text whitespace-nowrap">Class Sections</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Class Sections</span>
         </a>
 
-        <a href="#timetable" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-timetable">
+        <a href="#timetable" class="nav-link group relative" id="nav-timetable">
           <i data-lucide="calendar-clock" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Timetable</span>
+          <span class="sidebar-text whitespace-nowrap">Timetable</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Timetable</span>
         </a>
 
-        <a href="#attendance" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-attendance">
+        <a href="#attendance" class="nav-link group relative" id="nav-attendance">
           <i data-lucide="clipboard-check" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Attendance</span>
+          <span class="sidebar-text whitespace-nowrap">Attendance</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Attendance</span>
         </a>
 
-        <a href="#courses" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-courses">
+        <a href="#courses" class="nav-link group relative" id="nav-courses">
           <i data-lucide="book-open" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Courses & Curricula</span>
+          <span class="sidebar-text whitespace-nowrap">Courses & Curricula</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Courses & Curricula</span>
         </a>
 
-        <a href="#intakes" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-intakes">
+        <a href="#intakes" class="nav-link group relative" id="nav-intakes">
           <i data-lucide="calendar-range" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Intakes / Cohorts</span>
+          <span class="sidebar-text whitespace-nowrap">Intakes / Cohorts</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Intakes / Cohorts</span>
         </a>
 
         <!-- SECTION: FINANCE & ADMIN -->
-        <div class="sidebar-heading text-[10px] font-bold text-slate-400 tracking-wider uppercase px-3 pt-4 pb-1">Finance & Admin</div>
+        <div class="sidebar-heading">Finance</div>
         <div class="sidebar-divider h-px bg-slate-100 my-2 mx-1"></div>
 
-        <a href="#payments" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-payments">
+        <a href="#payments" class="nav-link group relative" id="nav-payments">
           <i data-lucide="wallet" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Payments Ledger</span>
+          <span class="sidebar-text whitespace-nowrap">Payments Ledger</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Payments Ledger</span>
         </a>
 
-        <a href="#exams" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-exams">
+        <a href="#exams" class="nav-link group relative" id="nav-exams">
           <i data-lucide="file-check-2" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Exams & Grading</span>
+          <span class="sidebar-text whitespace-nowrap">Exams & Grading</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Exams & Grading</span>
         </a>
 
-        <a href="#certificates" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-certificates">
+        <a href="#certificates" class="nav-link group relative" id="nav-certificates">
           <i data-lucide="award" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Certificates</span>
+          <span class="sidebar-text whitespace-nowrap">Certificates</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Certificates</span>
         </a>
 
-        <a href="#branches" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-branches">
+        <div class="sidebar-heading">Admin</div>
+
+        <a href="#branches" class="nav-link group relative" id="nav-branches">
           <i data-lucide="building" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Branches</span>
+          <span class="sidebar-text whitespace-nowrap">Branches</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Branches</span>
         </a>
 
-        <a href="#rooms" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-rooms">
+        <a href="#rooms" class="nav-link group relative" id="nav-rooms">
           <i data-lucide="building-2" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Rooms & Faculty</span>
+          <span class="sidebar-text whitespace-nowrap">Rooms & Faculty</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Rooms & Faculty</span>
         </a>
 
-        <a href="#reports" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-reports">
+        <a href="#reports" class="nav-link group relative" id="nav-reports">
           <i data-lucide="bar-chart-3" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Reports & Analytics</span>
+          <span class="sidebar-text whitespace-nowrap">Reports & Analytics</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Reports & Analytics</span>
         </a>
-        <a href="#users" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-users">
+        <a href="#users" class="nav-link group relative" id="nav-users">
           <i data-lucide="shield-check" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Users & Roles</span>
+          <span class="sidebar-text whitespace-nowrap">Users & Roles</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Users & Roles</span>
         </a>
 
-        <a href="#settings" class="nav-link group relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl text-slate-500 hover:text-slate-900 hover:bg-slate-100/70 transition-all font-medium" id="nav-settings">
+        <a href="#settings" class="nav-link group relative" id="nav-settings">
           <i data-lucide="settings" class="w-5 h-5 flex-shrink-0 transition-colors"></i>
-          <span class="sidebar-text text-[13.5px] leading-none whitespace-nowrap">Settings</span>
+          <span class="sidebar-text whitespace-nowrap">Settings</span>
           <span class="sidebar-tooltip hidden absolute left-full ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl whitespace-nowrap z-50 pointer-events-none">Settings</span>
         </a>
       </nav>
@@ -286,7 +392,7 @@
             </div>
             <div class="min-w-0 overflow-hidden">
               <span id="sidebar-user-name" class="block text-xs font-bold text-slate-900 truncate leading-tight">Admin</span>
-              <span id="sidebar-user-role" class="block text-[10.5px] text-slate-400 truncate leading-tight mt-0.5">System Admin</span>
+              <span id="sidebar-user-role" class="block text-xs text-slate-400 truncate leading-tight mt-0.5">System Admin</span>
             </div>
           </div>
           <button onclick="logout()" title="Sign Out" class="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-white transition-all flex-shrink-0 shadow-xs">
@@ -307,31 +413,43 @@
     </aside>
 
     <!-- MAIN CONTENT AREA (Floating Rounded Panel) -->
-    <div class="flex-1 flex flex-col min-w-0 overflow-hidden bg-white rounded-3xl border border-slate-200/80 shadow-[0_4px_25px_rgba(0,0,0,0.03)]">
+    <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
       <!-- TOP HEADER -->
-      <header class="min-h-16 bg-white border-b border-slate-100 flex items-center justify-between gap-3 px-4 md:px-6 py-2 z-20">
+      <header class="topbar flex items-center justify-between gap-3 px-4 md:px-6 py-3 z-20">
         <div class="flex items-center gap-4">
-          <button id="sidebar-toggle" onclick="toggleMobileSidebar()" class="text-slate-500 hover:text-slate-800 focus:outline-none md:hidden">
+          <button id="sidebar-toggle" onclick="toggleMobileSidebar()" class="btn btn-ghost lg:hidden" aria-label="Open navigation">
             <i data-lucide="menu" class="w-5 h-5"></i>
           </button>
           <div>
-            <h2 id="page-title" class="text-lg font-bold text-slate-900 leading-tight">Dashboard</h2>
-            <p id="page-subtitle" class="text-xs text-slate-400">Tanaad College - Center of Leading IT & Technology</p>
+            <h1 id="page-title">Dashboard</h1>
+            <p id="page-subtitle">Tanaad College - Center of Leading IT & Technology</p>
           </div>
         </div>
 
         <div class="flex items-center gap-3">
-          <!-- Active Intake Badge -->
-          <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-slate-200/70 rounded-full text-xs font-semibold text-slate-700">
-            <i data-lucide="calendar" class="w-3.5 h-3.5 text-emerald-600"></i>
-            <span id="header-intake">Loading intake…</span>
-          </div>
-
-          <!-- Quick Actions -->
-          <button onclick="openStudentForm()" class="hidden sm:inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs transition">
-            <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
-            <span>New Student</span>
-          </button>
+          <label id="intake-scope-wrap" class="hidden sm:flex items-center gap-2 text-sm" style="color:var(--text-2)">
+            <span class="font-semibold">Intake:</span>
+            <select id="intake-scope" onchange="setIntakeScope(this.value)" aria-label="Intake scope"
+              class="border border-slate-300 rounded-lg px-2 bg-white text-sm" style="min-height:40px">
+              <option value="">All intakes</option>
+            </select>
+          </label>
+          <span class="row-menu">
+            <button type="button" class="btn btn-secondary" aria-haspopup="menu" aria-expanded="false"
+              onclick="toggleRowMenu(event, 'quick-add-menu')">+ Quick add <i class="fa-solid fa-chevron-down"></i></button>
+            <span id="quick-add-menu" class="row-menu-list hidden" role="menu">
+              <button type="button" role="menuitem" onclick="closeRowMenus();openStudentForm()"><i class="fa-solid fa-user-plus"></i>New student</button>
+              <button type="button" role="menuitem" onclick="closeRowMenus();openPaymentForm()"><i class="fa-solid fa-dollar-sign"></i>Record payment</button>
+            </span>
+          </span>
+          <span class="row-menu">
+            <button type="button" class="btn btn-ghost" aria-haspopup="menu" aria-label="User menu"
+              onclick="toggleRowMenu(event, 'user-menu')"><span class="avatar" id="topbar-avatar">A</span></button>
+            <span id="user-menu" class="row-menu-list hidden" role="menu">
+              <button type="button" role="menuitem" onclick="closeRowMenus();navigate('settings')"><i class="fa-solid fa-gear"></i>Settings</button>
+              <button type="button" role="menuitem" onclick="closeRowMenus();logout()"><i class="fa-solid fa-right-from-bracket"></i>Sign out</button>
+            </span>
+          </span>
         </div>
       </header>
 
@@ -339,7 +457,7 @@
       <div id="toast-container" aria-live="polite" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
 
       <!-- MAIN PAGE VIEW -->
-      <main id="main-view" class="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar bg-slate-50/60">
+      <main id="main-view" class="flex-1 overflow-y-auto custom-scrollbar">
         <!-- Views rendered dynamically by JavaScript -->
       </main>
     </div>
@@ -358,8 +476,8 @@
       <div class="text-center pb-4 border-b border-slate-200">
         <img src="/images/tanaad-logo.jpg" alt="Logo" class="w-16 h-16 rounded-full mx-auto mb-2 border border-emerald-500 shadow">
         <h3 class="text-lg font-black text-slate-900 tracking-wide uppercase">TANAAD COLLEGE</h3>
-        <p class="text-[11px] font-semibold text-emerald-700 tracking-wider">Center of Leading IT & Technology</p>
-        <div class="mt-2 inline-block px-3 py-0.5 bg-slate-100 text-[10px] font-bold text-slate-700 rounded-full border border-slate-300 uppercase">
+        <p class="text-xs font-semibold text-emerald-700 tracking-wider">Center of Leading IT & Technology</p>
+        <div class="mt-2 inline-block px-3 py-0.5 bg-slate-100 text-xs font-bold text-slate-700 rounded-full border border-slate-300 uppercase">
           Official Payment Receipt
         </div>
       </div>
@@ -412,7 +530,7 @@
       </div>
 
       <div class="pt-4 border-t border-slate-200 text-center space-y-3">
-        <p class="text-[10px] text-slate-400 italic">Thank you for studying at Tanaad College. This receipt is computer generated and valid without stamp.</p>
+        <p class="text-xs text-slate-400 italic">Thank you for studying at Tanaad College. This receipt is computer generated and valid without stamp.</p>
         <div class="flex gap-3 justify-center no-print">
           <button onclick="printReceipt()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow flex items-center gap-2">
             <i class="fa-solid fa-print"></i> Print Receipt
