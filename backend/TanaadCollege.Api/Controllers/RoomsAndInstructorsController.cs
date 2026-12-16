@@ -60,7 +60,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(room);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost]
         public async Task<IActionResult> CreateRoom([FromBody] CreateRoomRequest request)
         {
@@ -100,7 +100,7 @@ namespace TanaadCollege.Api.Controllers
             return CreatedAtAction(nameof(GetRoomById), new { id = room.Id }, created);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateRoom(int id, [FromBody] CreateRoomRequest request)
         {
@@ -138,7 +138,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(await BuildRoomDtoAsync(id));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteRoom(int id)
         {
@@ -345,7 +345,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(instructor);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost]
         public async Task<IActionResult> CreateInstructor(
             [FromBody] CreateInstructorRequest request)
@@ -378,7 +378,7 @@ namespace TanaadCollege.Api.Controllers
                 created);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateInstructor(
             int id,
@@ -406,7 +406,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(await BuildInstructorDtoAsync(id));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteInstructor(int id)
         {

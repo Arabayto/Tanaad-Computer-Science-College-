@@ -70,7 +70,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(slot);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost]
         public async Task<IActionResult> CreateTimeSlot([FromBody] CreateTimeSlotRequest request)
         {
@@ -106,7 +106,7 @@ namespace TanaadCollege.Api.Controllers
             return CreatedAtAction(nameof(GetTimeSlotById), new { id = slot.Id }, created);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateTimeSlot(
             int id,
@@ -142,7 +142,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(await BuildTimeSlotDtoAsync(id));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteTimeSlot(int id)
         {

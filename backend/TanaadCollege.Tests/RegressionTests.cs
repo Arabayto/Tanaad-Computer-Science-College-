@@ -18,8 +18,8 @@ namespace TanaadCollege.Tests
 
         public RegressionTests()
         {
-            Environment.SetEnvironmentVariable("ADMIN_INITIAL_PASSWORD", "TestAdminPassword123!");
-            Environment.SetEnvironmentVariable("STAFF_INITIAL_PASSWORD", "TestStaffPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_MANAGER_PASSWORD", "TestManagerPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_CASHIER_PASSWORD", "TestCashierPassword123!");
             _dbPath = Path.Combine(Path.GetTempPath(), "TanaadRegression_" + Guid.NewGuid().ToString("N") + ".db");
             var options = new DbContextOptionsBuilder<TanaadDbContext>()
                 .UseSqlite($"Data Source={_dbPath}")
@@ -40,7 +40,7 @@ namespace TanaadCollege.Tests
         {
             DbInitializer.Initialize(_db);
             DbInitializer.Initialize(_db);
-            Assert.Equal(4, _db.Roles.Count()); // Admin, Staff, Cashier, Teacher
+            Assert.Equal(3, _db.Roles.Count()); // Manager, Cashier, Teacher
             Assert.Equal(2, _db.Users.Count());
             Assert.Equal(8, _db.TimeSlots.Count());
             Assert.Equal(6, _db.GradeScales.Count());
@@ -94,27 +94,27 @@ namespace TanaadCollege.Tests
             var (student, enrollment, _, _) = await SeedEnrollmentAsync(52m);
             var fees = new FeeLedgerService(_db);
 
-            var first = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 20m, "Cash", "Admin", "", "key-1");
+            var first = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 20m, "Cash", "Manager", "", "key-1");
             Assert.Equal(20m, first.PaidSoFar);
 
             // Same idempotency key replays the original receipt, no double charge.
-            var replay = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 20m, "Cash", "Admin", "", "key-1");
+            var replay = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 20m, "Cash", "Manager", "", "key-1");
             Assert.Equal(first.ReceiptNumber, replay.ReceiptNumber);
             Assert.Equal(1, await _db.Payments.CountAsync());
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                fees.RecordPaymentAsync(student.Id, enrollment.Id, 33m, "Cash", "Admin", ""));
+                fees.RecordPaymentAsync(student.Id, enrollment.Id, 33m, "Cash", "Manager", ""));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                fees.RecordPaymentAsync(student.Id, enrollment.Id, 10.005m, "Cash", "Admin", ""));
+                fees.RecordPaymentAsync(student.Id, enrollment.Id, 10.005m, "Cash", "Manager", ""));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                fees.RecordPaymentAsync(student.Id, enrollment.Id, 0m, "Cash", "Admin", ""));
+                fees.RecordPaymentAsync(student.Id, enrollment.Id, 0m, "Cash", "Manager", ""));
 
-            var settled = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 32m, "Zaad", "Admin", "");
+            var settled = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 32m, "Zaad", "Manager", "");
             Assert.Equal(52m, settled.PaidSoFar);
             Assert.Equal(0m, settled.DueNowAmount);
             Assert.True(settled.UpToDate);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                fees.RecordPaymentAsync(student.Id, enrollment.Id, 1m, "Cash", "Admin", ""));
+                fees.RecordPaymentAsync(student.Id, enrollment.Id, 1m, "Cash", "Manager", ""));
 
             var history = await fees.GetStudentPaymentHistoryAsync(student.Id);
             Assert.Equal(2, history.Count);
@@ -127,7 +127,7 @@ namespace TanaadCollege.Tests
         {
             var (student, enrollment, _, _) = await SeedEnrollmentAsync(50m);
             var fees = new FeeLedgerService(_db);
-            var receipt = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 50m, "Cash", "Admin", "");
+            var receipt = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 50m, "Cash", "Manager", "");
 
             var payment = await _db.Payments.FirstAsync(p => p.ReceiptNumber == receipt.ReceiptNumber);
             payment.IsVoided = true;

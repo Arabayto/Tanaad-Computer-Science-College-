@@ -44,7 +44,7 @@ namespace TanaadCollege.Api.Controllers
             var studentsQuery = _db.Students.AsQueryable();
             var enrollmentsQuery = _db.Enrollments.AsQueryable();
             var paymentsQuery = _db.Payments.AsQueryable();
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 var includeLegacy = scope.IncludesLegacyNullBranch;
@@ -67,7 +67,7 @@ namespace TanaadCollege.Api.Controllers
             // Current intake: the registration-open intake covering now,
             // otherwise the nearest upcoming one starting within a month.
             var intakesQuery = _db.Intakes.AsQueryable();
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 intakesQuery = intakesQuery.Where(i => i.BranchId == null || i.BranchId == ownBranchId);
@@ -115,11 +115,11 @@ namespace TanaadCollege.Api.Controllers
                 .BuildManyAsync(dashboardEnrollmentIds);
             decimal dueNowAmount = dashboardLedgers.Sum(l => l.DueNowAmount);
 
-            int activeCourses = scope.IsSuperAdmin
+            int activeCourses = scope.IsManager
                 ? await _db.Courses.CountAsync(c => c.IsActive)
                 : await _db.Courses.CountAsync(c => c.IsActive &&
                     (c.BranchId == null || c.BranchId == scope.BranchId));
-            int upcomingExams = scope.IsSuperAdmin
+            int upcomingExams = scope.IsManager
                 ? await _db.Exams.CountAsync(e => e.ExamDate >= todayStartUtc)
                 : await _db.Exams.CountAsync(e => e.ExamDate >= todayStartUtc &&
                     e.Course != null && (e.Course.BranchId == null || e.Course.BranchId == scope.BranchId));
@@ -258,7 +258,7 @@ namespace TanaadCollege.Api.Controllers
         {
             var scope = await _branchScope.GetAsync(User);
             var intakesQuery = _db.Intakes.AsQueryable();
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 intakesQuery = intakesQuery.Where(i => i.BranchId == null || i.BranchId == ownBranchId);
@@ -297,7 +297,7 @@ namespace TanaadCollege.Api.Controllers
         {
             var scope = await _branchScope.GetAsync(User);
             var coursesQuery = _db.Courses.AsQueryable();
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 coursesQuery = coursesQuery.Where(c => c.BranchId == null || c.BranchId == ownBranchId);
@@ -345,7 +345,7 @@ namespace TanaadCollege.Api.Controllers
                 .Include(e => e.Payments)
                 .AsQueryable();
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 var includeLegacy = scope.IncludesLegacyNullBranch;
@@ -412,7 +412,7 @@ namespace TanaadCollege.Api.Controllers
                     .ThenInclude(r => r.Student)
                 .AsQueryable();
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 query = query.Where(e => e.Course == null || e.Course.BranchId == null

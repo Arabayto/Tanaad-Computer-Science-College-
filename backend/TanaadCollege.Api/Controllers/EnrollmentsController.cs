@@ -483,7 +483,7 @@ namespace TanaadCollege.Api.Controllers
             var scope = await _branchScope.GetAsync(User);
             var query = EnrollmentQuery();
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 var includeLegacy = scope.IncludesLegacyNullBranch;
@@ -537,7 +537,7 @@ namespace TanaadCollege.Api.Controllers
         // Create
         // ------------------------------------------------------------------
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost]
         public async Task<IActionResult> CreateEnrollment([FromBody] CreateEnrollmentRequest? request)
         {
@@ -621,7 +621,7 @@ namespace TanaadCollege.Api.Controllers
                                       ?? await _branchScope.FirstBranchIdAsync();
             // A branch-locked user can never create (or join) a section
             // in another branch.
-            if (!scope.IsSuperAdmin && enrollmentBranchId.HasValue
+            if (!scope.IsManager && enrollmentBranchId.HasValue
                 && scope.BranchId.HasValue
                 && enrollmentBranchId.Value != scope.BranchId.Value)
                 return NotFound(new { message = "Student not found." });
@@ -754,7 +754,7 @@ namespace TanaadCollege.Api.Controllers
         // Update
         // ------------------------------------------------------------------
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPut("{id:int}")]
         public async Task<IActionResult> UpdateEnrollment(int id, [FromBody] CreateEnrollmentRequest? request)
         {
@@ -889,7 +889,7 @@ namespace TanaadCollege.Api.Controllers
         // Assign / unassign section
         // ------------------------------------------------------------------
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("{id:int}/assign-section")]
         public async Task<IActionResult> AssignSection(int id, [FromBody] AssignSectionRequest? request)
         {
@@ -973,7 +973,7 @@ namespace TanaadCollege.Api.Controllers
         /// enrollment into it. Payments, balances and history are
         /// untouched; only PrimarySectionId and the section link change.
         /// </summary>
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("{id:int}/assign-time")]
         public async Task<IActionResult> AssignTime(int id, [FromBody] AssignTimeRequest? request)
         {
@@ -1016,7 +1016,7 @@ namespace TanaadCollege.Api.Controllers
         /// the same course/component/batch/branch share the found or
         /// created section (capacity permitting).
         /// </summary>
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("bulk-assign-time")]
         public async Task<IActionResult> BulkAssignTime([FromBody] BulkAssignTimeRequest? request)
         {
@@ -1104,7 +1104,7 @@ namespace TanaadCollege.Api.Controllers
 
             int? branchId = EffectiveBranchId(enrollment) ?? scope.BranchId
                             ?? await _branchScope.FirstBranchIdAsync();
-            if (!scope.IsSuperAdmin && branchId.HasValue && scope.BranchId.HasValue
+            if (!scope.IsManager && branchId.HasValue && scope.BranchId.HasValue
                 && branchId.Value != scope.BranchId.Value)
                 return (NotFound(new { message = $"Enrollment #{enrollment.Id} not found." }), null);
 
@@ -1135,7 +1135,7 @@ namespace TanaadCollege.Api.Controllers
         // Bulk move between batches (intakes)
         // ------------------------------------------------------------------
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("bulk-move-batch")]
         public async Task<IActionResult> BulkMoveBatch([FromBody] BulkMoveBatchRequest request)
         {
@@ -1274,10 +1274,10 @@ namespace TanaadCollege.Api.Controllers
         }
 
         // ------------------------------------------------------------------
-        // Delete (Admin only)
+        // Delete (Manager only)
         // ------------------------------------------------------------------
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> DeleteEnrollment(int id)
         {

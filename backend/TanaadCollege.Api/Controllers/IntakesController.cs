@@ -35,7 +35,7 @@ namespace TanaadCollege.Api.Controllers
             // Read-only: listing intakes must never seed or mutate data.
             var scope = await _branchScope.GetAsync(User);
             var intakeQuery = _db.Intakes.AsNoTracking().AsQueryable();
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 intakeQuery = intakeQuery.Where(i => i.BranchId == null || i.BranchId == ownBranchId);
@@ -72,7 +72,7 @@ namespace TanaadCollege.Api.Controllers
                     : new List<EnrollmentSummaryRow>(),
                 sectionCounts.TryGetValue(intake.Id, out var count) ? count : 0,
                 null,
-                branchScopedStats: !scope.IsSuperAdmin)).ToList();
+                branchScopedStats: !scope.IsManager)).ToList();
 
             return Ok(result);
         }
@@ -88,7 +88,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(intake);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost]
         public async Task<IActionResult> CreateIntake([FromBody] CreateIntakeRequest request)
         {
@@ -141,7 +141,7 @@ namespace TanaadCollege.Api.Controllers
             return CreatedAtAction(nameof(GetIntakeById), new { id = intake.Id }, created);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateIntake(int id, [FromBody] CreateIntakeRequest request)
         {
@@ -186,7 +186,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(await BuildIntakeDtoAsync(id, includeStudents: true));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteIntake(int id)
         {
@@ -266,7 +266,7 @@ namespace TanaadCollege.Api.Controllers
                 var studentQuery = _db.Enrollments
                     .AsNoTracking()
                     .Where(e => e.IntakeId == id);
-                if (scope != null && !scope.IsSuperAdmin)
+                if (scope != null && !scope.IsManager)
                 {
                     var ownBranchId = scope.BranchId;
                     var includeLegacy = scope.IncludesLegacyNullBranch;
@@ -327,7 +327,7 @@ namespace TanaadCollege.Api.Controllers
                 enrollments,
                 sectionCounts.TryGetValue(id, out var count) ? count : 0,
                 students,
-                branchScopedStats: scope != null && !scope.IsSuperAdmin);
+                branchScopedStats: scope != null && !scope.IsManager);
         }
 
         private async Task<Dictionary<int, List<EnrollmentSummaryRow>>>
@@ -336,7 +336,7 @@ namespace TanaadCollege.Api.Controllers
             var query = _db.Enrollments
                 .AsNoTracking()
                 .Where(e => intakeIds.Contains(e.IntakeId));
-            if (scope != null && !scope.IsSuperAdmin)
+            if (scope != null && !scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 var includeLegacy = scope.IncludesLegacyNullBranch;
@@ -375,7 +375,7 @@ namespace TanaadCollege.Api.Controllers
             var query = _db.ClassSections
                 .AsNoTracking()
                 .Where(cs => intakeIds.Contains(cs.IntakeId));
-            if (scope != null && !scope.IsSuperAdmin)
+            if (scope != null && !scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 query = query.Where(cs => cs.BranchId == null || cs.BranchId == ownBranchId);
@@ -471,7 +471,7 @@ namespace TanaadCollege.Api.Controllers
             // non-admins. A shared intake can therefore legitimately
             // show 0 to a branch user while another branch has students
             // and payments in it; BranchScopedStats lets the UI say so
-            // instead of looking like lost data. Admin sees all branches.
+            // instead of looking like lost data. Manager sees all branches.
             // Collected is a fact; due now is unpaid already-due
             // stages. No collected-of-total denominator exists.
             var totalCollected = enrollments.Sum(e => e.TotalPaid);

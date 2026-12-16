@@ -18,7 +18,7 @@ namespace TanaadCollege.Api.Models
         public string FullName { get; set; } = string.Empty;
         public int RoleId { get; set; }
         public Role? Role { get; set; }
-        // Null for Admin (Super Admin sees all branches); set for branch users.
+        // Null for Manager (sees all branches); set for branch users.
         public int? BranchId { get; set; }
         public Branch? Branch { get; set; }
         public bool IsActive { get; set; } = true;
@@ -31,7 +31,7 @@ namespace TanaadCollege.Api.Models
     {
         public int Id { get; set; }
         [Required, MaxLength(50)]
-        public string Name { get; set; } = string.Empty; // "Admin", "Staff"
+        public string Name { get; set; } = string.Empty; // "Manager", "Cashier", "Teacher"
         [MaxLength(200)]
         public string Description { get; set; } = string.Empty;
     }
@@ -310,7 +310,7 @@ namespace TanaadCollege.Api.Models
         public string PaymentMethod { get; set; } = "Cash"; // Cash, Zaad, E-Dahab, Bank Transfer
         public string Notes { get; set; } = string.Empty;
         [MaxLength(100)]
-        public string RecordedBy { get; set; } = "Admin";
+        public string RecordedBy { get; set; } = "Manager";
         [Column(TypeName = "decimal(10,2)")]
         public decimal PreviousBalance { get; set; }
         [Column(TypeName = "decimal(10,2)")]
@@ -455,6 +455,19 @@ namespace TanaadCollege.Api.Models
         [MaxLength(100)]
         public string MarkedBy { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    // Internal key/value markers (never shown in the UI or API).
+    // Currently holds the applied production-reset token so the
+    // one-time wipe cannot run twice and seeded test batches are
+    // never resurrected after the production fresh start.
+    public class SystemSetting
+    {
+        public int Id { get; set; }
+        [Required, MaxLength(100)]
+        public string Key { get; set; } = string.Empty;
+        public string Value { get; set; } = string.Empty;
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     }
 

@@ -10,14 +10,14 @@ using TanaadCollege.Api.Data;
 namespace TanaadCollege.Api.Services
 {
     /// <summary>
-    /// The branch scope of the signed-in user. Admin is the Super Admin and
+    /// The branch scope of the signed-in user. Manager has full control and
     /// sees every branch. Every other role sees only its own branch; a
-    /// non-admin user with no branch assigned falls back to the first
+    /// non-manager user with no branch assigned falls back to the first
     /// branch (lowest Id) so legacy accounts keep working on Campus One.
     /// </summary>
     public sealed class BranchScope
     {
-        public bool IsSuperAdmin { get; init; }
+        public bool IsManager { get; init; }
         public int? BranchId { get; init; }
         public string? BranchName { get; init; }
         public int? UserId { get; init; }
@@ -31,7 +31,7 @@ namespace TanaadCollege.Api.Services
         /// </summary>
         public bool CanAccess(int? branchId, bool allowShared = false)
         {
-            if (IsSuperAdmin) return true;
+            if (IsManager) return true;
             if (!branchId.HasValue)
             {
                 // Shared records (courses/intakes) are visible to all.
@@ -46,7 +46,7 @@ namespace TanaadCollege.Api.Services
 
         /// <summary>True when null-branch legacy rows belong to this scope.</summary>
         public bool IncludesLegacyNullBranch =>
-            IsSuperAdmin
+            IsManager
             || (BranchId.HasValue && FirstBranchId.HasValue
                 && BranchId.Value == FirstBranchId.Value);
     }
@@ -96,16 +96,16 @@ namespace TanaadCollege.Api.Services
                 }
             }
 
-            bool isSuperAdmin = string.Equals(role.Trim(), "Admin", StringComparison.OrdinalIgnoreCase);
+            bool isManager = string.Equals(role.Trim(), "Manager", StringComparison.OrdinalIgnoreCase);
 
             int? firstBranchId = await FirstBranchIdAsync();
-            int? effectiveBranchId = isSuperAdmin
+            int? effectiveBranchId = isManager
                 ? assignedBranchId
                 : assignedBranchId ?? firstBranchId;
 
             return new BranchScope
             {
-                IsSuperAdmin = isSuperAdmin,
+                IsManager = isManager,
                 BranchId = effectiveBranchId,
                 BranchName = await BranchNameAsync(effectiveBranchId),
                 UserId = userId,

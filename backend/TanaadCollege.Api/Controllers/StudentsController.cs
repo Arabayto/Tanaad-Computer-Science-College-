@@ -48,7 +48,7 @@ namespace TanaadCollege.Api.Controllers
             var scope = await _branchScope.GetAsync(User);
             var query = _db.Students.AsNoTracking().AsQueryable();
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 var includeLegacy = scope.IncludesLegacyNullBranch;
@@ -421,7 +421,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost]
         public async Task<IActionResult> CreateStudent([FromBody] CreateStudentRequest request)
         {
@@ -433,11 +433,11 @@ namespace TanaadCollege.Api.Controllers
                 return BadRequest(new { message = error ?? "Invalid student details." });
 
             // Branch is required at registration: branch users always
-            // register into their own branch; the Super Admin uses the
+            // register into their own branch; the Manager uses the
             // supplied branch, defaulting to the first branch.
             var scope = await _branchScope.GetAsync(User);
             int? branchId;
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 branchId = scope.BranchId;
             }
@@ -524,7 +524,7 @@ namespace TanaadCollege.Api.Controllers
             return Conflict(new { message = "Could not generate a unique student ID. Please try again." });
         }
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateStudent(int id, [FromBody] CreateStudentRequest request)
         {
@@ -559,7 +559,7 @@ namespace TanaadCollege.Api.Controllers
             // recorded; only fill a missing branch here.
             if (!student.BranchId.HasValue)
             {
-                student.BranchId = scope.IsSuperAdmin
+                student.BranchId = scope.IsManager
                     ? request.BranchId ?? await _branchScope.FirstBranchIdAsync()
                     : scope.BranchId;
                 student.OriginalBranchId ??= student.BranchId;
@@ -599,7 +599,7 @@ namespace TanaadCollege.Api.Controllers
         // preloaded once per chunk and inserts are batched (a handful of
         // SaveChanges per chunk, no per-row lookups).
         // ------------------------------------------------------------------
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("bulk-import")]
         public async Task<IActionResult> BulkImportStudents(
             [FromBody] BulkImportStudentsRequest request)
@@ -612,9 +612,9 @@ namespace TanaadCollege.Api.Controllers
             var scope = await _branchScope.GetAsync(User);
 
             // Branch: branch users import into their own branch only;
-            // the Super Admin uses the chosen branch.
+            // the Manager uses the chosen branch.
             int branchId;
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 if (!scope.BranchId.HasValue)
                     return BadRequest(new { message = "Your account has no branch assigned." });
@@ -873,7 +873,7 @@ namespace TanaadCollege.Api.Controllers
                     if (enrolledStudentIds.Contains(existing.Id))
                     { Skip($"Already enrolled in {course.Name} for {intake.Name}."); continue; }
                     if (existing.BranchId.HasValue && existing.BranchId.Value != branchId)
-                    { Fail("Phone belongs to a student in another branch. Ask Admin to transfer or register manually."); continue; }
+                    { Fail("Phone belongs to a student in another branch. Ask the Manager to transfer or register manually."); continue; }
                     if (!string.Equals((existing.Status ?? "").Trim(), "Active",
                             StringComparison.OrdinalIgnoreCase))
                     { Fail($"Existing student is not active (status: {existing.Status}) and cannot be enrolled."); continue; }
@@ -1133,7 +1133,7 @@ namespace TanaadCollege.Api.Controllers
             public Payment? Payment { get; set; }
         }
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("{id}/transfer-branch")]
         public async Task<IActionResult> TransferBranch(int id, [FromBody] TransferBranchRequest request)
         {
@@ -1142,8 +1142,8 @@ namespace TanaadCollege.Api.Controllers
 
             var student = await _db.Students.FirstOrDefaultAsync(s => s.Id == id);
             var scope = await _branchScope.GetAsync(User);
-            // Staff may only transfer students out of their own branch;
-            // the Super Admin may transfer from any branch.
+            // Cashier may only transfer students out of their own branch;
+            // the Manager may transfer from any branch.
             if (student == null || !scope.CanAccess(student.BranchId))
                 return NotFound(new { message = $"Student #{id} not found." });
 
@@ -1204,7 +1204,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(await BuildStudentDtoAsync(id));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteStudent(int id)
         {

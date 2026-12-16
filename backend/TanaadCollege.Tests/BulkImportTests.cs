@@ -32,8 +32,8 @@ namespace TanaadCollege.Tests
         public BulkImportTests(ITestOutputHelper output)
         {
             _output = output;
-            Environment.SetEnvironmentVariable("ADMIN_INITIAL_PASSWORD", "TestAdminPassword123!");
-            Environment.SetEnvironmentVariable("STAFF_INITIAL_PASSWORD", "TestStaffPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_MANAGER_PASSWORD", "TestManagerPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_CASHIER_PASSWORD", "TestCashierPassword123!");
             _dbPath = Path.Combine(Path.GetTempPath(),
                 "TanaadBulk_" + Guid.NewGuid().ToString("N") + ".db");
             var options = new DbContextOptionsBuilder<TanaadDbContext>()
@@ -175,7 +175,7 @@ namespace TanaadCollege.Tests
         {
             var controller = new IntakesController(_db, new BranchScopeService(_db), new MonthlyLedgerService(_db))
             {
-                ControllerContext = await ContextForAsync("admin")
+                ControllerContext = await ContextForAsync("manager")
             };
             var result = await controller.CreateIntake(new CreateIntakeRequest
             {
@@ -251,7 +251,7 @@ namespace TanaadCollege.Tests
             // excluded); B is a true zero.
             var admin = new IntakesController(_db, new BranchScopeService(_db), new MonthlyLedgerService(_db))
             {
-                ControllerContext = await ContextForAsync("admin")
+                ControllerContext = await ContextForAsync("manager")
             };
             var adminRows = Rows(await admin.GetIntakes());
             var a = adminRows.First(r => (int)Prop(r, "Id")! == intakeA.Id);
@@ -264,11 +264,11 @@ namespace TanaadCollege.Tests
             Assert.Equal(0, (int)Prop(b, "TotalStudentsEnrolled")!);
             Assert.Equal(0m, (decimal)Prop(b, "TotalFeesCollected")!);
 
-            // Staff (Campus One): the Campus 2 enrollment is branch-
+            // Cashier (Campus One): the Campus 2 enrollment is branch-
             // filtered out, and the flag says the stats are scoped.
             var staff = new IntakesController(_db, new BranchScopeService(_db), new MonthlyLedgerService(_db))
             {
-                ControllerContext = await ContextForAsync("staff")
+                ControllerContext = await ContextForAsync("cashier")
             };
             var staffRows = Rows(await staff.GetIntakes());
             var staffA = staffRows.First(r => (int)Prop(r, "Id")! == intakeA.Id);
@@ -283,7 +283,7 @@ namespace TanaadCollege.Tests
         {
             var rooms = new RoomsController(_db)
             {
-                ControllerContext = await ContextForAsync("admin")
+                ControllerContext = await ContextForAsync("manager")
             };
             await rooms.CreateRoom(new CreateRoomRequest
             {
@@ -294,7 +294,7 @@ namespace TanaadCollege.Tests
 
             var instructors = new InstructorsController(_db)
             {
-                ControllerContext = await ContextForAsync("admin")
+                ControllerContext = await ContextForAsync("manager")
             };
             await instructors.CreateInstructor(new CreateInstructorRequest
             {
@@ -311,7 +311,7 @@ namespace TanaadCollege.Tests
             new StudentsController(_db, new BranchScopeService(_db),
                 new MonthlyLedgerService(_db), new SchedulingConflictService(_db))
             {
-                ControllerContext = await ContextForAsync("admin")
+                ControllerContext = await ContextForAsync("manager")
             };
 
         private async Task<BulkImportStudentsRequest> BulkRequestAsync(

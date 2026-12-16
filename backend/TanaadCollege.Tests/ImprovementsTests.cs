@@ -27,8 +27,8 @@ namespace TanaadCollege.Tests
 
         public ImprovementsTests()
         {
-            Environment.SetEnvironmentVariable("ADMIN_INITIAL_PASSWORD", "TestAdminPassword123!");
-            Environment.SetEnvironmentVariable("STAFF_INITIAL_PASSWORD", "TestStaffPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_MANAGER_PASSWORD", "TestManagerPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_CASHIER_PASSWORD", "TestCashierPassword123!");
             _dbPath = Path.Combine(Path.GetTempPath(), "TanaadImprovements_" + Guid.NewGuid().ToString("N") + ".db");
             var options = new DbContextOptionsBuilder<TanaadDbContext>()
                 .UseSqlite($"Data Source={_dbPath}")
@@ -46,11 +46,11 @@ namespace TanaadCollege.Tests
 
         private async Task<ControllerContext> AdminContextAsync()
         {
-            var admin = await _db.Users.Include(u => u.Role).FirstAsync(u => u.Username == "admin");
+            var admin = await _db.Users.Include(u => u.Role).FirstAsync(u => u.Username == "manager");
             var identity = new ClaimsIdentity(new[]
             {
                 new Claim(JwtRegisteredClaimNames.Sub, admin.Id.ToString()),
-                new Claim(ClaimTypes.Role, "Admin")
+                new Claim(ClaimTypes.Role, "Manager")
             }, "test");
             return new ControllerContext
             {
@@ -80,12 +80,12 @@ namespace TanaadCollege.Tests
         }
 
         [Fact]
-        public async Task Branch_Defaults_Admin_All_Staff_First_Branch()
+        public async Task Branch_Defaults_Manager_All_Cashier_First_Branch()
         {
             var firstBranch = await _db.Branches.OrderBy(b => b.Id).FirstAsync();
-            var admin = await _db.Users.FirstAsync(u => u.Username == "admin");
-            var staff = await _db.Users.FirstAsync(u => u.Username == "staff");
-            Assert.Null(admin.BranchId); // Super Admin sees all branches
+            var admin = await _db.Users.FirstAsync(u => u.Username == "manager");
+            var staff = await _db.Users.FirstAsync(u => u.Username == "cashier");
+            Assert.Null(admin.BranchId); // Manager sees all branches
             Assert.Equal(firstBranch.Id, staff.BranchId);
             Assert.Equal(2, await _db.Branches.CountAsync());
         }
@@ -124,7 +124,7 @@ namespace TanaadCollege.Tests
                 .AddMonths(-2);
             var (student, enrollment) = await SeedBasicAsync(start);
             var fees = new FeeLedgerService(_db);
-            var receipt = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 10m, "Zaad", "Admin", "");
+            var receipt = await fees.RecordPaymentAsync(student.Id, enrollment.Id, 10m, "Zaad", "Manager", "");
             Assert.Equal(start.ToString("yyyy-MM"), receipt.FeeMonth);
 
             var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
@@ -145,7 +145,7 @@ namespace TanaadCollege.Tests
         {
             var (student, enrollment) = await SeedBasicAsync(DateTime.UtcNow);
             var fees = new FeeLedgerService(_db);
-            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 10m, "Cash", "Admin", "");
+            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 10m, "Cash", "Manager", "");
             var target = await _db.Intakes.OrderBy(i => i.StartDate).Skip(2).FirstAsync();
 
             var controller = new EnrollmentsController(_db, new SchedulingConflictService(_db),

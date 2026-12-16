@@ -418,7 +418,7 @@ namespace TanaadCollege.Api.Controllers
         {
             var scope = await _branchScope.GetAsync(User);
             var query = SectionQuery();
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 query = query.Where(cs => cs.BranchId == null || cs.BranchId == ownBranchId);
@@ -501,7 +501,7 @@ namespace TanaadCollege.Api.Controllers
                 });
             }
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var visibleEnrollmentIds = await _db.Enrollments
                     .AsNoTracking()
@@ -552,7 +552,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost]
         public async Task<IActionResult> CreateSection([FromBody] CreateClassSectionRequest? request)
         {
@@ -580,7 +580,7 @@ namespace TanaadCollege.Api.Controllers
             return CreatedAtAction(nameof(GetSectionById), new { id = section.Id }, dto);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("{id:int}")]
         public async Task<IActionResult> UpdateSection(int id, [FromBody] CreateClassSectionRequest? request)
         {
@@ -616,7 +616,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(dto);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> DeleteSection(int id)
         {
@@ -667,7 +667,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(dto);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost("schedule")]
         public async Task<IActionResult> AddSchedule([FromBody] CreateScheduleRequest? request)
         {
@@ -716,7 +716,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("schedule/{scheduleId:int}")]
         public async Task<IActionResult> UpdateSchedule(int scheduleId, [FromBody] CreateScheduleRequest? request)
         {
@@ -763,7 +763,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("schedule/{scheduleId:int}")]
         public async Task<IActionResult> DeleteSchedule(int scheduleId)
         {

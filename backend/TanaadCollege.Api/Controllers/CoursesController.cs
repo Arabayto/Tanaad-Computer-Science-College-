@@ -37,7 +37,7 @@ namespace TanaadCollege.Api.Controllers
             var scope = await _branchScope.GetAsync(User);
             var query = _db.Courses.AsNoTracking().AsQueryable();
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 query = query.Where(c => c.BranchId == null || c.BranchId == ownBranchId);
@@ -80,11 +80,11 @@ namespace TanaadCollege.Api.Controllers
                     BranchId = c.BranchId,
                     BranchName = c.Branch != null ? c.Branch.Name : null,
                     ModuleCount = c.Modules.Count,
-                    TotalEnrollments = scope.IsSuperAdmin
+                    TotalEnrollments = scope.IsManager
                         ? c.Enrollments.Count
                         : c.Enrollments.Count(e =>
                             (e.BranchId ?? (e.Student != null ? e.Student.BranchId : null)) == scope.BranchId),
-                    ActiveSectionsCount = scope.IsSuperAdmin
+                    ActiveSectionsCount = scope.IsManager
                         ? c.ClassSections.Count(cs => cs.Status == "Active")
                         : c.ClassSections.Count(cs => cs.Status == "Active" &&
                             (cs.BranchId == null || cs.BranchId == scope.BranchId))
@@ -131,7 +131,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(category);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost("categories")]
         public async Task<IActionResult> CreateCategory([FromBody] CreateCategoryRequest request)
         {
@@ -172,7 +172,7 @@ namespace TanaadCollege.Api.Controllers
             return CreatedAtAction(nameof(GetCategoryById), new { id = category.Id }, created);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("categories/{id}")]
         public async Task<IActionResult> UpdateCategory(
             int id,
@@ -222,7 +222,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(await BuildCategoryDtoAsync(id));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("categories/{id}")]
         public async Task<IActionResult> DeleteCategory(int id)
         {
@@ -267,7 +267,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(course);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost]
         public async Task<IActionResult> CreateCourse([FromBody] CreateCourseRequest request)
         {
@@ -329,7 +329,7 @@ namespace TanaadCollege.Api.Controllers
             return CreatedAtAction(nameof(GetCourseById), new { id = course.Id }, created);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateCourse(int id, [FromBody] CreateCourseRequest request)
         {
@@ -383,7 +383,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(await BuildCourseDtoAsync(id));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteCourse(int id)
         {
@@ -479,7 +479,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(MapModule(module));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost("{id}/modules")]
         public async Task<IActionResult> AddModule(int id, [FromBody] CreateModuleRequest request)
         {
@@ -517,7 +517,7 @@ namespace TanaadCollege.Api.Controllers
                 MapModule(ToModuleRow(module)));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("modules/{moduleId}")]
         [HttpPut("{courseId}/modules/{moduleId}")]
         public async Task<IActionResult> UpdateModule(
@@ -559,7 +559,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(MapModule(ToModuleRow(module)));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("modules/{moduleId}")]
         [HttpDelete("{courseId}/modules/{moduleId}")]
         public async Task<IActionResult> DeleteModule(int moduleId, int? courseId = null)

@@ -18,7 +18,7 @@ namespace TanaadCollege.Api.DTOs
         public string Token { get; set; } = string.Empty;
         public int? BranchId { get; set; }
         public string? BranchName { get; set; }
-        public bool IsSuperAdmin { get; set; }
+        public bool IsManager { get; set; }
     }
     public class ChangePasswordRequest
     {
@@ -31,7 +31,7 @@ namespace TanaadCollege.Api.DTOs
         [Required, StringLength(100)] public string Email { get; set; } = string.Empty;
         [Required, StringLength(100)] public string FullName { get; set; } = string.Empty;
         [Required, StringLength(200, MinimumLength = 12)] public string Password { get; set; } = string.Empty;
-        [Required, StringLength(50)] public string Role { get; set; } = "Staff";
+        [Required, StringLength(50)] public string Role { get; set; } = "Cashier";
         public bool IsActive { get; set; } = true;
         public int? BranchId { get; set; }
     }
@@ -39,7 +39,7 @@ namespace TanaadCollege.Api.DTOs
     {
         [Required, StringLength(100)] public string Email { get; set; } = string.Empty;
         [Required, StringLength(100)] public string FullName { get; set; } = string.Empty;
-        [Required, StringLength(50)] public string Role { get; set; } = "Staff";
+        [Required, StringLength(50)] public string Role { get; set; } = "Cashier";
         public bool IsActive { get; set; } = true;
         public int? BranchId { get; set; }
     }

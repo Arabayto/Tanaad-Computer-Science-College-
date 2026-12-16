@@ -17,14 +17,28 @@ namespace TanaadCollege.Api.Data
             // Every seed group is idempotent: a partially-seeded database
             // (for example from an interrupted first run) is completed on
             // the next start instead of being left broken forever.
-            var adminRole = EnsureRole(context, "Admin", "Full system administration and reporting access");
-            var staffRole = EnsureRole(context, "Staff", "Staff member for admissions, payments, and schedules");
-            EnsureRole(context, "Cashier", "Cashier for recording payments and receipts");
-            EnsureRole(context, "Teacher", "Teacher for exams, results, and class schedules");
+            // Professional role names (Mubarik, 2026-12-17): Manager
+            // has full control of all branches, Cashier runs the front
+            // desk, Teacher remains for future users. There is no
+            // Admin or Staff role: a legacy Admin role row is renamed
+            // to Manager in place, and a legacy Staff role is merged
+            // into Cashier, so existing user links survive.
+            var (managerRole, cashierRole) = EnsureRoles(context);
             context.SaveChanges();
 
             EnsureBranches(context);
-            EnsureUsers(context, adminRole, staffRole);
+
+            // One-time production fresh start, gated by the
+            // TANAAD_PRODUCTION_RESET env token (see
+            // Services/ProductionReset.cs). No token = no wipe.
+            // Once applied, the marker row keeps the database
+            // production-clean forever: seeded monthly test batches
+            // and login users are never resurrected on restart,
+            // even after the env var is removed.
+            var productionClean = ProductionReset.ApplyIfRequested(
+                context, managerRole, cashierRole);
+            if (!productionClean)
+                EnsureUsers(context, managerRole, cashierRole);
             EnsureTimeSlots(context);
             EnsureRooms(context);
             EnsureInstructors(context);
@@ -45,7 +59,7 @@ namespace TanaadCollege.Api.Data
             // Diploma in ICT: $15 per component, certificate separate.
             // The old $180 whole-course default is reconciled to $15 so
             // no screen displays $180 as the fee; any other value an
-            // admin set deliberately is left alone.
+            // manager set deliberately is left alone.
             var courseDiploma = EnsureCourse(context, "Diploma in ICT", "DIP-ICT", catDiploma.Id, 8, 15.00m,
                 true, "Normal", "8-Month Professional Information and Communications Technology Diploma");
             if (courseDiploma.DefaultFee == 180.00m)
@@ -88,7 +102,12 @@ namespace TanaadCollege.Api.Data
                 "Surveillance system installation, IP camera networking & DVR/NVR configuration");
             context.SaveChanges();
 
-            EnsureIntakes(context);
+            // Monthly batches are seeded only before the production
+            // fresh start. After it, the system starts with zero
+            // batches and the manager creates the real one; restarts must
+            // never resurrect seeded test batches.
+            if (!productionClean)
+                EnsureIntakes(context);
             // Repair legacy INTAKE- codes and month-named intakes whose
             // dates disagree with the name (e.g. "February 2027" stored
             // with 2026 dates). Code strings/dates only; nothing deleted,
@@ -247,7 +266,7 @@ namespace TanaadCollege.Api.Data
             foreach (var user in context.Users
                          .Include(u => u.Role)
                          .Where(u => u.BranchId == null &&
-                                     (u.Role == null || u.Role.Name.ToLower() != "admin")))
+                                     (u.Role == null || (u.Role.Name.ToLower() != "manager" && u.Role.Name.ToLower() != "admin"))))
                 user.BranchId = firstBranchId;
             context.SaveChanges();
         }
@@ -355,6 +374,48 @@ namespace TanaadCollege.Api.Data
             return role;
         }
 
+        // Manager / Cashier / Teacher are the only roles. Legacy rows
+        // from the test period are migrated in place: Admin becomes
+        // Manager (same row, user links survive), Staff merges into
+        // Cashier (users reassigned, Staff row removed).
+        private static (Role Manager, Role Cashier) EnsureRoles(TanaadDbContext context)
+        {
+            var manager = context.Roles.FirstOrDefault(r => r.Name == "Manager");
+            var legacyAdmin = context.Roles.FirstOrDefault(r => r.Name == "Admin");
+            if (manager == null && legacyAdmin != null)
+            {
+                legacyAdmin.Name = "Manager";
+                manager = legacyAdmin;
+            }
+            manager ??= EnsureRole(context, "Manager",
+                "Manager with full control of all branches");
+            manager.Description = "Manager with full control of all branches";
+            if (legacyAdmin != null && legacyAdmin.Id != manager.Id)
+            {
+                foreach (var user in context.Users.Where(u => u.RoleId == legacyAdmin.Id))
+                    user.RoleId = manager.Id;
+                context.Roles.Remove(legacyAdmin);
+            }
+
+            var cashier = EnsureRole(context, "Cashier",
+                "Cashier for admissions, enrolments, payments and receipts");
+            cashier.Description =
+                "Cashier for admissions, enrolments, payments and receipts";
+            context.SaveChanges(); // cashier Id exists before merging Staff
+
+            var legacyStaff = context.Roles.FirstOrDefault(r => r.Name == "Staff");
+            if (legacyStaff != null)
+            {
+                foreach (var user in context.Users.Where(u => u.RoleId == legacyStaff.Id))
+                    user.RoleId = cashier.Id;
+                context.Roles.Remove(legacyStaff);
+            }
+
+            EnsureRole(context, "Teacher",
+                "Teacher for exams, results, and class schedules");
+            return (manager, cashier);
+        }
+
         private static void EnsureBranches(TanaadDbContext context)
         {
             var branches = new[]
@@ -376,49 +437,48 @@ namespace TanaadCollege.Api.Data
             context.SaveChanges();
         }
 
-        private static void EnsureUsers(TanaadDbContext context, Role adminRole, Role staffRole)
+        private static void EnsureUsers(TanaadDbContext context, Role managerRole, Role cashierRole)
         {
-            bool needAdmin = !context.Users.Any(u => u.Username == "admin");
-            bool needStaff = !context.Users.Any(u => u.Username == "staff");
-            if (!needAdmin && !needStaff) return;
+            bool needManager = !context.Users.Any(u => u.Username == "manager");
+            bool needCashier = !context.Users.Any(u => u.Username == "cashier");
+            if (!needManager && !needCashier) return;
 
-            var adminPassword = Environment.GetEnvironmentVariable("ADMIN_INITIAL_PASSWORD");
-            var staffPassword = Environment.GetEnvironmentVariable("STAFF_INITIAL_PASSWORD");
-            if (needAdmin && (string.IsNullOrWhiteSpace(adminPassword) || adminPassword.Length < 12))
+            var managerPassword = Environment.GetEnvironmentVariable("TANAAD_MANAGER_PASSWORD");
+            var cashierPassword = Environment.GetEnvironmentVariable("TANAAD_CASHIER_PASSWORD");
+            if (needManager && (string.IsNullOrWhiteSpace(managerPassword) || managerPassword.Length < 12))
                 throw new InvalidOperationException(
-                    "ADMIN_INITIAL_PASSWORD must be set to at least 12 characters before first database seeding.");
-            if (needStaff && (string.IsNullOrWhiteSpace(staffPassword) || staffPassword.Length < 12))
+                    "TANAAD_MANAGER_PASSWORD must be set to at least 12 characters before first database seeding.");
+            if (needCashier && (string.IsNullOrWhiteSpace(cashierPassword) || cashierPassword.Length < 12))
                 throw new InvalidOperationException(
-                    "STAFF_INITIAL_PASSWORD must be set to at least 12 characters before first database seeding.");
-            if (needAdmin && needStaff && adminPassword == staffPassword)
+                    "TANAAD_CASHIER_PASSWORD must be set to at least 12 characters before first database seeding.");
+            if (needManager && needCashier && managerPassword == cashierPassword)
                 throw new InvalidOperationException(
-                    "ADMIN_INITIAL_PASSWORD and STAFF_INITIAL_PASSWORD must be different.");
+                    "TANAAD_MANAGER_PASSWORD and TANAAD_CASHIER_PASSWORD must be different.");
 
-            if (needAdmin)
+            if (needManager)
             {
                 context.Users.Add(new User
                 {
-                    Username = "admin",
-                    Email = "admin@tanaad.edu.so",
-                    FullName = "System Administrator",
-                    PasswordHash = PasswordHasher.Hash(adminPassword!),
-                    RoleId = adminRole.Id,
+                    Username = "manager",
+                    Email = "manager@tanaad.edu.so",
+                    FullName = "Manager",
+                    PasswordHash = PasswordHasher.Hash(managerPassword!),
+                    RoleId = managerRole.Id,
+                    BranchId = null, // Manager sees all branches
                     IsActive = true
                 });
             }
-            if (needStaff)
+            if (needCashier)
             {
-                // Branch users belong to a branch; Admin stays null
-                // (Super Admin sees all branches).
                 var firstBranchId = context.Branches.OrderBy(b => b.Id)
                     .Select(b => (int?)b.Id).FirstOrDefault();
                 context.Users.Add(new User
                 {
-                    Username = "staff",
-                    Email = "staff@tanaad.edu.so",
-                    FullName = "Admissions Staff",
-                    PasswordHash = PasswordHasher.Hash(staffPassword!),
-                    RoleId = staffRole.Id,
+                    Username = "cashier",
+                    Email = "cashier@tanaad.edu.so",
+                    FullName = "Cashier",
+                    PasswordHash = PasswordHasher.Hash(cashierPassword!),
+                    RoleId = cashierRole.Id,
                     BranchId = firstBranchId,
                     IsActive = true
                 });
@@ -597,7 +657,7 @@ namespace TanaadCollege.Api.Data
         // (DueMonth/Sequence 1-8) plus a Certificate Fee stage
         // (DueMonth/Sequence 9, default $65). Component stages are
         // reconciled to $15 on every start; a certificate amount an
-        // admin already edited in this structure is preserved and the
+        // manager already edited in this structure is preserved and the
         // $65 default is only created when the item is absent.
         // Existing enrollments are never touched.
         public const string DiplomaStageScheduleName = "Diploma in ICT Stage Schedule";
@@ -663,7 +723,7 @@ namespace TanaadCollege.Api.Data
                 };
                 structure.Items.Add(certificate);
             }
-            // Amount deliberately not reset: an admin-edited certificate
+            // Amount deliberately not reset: an manager-edited certificate
             // fee survives restarts.
             certificate.ItemName = "Certificate Fee";
             certificate.SequenceOrder = 9;
@@ -767,6 +827,8 @@ namespace TanaadCollege.Api.Data
                 "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"FeeMonth\" character varying(7) NOT NULL DEFAULT ''",
                 "CREATE TABLE IF NOT EXISTS \"AttendanceRecords\" (\"Id\" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \"ClassSectionId\" integer NOT NULL, \"StudentId\" integer NOT NULL, \"EnrollmentId\" integer NOT NULL, \"Date\" timestamp with time zone NOT NULL, \"Status\" character varying(20) NOT NULL DEFAULT 'Present', \"MarkedBy\" character varying(100) NOT NULL DEFAULT '', \"CreatedAt\" timestamp with time zone NOT NULL DEFAULT now(), \"UpdatedAt\" timestamp with time zone NOT NULL DEFAULT now())",
                 "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_AttendanceRecords_ClassSectionId_StudentId_Date\" ON \"AttendanceRecords\" (\"ClassSectionId\", \"StudentId\", \"Date\")",
+                "CREATE TABLE IF NOT EXISTS \"SystemSettings\" (\"Id\" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \"Key\" character varying(100) NOT NULL, \"Value\" text NOT NULL DEFAULT '', \"UpdatedAt\" timestamp with time zone NOT NULL DEFAULT now())",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SystemSettings_Key\" ON \"SystemSettings\" (\"Key\")",
                 "CREATE TABLE IF NOT EXISTS \"BranchTransfers\" (\"Id\" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \"StudentId\" integer NOT NULL, \"FromBranchId\" integer NULL, \"ToBranchId\" integer NOT NULL, \"TransferredBy\" character varying(100) NOT NULL DEFAULT '', \"Notes\" text NOT NULL DEFAULT '', \"CreatedAt\" timestamp with time zone NOT NULL DEFAULT now())",
                 "CREATE INDEX IF NOT EXISTS \"IX_Users_BranchId\" ON \"Users\" (\"BranchId\")",
                 "CREATE INDEX IF NOT EXISTS \"IX_Students_BranchId\" ON \"Students\" (\"BranchId\")",
@@ -778,13 +840,13 @@ namespace TanaadCollege.Api.Data
                 "CREATE INDEX IF NOT EXISTS \"IX_BranchTransfers_StudentId\" ON \"BranchTransfers\" (\"StudentId\")",
                 // Backfill: everything that predates branches belongs to
                 // the first branch. Courses/intakes stay null = shared.
-                // Admin users stay null = Super Admin.
+                // Manager users stay null = all branches.
                 "UPDATE \"Students\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL",
                 "UPDATE \"Students\" SET \"OriginalBranchId\" = \"BranchId\" WHERE \"OriginalBranchId\" IS NULL",
                 "UPDATE \"Enrollments\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL",
                 "UPDATE \"Payments\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL",
                 "UPDATE \"ClassSections\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL",
-                "UPDATE \"Users\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL AND \"RoleId\" IN (SELECT \"Id\" FROM \"Roles\" WHERE lower(\"Name\") <> 'admin')"
+                "UPDATE \"Users\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL AND \"RoleId\" IN (SELECT \"Id\" FROM \"Roles\" WHERE lower(\"Name\") NOT IN ('admin', 'manager'))"
             };
 
             foreach (var sql in statements)

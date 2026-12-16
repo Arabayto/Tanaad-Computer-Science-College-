@@ -62,7 +62,7 @@ namespace TanaadCollege.Api.Controllers
                 return Unauthorized(new { message = "Invalid username or password." });
 
             // Fail closed: a user without a real role gets no token
-            // (never silently default to Staff).
+            // (never silently default to Cashier).
             var roleName = user.Role?.Name;
             if (string.IsNullOrWhiteSpace(roleName))
                 return Unauthorized(new { message = "Invalid username or password." });
@@ -74,8 +74,8 @@ namespace TanaadCollege.Api.Controllers
 
             var token = GenerateJwtToken(user, roleName);
 
-            bool isSuperAdmin = string.Equals(roleName, "Admin", StringComparison.OrdinalIgnoreCase);
-            int? effectiveBranchId = isSuperAdmin
+            bool isManager = string.Equals(roleName, "Manager", StringComparison.OrdinalIgnoreCase);
+            int? effectiveBranchId = isManager
                 ? user.BranchId
                 : user.BranchId ?? await _branchScope.FirstBranchIdAsync();
 
@@ -88,7 +88,7 @@ namespace TanaadCollege.Api.Controllers
                 Token = token,
                 BranchId = effectiveBranchId,
                 BranchName = await _branchScope.BranchNameAsync(effectiveBranchId),
-                IsSuperAdmin = isSuperAdmin
+                IsManager = isManager
             });
         }
 
@@ -112,7 +112,7 @@ namespace TanaadCollege.Api.Controllers
                 lastLoginAt = user.LastLoginAt,
                 branchId = scope.BranchId,
                 branchName = scope.BranchName,
-                isSuperAdmin = scope.IsSuperAdmin
+                isManager = scope.IsManager
             });
         }
 

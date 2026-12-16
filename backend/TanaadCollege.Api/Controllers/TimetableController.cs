@@ -80,7 +80,7 @@ namespace TanaadCollege.Api.Controllers
                 query = query.Where(s => s.ClassSection!.IntakeId == intakeId.Value);
 
             var scope = await _branchScope.GetAsync(User);
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 query = query.Where(s => s.ClassSection == null ||

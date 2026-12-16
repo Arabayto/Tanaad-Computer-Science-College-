@@ -36,6 +36,7 @@ namespace TanaadCollege.Api.Data
         public DbSet<Certificate> Certificates => Set<Certificate>();
         public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
         public DbSet<BranchTransfer> BranchTransfers => Set<BranchTransfer>();
+        public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -94,6 +95,7 @@ namespace TanaadCollege.Api.Data
             modelBuilder.Entity<Enrollment>().HasIndex(e => e.BranchId);
             modelBuilder.Entity<Payment>().HasIndex(p => p.BranchId);
             modelBuilder.Entity<BranchTransfer>().HasIndex(t => t.StudentId);
+            modelBuilder.Entity<SystemSetting>().HasIndex(s => s.Key).IsUnique();
 
             // Branch relationships (a student has both a current and an
             // original branch; a transfer has a from and a to branch).

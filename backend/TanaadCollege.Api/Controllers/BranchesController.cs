@@ -42,7 +42,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(MapBranch(branch));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost]
         public async Task<IActionResult> CreateBranch([FromBody] CreateBranchRequest request)
         {
@@ -82,7 +82,7 @@ namespace TanaadCollege.Api.Controllers
             return CreatedAtAction(nameof(GetBranchById), new { id = branch.Id }, MapBranch(branch));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateBranch(int id, [FromBody] CreateBranchRequest request)
         {
@@ -121,7 +121,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(MapBranch(branch));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteBranch(int id)
         {

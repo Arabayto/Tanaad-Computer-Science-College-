@@ -29,8 +29,8 @@ namespace TanaadCollege.Tests
 
         public NoGrandTotalTests()
         {
-            Environment.SetEnvironmentVariable("ADMIN_INITIAL_PASSWORD", "TestAdminPassword123!");
-            Environment.SetEnvironmentVariable("STAFF_INITIAL_PASSWORD", "TestStaffPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_MANAGER_PASSWORD", "TestManagerPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_CASHIER_PASSWORD", "TestCashierPassword123!");
             _dbPath = Path.Combine(Path.GetTempPath(),
                 "TanaadNoTotal_" + Guid.NewGuid().ToString("N") + ".db");
             var options = new DbContextOptionsBuilder<TanaadDbContext>()
@@ -50,7 +50,7 @@ namespace TanaadCollege.Tests
         private async Task<ControllerContext> AdminContextAsync()
         {
             var user = await _db.Users.Include(u => u.Role)
-                .FirstAsync(u => u.Username == "admin");
+                .FirstAsync(u => u.Username == "manager");
             var identity = new ClaimsIdentity(new[]
             {
                 new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
@@ -176,7 +176,7 @@ namespace TanaadCollege.Tests
             var enrollment = await SeedEnrollmentAsync("DIP-ICT", MonthStart(3), 120m, 65m);
             var fees = new FeeLedgerService(_db);
             await fees.RecordPaymentAsync(enrollment.StudentId, enrollment.Id,
-                30m, "Cash", "Admin", "");
+                30m, "Cash", "Manager", "");
 
             var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
             Assert.NotNull(ledger);
@@ -197,14 +197,14 @@ namespace TanaadCollege.Tests
             var enrollment = await SeedEnrollmentAsync("BCA-01", MonthStart(1), 17m, 25m);
             var fees = new FeeLedgerService(_db);
             await fees.RecordPaymentAsync(enrollment.StudentId, enrollment.Id,
-                10m, "Zaad", "Admin", "");
+                10m, "Zaad", "Manager", "");
             var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
             Assert.Equal(7m, ledger!.DueNowAmount);
             Assert.Equal("Partial", ledger.PaymentStatus);
 
             // Pay Month 2: up to date even though Month 3 ($25) is ahead.
             await fees.RecordPaymentAsync(enrollment.StudentId, enrollment.Id,
-                7m, "Zaad", "Admin", "");
+                7m, "Zaad", "Manager", "");
             ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
             Assert.Equal(0m, ledger!.DueNowAmount);
             Assert.True(ledger.UpToDate);
@@ -261,7 +261,7 @@ namespace TanaadCollege.Tests
             var fees = new FeeLedgerService(_db);
             var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 fees.RecordPaymentAsync(enrollment.StudentId, enrollment.Id,
-                    9999m, "Cash", "Admin", ""));
+                    9999m, "Cash", "Manager", ""));
             Assert.DoesNotContain("185", ex.Message);
             Assert.DoesNotContain("9999", ex.Message);
             Assert.Contains("unpaid stages", ex.Message);
@@ -274,7 +274,7 @@ namespace TanaadCollege.Tests
             var broken = await SeedEnrollmentAsync("DIP-ICT", MonthStart(1), 15m, 0m);
             var fees = new FeeLedgerService(_db);
             await fees.RecordPaymentAsync(broken.StudentId, broken.Id,
-                15m, "Cash", "Admin", "");
+                15m, "Cash", "Manager", "");
             // A correct enrollment must be left alone.
             var correct = await SeedEnrollmentAsync("DIP-ICT", MonthStart(1), 120m, 65m);
             // Basic old whole-course split normalizes too.

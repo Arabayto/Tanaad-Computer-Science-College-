@@ -28,8 +28,8 @@ namespace TanaadCollege.Tests
 
         public StageScheduleTests()
         {
-            Environment.SetEnvironmentVariable("ADMIN_INITIAL_PASSWORD", "TestAdminPassword123!");
-            Environment.SetEnvironmentVariable("STAFF_INITIAL_PASSWORD", "TestStaffPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_MANAGER_PASSWORD", "TestManagerPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_CASHIER_PASSWORD", "TestCashierPassword123!");
             _dbPath = Path.Combine(Path.GetTempPath(), "TanaadStages_" + Guid.NewGuid().ToString("N") + ".db");
             var options = new DbContextOptionsBuilder<TanaadDbContext>()
                 .UseSqlite($"Data Source={_dbPath}")
@@ -59,7 +59,7 @@ namespace TanaadCollege.Tests
             };
         }
 
-        private async Task<EnrollmentsController> EnrollmentsAsync(string username = "admin") =>
+        private async Task<EnrollmentsController> EnrollmentsAsync(string username = "manager") =>
             new EnrollmentsController(_db, new SchedulingConflictService(_db),
                 new BranchScopeService(_db), new MonthlyLedgerService(_db))
             { ControllerContext = await ContextForAsync(username) };
@@ -183,7 +183,7 @@ namespace TanaadCollege.Tests
 
             // $30 pays stages 1-2 exactly; next stage is Multimedia.
             var fees = new FeeLedgerService(_db);
-            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 30m, "Cash", "Admin", "");
+            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 30m, "Cash", "Manager", "");
             ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
             Assert.Equal("Paid", ledger!.Months[0].Status);
             Assert.Equal("Paid", ledger.Months[1].Status);
@@ -195,7 +195,7 @@ namespace TanaadCollege.Tests
 
             // Paying the remaining $90 of tuition leaves only the
             // $65 certificate stage.
-            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 90m, "Cash", "Admin", "");
+            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 90m, "Cash", "Manager", "");
             ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
             Assert.Equal(8, ledger!.PaidStages);
             Assert.Equal("Certificate Fee", ledger.CurrentStageLabel);
@@ -309,10 +309,10 @@ namespace TanaadCollege.Tests
             var slot8 = await _db.TimeSlots
                 .FirstAsync(t => t.StartTime == new TimeSpan(8, 0, 0));
             var branches = await _db.Branches.OrderBy(b => b.Id).ToListAsync();
-            // Staff belongs to the first branch; the student to the second.
+            // Cashier belongs to the first branch; the student to the second.
             var student = await SeedStudentAsync(branches[1].Id);
 
-            var controller = await EnrollmentsAsync("staff");
+            var controller = await EnrollmentsAsync("cashier");
             var result = await controller.CreateEnrollment(new CreateEnrollmentRequest
             {
                 StudentId = student.Id,
@@ -357,7 +357,7 @@ namespace TanaadCollege.Tests
             var enrollment = await EnrollWithoutTimeAsync(controller, diploma, intake);
             Assert.Null(enrollment.PrimarySectionId);
             await new FeeLedgerService(_db).RecordPaymentAsync(
-                enrollment.StudentId, enrollment.Id, 15m, "Cash", "Admin", "");
+                enrollment.StudentId, enrollment.Id, 15m, "Cash", "Manager", "");
 
             var result = await controller.AssignTime(enrollment.Id,
                 new AssignTimeRequest { TimeSlotId = slot8.Id, ModuleId = module.Id });
@@ -379,7 +379,7 @@ namespace TanaadCollege.Tests
             // Section DTO carries classTimeLabel + clear label.
             var sectionsController = new ClassSectionsController(_db,
                 new SchedulingConflictService(_db), new BranchScopeService(_db))
-            { ControllerContext = await ContextForAsync("admin") };
+            { ControllerContext = await ContextForAsync("manager") };
             var list = Assert.IsType<OkObjectResult>(
                 await sectionsController.GetSections(diploma.Id, intake.Id));
             var row = ((IEnumerable)list.Value!).Cast<object>().First(r =>
@@ -423,7 +423,7 @@ namespace TanaadCollege.Tests
 
             // Mark two days, then read the range grid.
             var attendance = new AttendanceController(_db, new BranchScopeService(_db))
-            { ControllerContext = await ContextForAsync("admin") };
+            { ControllerContext = await ContextForAsync("manager") };
             var day1 = new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
             var day2 = day1.AddDays(2);
             foreach (var (day, status) in new[] { (day1, "Absent"), (day2, "Late") })

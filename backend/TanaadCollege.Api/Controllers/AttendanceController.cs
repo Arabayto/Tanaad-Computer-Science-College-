@@ -43,7 +43,7 @@ namespace TanaadCollege.Api.Controllers
 
             var scope = await _branchScope.GetAsync(User);
             var query = DiplomaSectionsQuery();
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 query = query.Where(cs => cs.BranchId == null || cs.BranchId == ownBranchId);
@@ -247,7 +247,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin,Staff,Teacher")]
+        [Authorize(Roles = "Manager,Cashier,Teacher")]
         [HttpPost("mark")]
         public async Task<IActionResult> Mark([FromBody] AttendanceMarkRequest request)
         {

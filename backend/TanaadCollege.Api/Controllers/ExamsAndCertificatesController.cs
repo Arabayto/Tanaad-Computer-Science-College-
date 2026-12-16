@@ -31,7 +31,7 @@ namespace TanaadCollege.Api.Controllers
         private async Task<bool> StudentsInScopeAsync(IEnumerable<int> studentIds)
         {
             var scope = await _branchScope.GetAsync(User);
-            if (scope.IsSuperAdmin) return true;
+            if (scope.IsManager) return true;
             var ids = studentIds.Distinct().ToList();
             var branches = await _db.Students.AsNoTracking()
                 .Where(st => ids.Contains(st.Id))
@@ -65,7 +65,7 @@ namespace TanaadCollege.Api.Controllers
             }
 
             var scope = await _branchScope.GetAsync(User);
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 query = query.Where(e =>
@@ -78,7 +78,7 @@ namespace TanaadCollege.Api.Controllers
                 .ThenByDescending(e => e.Id)
                 .ToListAsync();
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var studentBranches = await _db.Students.AsNoTracking()
                     .ToDictionaryAsync(st => st.Id, st => st.BranchId);
@@ -108,7 +108,7 @@ namespace TanaadCollege.Api.Controllers
                 !scope.CanAccess(exam.Course?.BranchId, allowShared: true) ||
                 !scope.CanAccess(exam.Intake?.BranchId, allowShared: true))
                 return NotFound(new { message = $"Exam #{id} not found." });
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var studentBranches = await _db.Students.AsNoTracking()
                     .ToDictionaryAsync(st => st.Id, st => st.BranchId);
@@ -120,7 +120,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(ExamDto(exam));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost]
         public async Task<IActionResult> CreateExam([FromBody] CreateExamRequest request)
         {
@@ -157,7 +157,7 @@ namespace TanaadCollege.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("{id:int}")]
         public async Task<IActionResult> UpdateExam(int id, [FromBody] CreateExamRequest request)
         {
@@ -195,7 +195,7 @@ namespace TanaadCollege.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> DeleteExam(int id)
         {
@@ -221,7 +221,7 @@ namespace TanaadCollege.Api.Controllers
             {
                 var results = await _examService.GetExamResultsSheetAsync(id);
                 var scope = await _branchScope.GetAsync(User);
-                if (!scope.IsSuperAdmin)
+                if (!scope.IsManager)
                 {
                     var studentBranches = await _db.Students.AsNoTracking()
                         .ToDictionaryAsync(st => st.Id, st => st.BranchId);
@@ -262,7 +262,7 @@ namespace TanaadCollege.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("{id:int}/record-marks")]
         public async Task<IActionResult> RecordMarks(int id, [FromBody] RecordMarksRequest request)
         {
@@ -297,7 +297,7 @@ namespace TanaadCollege.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("{id:int}/record-marks/bulk")]
         public async Task<IActionResult> RecordMarksBulk(int id, [FromBody] BulkRecordMarksRequest request)
         {
@@ -338,7 +338,7 @@ namespace TanaadCollege.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("{id:int}/results/{resultId:int}")]
         public async Task<IActionResult> DeleteResult(int id, int resultId)
         {
@@ -423,7 +423,7 @@ namespace TanaadCollege.Api.Controllers
                 .Include(c => c.Intake)
                 .AsQueryable();
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 var includeLegacy = scope.IncludesLegacyNullBranch;
@@ -495,7 +495,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost]
         public async Task<IActionResult> IssueCertificate([FromBody] IssueCertificateRequest request)
         {
@@ -633,7 +633,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost("{id:int}/revoke")]
         public async Task<IActionResult> RevokeCertificate(int id, [FromBody] RevokeCertificateRequest request)
         {

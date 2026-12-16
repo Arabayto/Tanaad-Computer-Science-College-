@@ -19,8 +19,8 @@ namespace TanaadCollege.Tests
 
         public CollegeManagementSystemTests()
         {
-            Environment.SetEnvironmentVariable("ADMIN_INITIAL_PASSWORD", "TestAdminPassword123!");
-            Environment.SetEnvironmentVariable("STAFF_INITIAL_PASSWORD", "TestStaffPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_MANAGER_PASSWORD", "TestManagerPassword123!");
+            Environment.SetEnvironmentVariable("TANAAD_CASHIER_PASSWORD", "TestCashierPassword123!");
             _dbName = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
                 "TanaadTestDb_" + Guid.NewGuid().ToString("N") + ".db");
             var options = new DbContextOptionsBuilder<TanaadDbContext>()
@@ -368,7 +368,7 @@ namespace TanaadCollege.Tests
                 enrollment2.Id,
                 5.00m,
                 "Cash",
-                "Admin",
+                "Manager",
                 "Partial payment for Month 1");
 
             Assert.NotNull(receipt1);
@@ -382,7 +382,7 @@ namespace TanaadCollege.Tests
                 enrollment2.Id,
                 5.00m,
                 "Zaad",
-                "Admin",
+                "Manager",
                 "Remaining balance for Month 1");
 
             Assert.Equal(5.00m, receipt2.AmountPaid);

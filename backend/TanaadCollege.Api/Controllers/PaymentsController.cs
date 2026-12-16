@@ -64,7 +64,7 @@ namespace TanaadCollege.Api.Controllers
                     .ThenInclude(e => e!.Intake)
                 .AsQueryable();
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 var includeLegacy = scope.IncludesLegacyNullBranch;
@@ -150,7 +150,7 @@ namespace TanaadCollege.Api.Controllers
             var scope = await _branchScope.GetAsync(User);
             var query = _db.Enrollments.AsNoTracking().AsQueryable();
 
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 var includeLegacy = scope.IncludesLegacyNullBranch;
@@ -205,7 +205,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(PaymentDto(payment, await BranchNamesAsync()));
         }
 
-        [Authorize(Roles = "Admin,Staff,Cashier")]
+        [Authorize(Roles = "Manager,Cashier")]
         [HttpPost]
         public async Task<IActionResult> RecordPayment([FromBody] RecordPaymentRequest request)
         {
@@ -255,7 +255,7 @@ namespace TanaadCollege.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost("{id:int}/void")]
         public async Task<IActionResult> VoidPayment(int id, [FromBody] VoidPaymentRequest request)
         {

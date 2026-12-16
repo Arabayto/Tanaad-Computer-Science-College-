@@ -47,7 +47,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(GradeScaleDto(scale));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost("grade-scales")]
         public async Task<IActionResult> CreateGradeScale([FromBody] GradeScaleRequest request)
         {
@@ -72,7 +72,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("grade-scales/{id:int}")]
         public async Task<IActionResult> UpdateGradeScale(int id, [FromBody] GradeScaleRequest request)
         {
@@ -97,7 +97,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("grade-scales/{id:int}")]
         public async Task<IActionResult> DeleteGradeScale(int id)
         {
@@ -172,7 +172,7 @@ namespace TanaadCollege.Api.Controllers
                 .AsQueryable();
 
             var scope = await _branchScope.GetAsync(User);
-            if (!scope.IsSuperAdmin)
+            if (!scope.IsManager)
             {
                 var ownBranchId = scope.BranchId;
                 query = query.Where(f =>
@@ -198,7 +198,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(FeeStructureDto(structure));
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPost("fee-structures")]
         public async Task<IActionResult> CreateFeeStructure([FromBody] FeeStructureRequest request)
         {
@@ -230,7 +230,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpPut("fee-structures/{id:int}")]
         public async Task<IActionResult> UpdateFeeStructure(int id, [FromBody] FeeStructureRequest request)
         {
@@ -266,7 +266,7 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Manager")]
         [HttpDelete("fee-structures/{id:int}")]
         public async Task<IActionResult> DeleteFeeStructure(int id)
         {

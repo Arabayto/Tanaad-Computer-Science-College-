@@ -16,7 +16,7 @@ namespace TanaadCollege.Api.Controllers
 {
     [ApiController]
     [Route("api/users")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "Manager")]
     public class UsersController : ControllerBase
     {
         private readonly TanaadDbContext _db;
@@ -66,7 +66,7 @@ namespace TanaadCollege.Api.Controllers
 
             var role = await FindRoleAsync(request.Role);
             if (role == null)
-                return BadRequest(new { message = "Role must be Admin, Staff, Cashier, or Teacher." });
+                return BadRequest(new { message = "Role must be Manager, Cashier, or Teacher." });
 
             var (branchId, branchError) = await ResolveBranchAsync(request.BranchId, role.Name, null);
             if (branchError != null)
@@ -119,20 +119,20 @@ namespace TanaadCollege.Api.Controllers
 
             var role = await FindRoleAsync(request.Role);
             if (role == null)
-                return BadRequest(new { message = "Role must be Admin, Staff, Cashier, or Teacher." });
+                return BadRequest(new { message = "Role must be Manager, Cashier, or Teacher." });
 
             var isSelf = CurrentUserId() == user.Id;
             var roleChanges = user.RoleId != role.Id;
             var activeChanges = user.IsActive != request.IsActive;
-            var losesAdmin = string.Equals(user.Role?.Name, "Admin", StringComparison.OrdinalIgnoreCase)
-                             && (!string.Equals(role.Name, "Admin", StringComparison.OrdinalIgnoreCase)
+            var losesManager = string.Equals(user.Role?.Name, "Manager", StringComparison.OrdinalIgnoreCase)
+                             && (!string.Equals(role.Name, "Manager", StringComparison.OrdinalIgnoreCase)
                                  || !request.IsActive);
 
             if (isSelf && (!request.IsActive || roleChanges))
                 return BadRequest(new { message = "You cannot deactivate or change the role of your own account." });
 
-            if (losesAdmin && await ActiveAdminCountAsync() <= 1)
-                return BadRequest(new { message = "Cannot remove the last active Admin." });
+            if (losesManager && await ActiveManagerCountAsync() <= 1)
+                return BadRequest(new { message = "Cannot remove the last active Manager." });
 
             var loweredEmail = email.ToLower();
             if (await _db.Users.AnyAsync(u => u.Id != id && u.Email.ToLower() == loweredEmail))
@@ -185,11 +185,11 @@ namespace TanaadCollege.Api.Controllers
             if (user == null)
                 return NotFound(new { message = "User not found." });
             if (CurrentUserId() == user.Id)
-                return BadRequest(new { message = "You cannot delete your own account. Deactivate it from another Admin account instead." });
+                return BadRequest(new { message = "You cannot delete your own account. Deactivate it from another Manager account instead." });
             if (user.IsActive
-                && string.Equals(user.Role?.Name, "Admin", StringComparison.OrdinalIgnoreCase)
-                && await ActiveAdminCountAsync() <= 1)
-                return BadRequest(new { message = "Cannot delete the last active Admin." });
+                && string.Equals(user.Role?.Name, "Manager", StringComparison.OrdinalIgnoreCase)
+                && await ActiveManagerCountAsync() <= 1)
+                return BadRequest(new { message = "Cannot delete the last active Manager." });
 
             // Prefer deactivation (PUT with isActive=false) to keep history;
             // hard delete is allowed because users are not FK-referenced by
@@ -202,16 +202,16 @@ namespace TanaadCollege.Api.Controllers
         private async Task<Role?> FindRoleAsync(string? roleName)
         {
             var name = (roleName ?? string.Empty).Trim();
-            if (!new[] { "Admin", "Staff", "Cashier", "Teacher" }.Contains(name, StringComparer.OrdinalIgnoreCase))
+            if (!new[] { "Manager", "Cashier", "Teacher" }.Contains(name, StringComparer.OrdinalIgnoreCase))
                 return null;
             var lowered = name.ToLower();
             return await _db.Roles.FirstOrDefaultAsync(r => r.Name.ToLower() == lowered);
         }
 
-        private async Task<int> ActiveAdminCountAsync()
+        private async Task<int> ActiveManagerCountAsync()
         {
             return await _db.Users.CountAsync(u =>
-                u.IsActive && u.Role != null && u.Role.Name.ToLower() == "admin");
+                u.IsActive && u.Role != null && u.Role.Name.ToLower() == "manager");
         }
 
         private int? CurrentUserId()
@@ -221,7 +221,7 @@ namespace TanaadCollege.Api.Controllers
             return int.TryParse(sub, out var id) ? id : null;
         }
 
-        // Admin may stay branchless (Super Admin). Every other role is
+        // Manager may stay branchless (all branches). Every other role is
         // assigned to a branch: the supplied one, else the existing
         // assignment, else the first branch.
         private async Task<(int? BranchId, string? Error)> ResolveBranchAsync(
@@ -233,7 +233,7 @@ namespace TanaadCollege.Api.Controllers
                     return (null, "Branch does not exist.");
                 return (requestedBranchId, null);
             }
-            if (string.Equals(roleName, "Admin", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(roleName, "Manager", StringComparison.OrdinalIgnoreCase))
                 return (null, null);
             return (existingBranchId ?? await _branchScope.FirstBranchIdAsync(), null);
         }
@@ -250,7 +250,7 @@ namespace TanaadCollege.Api.Controllers
             createdAt = user.CreatedAt,
             branchId = user.BranchId,
             branchName = user.Branch?.Name,
-            isSuperAdmin = string.Equals(user.Role?.Name, "Admin", StringComparison.OrdinalIgnoreCase)
+            isManager = string.Equals(user.Role?.Name, "Manager", StringComparison.OrdinalIgnoreCase)
         };
     }
 }
