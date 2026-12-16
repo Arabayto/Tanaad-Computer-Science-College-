@@ -618,11 +618,6 @@ function firstPaymentDefault(courseId) {
     .sort((a, b) => num(a.sequenceOrder) - num(b.sequenceOrder));
   return items.length ? num(items[0].amount) : num(course?.defaultFee ?? 0);
 }
-function certificateFeeFor(courseId) {
-  const item = (feeStructureFor(courseId)?.items || [])
-    .find(i => /certificate/i.test(i.itemName || ''));
-  return item ? num(item.amount) : 0;
-}
 function firstPaymentFields(courseId) {
   return `
       ${field('First payment ($)', numberInput('firstPayment', firstPaymentDefault(courseId), 'min="0" step="0.01"'))}
@@ -695,7 +690,7 @@ function openStudentForm(studentId = null) {
         scheduleType: course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal',
         startDate: todayInput(), expectedEndDate: todayInput(),
         tuitionFee: num(course?.defaultFee ?? 0),
-        certificateFee: certificateFeeFor(fd.get('courseId')),
+        certificateFee: 0, // certificate included in course total (Basic $42)
         discount: num(fd.get('discount'))
       });
       const enrollmentId = enrolled?.enrollmentId ?? enrolled?.enrollment?.id ?? enrolled?.id;
@@ -893,7 +888,7 @@ function openEnrollmentForm(preset = {}) {
       scheduleType: fd.get('scheduleType'), status: existing?.status || 'Active',
       startDate, expectedEndDate: existing?.expectedEndDate || startDate,
       tuitionFee: existing ? num(existing.tuitionFee) : num(chosenCourse?.defaultFee ?? 0),
-      certificateFee: existing ? num(existing.certificateFee) : certificateFeeFor(fd.get('courseId')),
+      certificateFee: 0, // certificate included in course total (Basic $42)
       discount: num(fd.get('discount'))
     };
     if (existing) {

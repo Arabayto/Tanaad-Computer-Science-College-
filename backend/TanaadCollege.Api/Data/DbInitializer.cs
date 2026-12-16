@@ -54,13 +54,19 @@ namespace TanaadCollege.Api.Data
             var courseBasic = EnsureCourse(context, "Basic Computer Application", "BCA-01", catBasic.Id, 3, 42.00m,
                 true, "Normal", "3-Month Comprehensive Foundations of Computing & Office Applications");
             context.SaveChanges();
-            EnsureModule(context, courseBasic.Id, "Windows 11", "OS navigation, file system, settings & security", 1, 1, 1, 1);
-            EnsureModule(context, courseBasic.Id, "MS Word", "Professional document authoring, formatting, tables & layout", 1, 2, 1, 1);
-            EnsureModule(context, courseBasic.Id, "MS Excel", "Spreadsheets, formulas, functions, data charts & analysis", 1, 3, 2, 2);
-            EnsureModule(context, courseBasic.Id, "MS Access", "Databases, tables, queries, forms and reports", 1, 4, 2, 2);
-            EnsureModule(context, courseBasic.Id, "MS PowerPoint", "Slide presentations, transitions, animations & media", 1, 5, 3, 3);
-            EnsureModule(context, courseBasic.Id, "MS Publisher", "Marketing flyers, newsletters, business cards & publications", 1, 6, 3, 3);
-            EnsureModule(context, courseBasic.Id, "MS Outlook", "Business email management, calendar, contacts & scheduling", 1, 7, 3, 3);
+            // Basic cycle: Month 1 ($10) Windows 11 + MS Word, exam each;
+            // Month 2 ($7) MS Excel (one exam alone) + MS Access &
+            // MS PowerPoint (one combined exam);
+            // Month 3 ($25 certificate fee only) MS Publisher & MS Outlook
+            // (one exam) and Computer Ethics & Internet Training (one exam,
+            // separate). Total $42.
+            UpsertModule(context, courseBasic.Id, "Windows 11", "OS navigation, file system, settings & security", 1, 1, 1, 1);
+            UpsertModule(context, courseBasic.Id, "MS Word", "Professional document authoring, formatting, tables & layout", 1, 2, 1, 1);
+            UpsertModule(context, courseBasic.Id, "MS Excel", "Spreadsheets, formulas, functions, data charts & analysis", 1, 3, 2, 2);
+            // MS Access + MS PowerPoint are ONE section: one combined exam.
+            MergeAccessPowerPointModule(context, courseBasic.Id);
+            // MS Publisher + MS Outlook are ONE section: one exam.
+            MergePublisherOutlookModule(context, courseBasic.Id);
             // Computer Ethics + Internet Training are ONE section: one book, one exam.
             MergeEthicsInternetModule(context, courseBasic.Id);
 
@@ -90,18 +96,86 @@ namespace TanaadCollege.Api.Data
             {
                 EnsureModule(context, courseId, mergedName,
                     "Digital citizenship, intellectual property, cyber laws, web browsing, search techniques, cloud tools & online safety",
-                    1, 8, 3, 3);
+                    1, 6, 3, 3);
                 return;
             }
             keep.Name = mergedName;
             keep.Description = "Digital citizenship, intellectual property, cyber laws, web browsing, search techniques, cloud tools & online safety";
-            keep.SequenceOrder = 8; keep.StartMonth = 3; keep.EndMonth = 3; keep.ExamRequired = true; keep.IsActive = true;
+            keep.SequenceOrder = 6; keep.StartMonth = 3; keep.EndMonth = 3; keep.ExamRequired = true; keep.IsActive = true;
             foreach (var dup in modules.Where(m => m.Id != keep.Id))
             {
                 foreach (var exam in context.Exams.Where(e => e.ModuleId == dup.Id)) exam.ModuleId = keep.Id;
                 context.CurriculumModules.Remove(dup);
             }
             context.SaveChanges();
+        }
+
+        private static void MergeAccessPowerPointModule(TanaadDbContext context, int courseId)
+        {
+            const string mergedName = "MS Access & MS PowerPoint";
+            var modules = context.CurriculumModules.Where(m => m.CourseId == courseId &&
+                (m.Name == "MS Access" || m.Name == "MS PowerPoint" || m.Name == mergedName)).ToList();
+            var keep = modules.FirstOrDefault(m => m.Name == mergedName) ?? modules.FirstOrDefault();
+            if (keep == null)
+            {
+                EnsureModule(context, courseId, mergedName,
+                    "Databases, tables, queries, forms and reports; slide presentations, transitions, animations & media",
+                    1, 4, 2, 2);
+                return;
+            }
+            keep.Name = mergedName;
+            keep.Description = "Databases, tables, queries, forms and reports; slide presentations, transitions, animations & media";
+            keep.SequenceOrder = 4; keep.StartMonth = 2; keep.EndMonth = 2; keep.ExamRequired = true; keep.IsActive = true;
+            foreach (var dup in modules.Where(m => m.Id != keep.Id))
+            {
+                foreach (var exam in context.Exams.Where(e => e.ModuleId == dup.Id)) exam.ModuleId = keep.Id;
+                context.CurriculumModules.Remove(dup);
+            }
+            context.SaveChanges();
+        }
+
+        private static void MergePublisherOutlookModule(TanaadDbContext context, int courseId)
+        {
+            const string mergedName = "MS Publisher & MS Outlook";
+            var modules = context.CurriculumModules.Where(m => m.CourseId == courseId &&
+                (m.Name == "MS Publisher" || m.Name == "MS Outlook" || m.Name == mergedName)).ToList();
+            var keep = modules.FirstOrDefault(m => m.Name == mergedName) ?? modules.FirstOrDefault();
+            if (keep == null)
+            {
+                EnsureModule(context, courseId, mergedName,
+                    "Marketing flyers, newsletters, business cards & publications; business email management, calendar, contacts & scheduling",
+                    1, 5, 3, 3);
+                return;
+            }
+            keep.Name = mergedName;
+            keep.Description = "Marketing flyers, newsletters, business cards & publications; business email management, calendar, contacts & scheduling";
+            keep.SequenceOrder = 5; keep.StartMonth = 3; keep.EndMonth = 3; keep.ExamRequired = true; keep.IsActive = true;
+            foreach (var dup in modules.Where(m => m.Id != keep.Id))
+            {
+                foreach (var exam in context.Exams.Where(e => e.ModuleId == dup.Id)) exam.ModuleId = keep.Id;
+                context.CurriculumModules.Remove(dup);
+            }
+            context.SaveChanges();
+        }
+
+        // Like EnsureModule, but also updates sequence/months on an existing
+        // module so an already-deployed database follows the current cycle.
+        private static void UpsertModule(TanaadDbContext context, int courseId, string name, string description,
+            int durationMonths, int sequence, int startMonth, int endMonth)
+        {
+            var module = context.CurriculumModules.FirstOrDefault(m => m.CourseId == courseId && m.Name == name);
+            if (module == null)
+            {
+                EnsureModule(context, courseId, name, description, durationMonths, sequence, startMonth, endMonth);
+                return;
+            }
+            module.Description = description;
+            module.DurationMonths = durationMonths;
+            module.SequenceOrder = sequence;
+            module.StartMonth = startMonth;
+            module.EndMonth = endMonth;
+            module.ExamRequired = true;
+            module.IsActive = true;
         }
 
         private static Role EnsureRole(TanaadDbContext context, string name, string description)
@@ -350,20 +424,46 @@ namespace TanaadCollege.Api.Data
 
         private static void EnsureFeeStructure(TanaadDbContext context, int basicCourseId)
         {
+            // Basic total is $42: Month 1 $10 + Month 2 $7 + Month 3
+            // certificate fee $25 (certificate included, no extra charge).
             const string name = "Basic Computer Standard Monthly Schedule";
-            if (context.FeeStructures.Any(f => f.CourseId == basicCourseId && f.Name == name)) return;
-            context.FeeStructures.Add(new FeeStructure
+            var desired = new[]
             {
-                CourseId = basicCourseId,
-                Name = name,
-                Items = new List<FeeStructureItem>
+                ("Month 1 Tuition Fee", 10.00m, 1, 1),
+                ("Month 2 Tuition Fee", 7.00m, 2, 2),
+                ("Month 3 Certificate Fee", 25.00m, 3, 3)
+            };
+            var structure = context.FeeStructures
+                .Include(f => f.Items)
+                .FirstOrDefault(f => f.CourseId == basicCourseId && f.Name == name);
+            if (structure == null)
+            {
+                structure = new FeeStructure { CourseId = basicCourseId, Name = name };
+                context.FeeStructures.Add(structure);
+            }
+            // Reconcile existing items in place: drop stale items (old
+            // Month 3 Tuition / separate Certificate Fee), update or add
+            // the three correct ones. Idempotent on every start.
+            foreach (var stale in structure.Items
+                         .Where(i => !desired.Any(d => d.Item1 == i.ItemName))
+                         .Concat(structure.Items.GroupBy(i => i.ItemName).SelectMany(g => g.Skip(1)))
+                         .Distinct().ToList())
+            {
+                structure.Items.Remove(stale);
+                context.FeeStructureItems.Remove(stale);
+            }
+            foreach (var (itemName, amount, sequence, dueMonth) in desired)
+            {
+                var item = structure.Items.FirstOrDefault(i => i.ItemName == itemName);
+                if (item == null)
                 {
-                    new FeeStructureItem { ItemName = "Month 1 Tuition Fee", Amount = 10.00m, SequenceOrder = 1, DueMonth = 1 },
-                    new FeeStructureItem { ItemName = "Month 2 Tuition Fee", Amount = 7.00m, SequenceOrder = 2, DueMonth = 2 },
-                    new FeeStructureItem { ItemName = "Month 3 Tuition Fee", Amount = 25.00m, SequenceOrder = 3, DueMonth = 3 },
-                    new FeeStructureItem { ItemName = "Certificate Fee (Configurable)", Amount = 10.00m, SequenceOrder = 4, DueMonth = 3 }
+                    item = new FeeStructureItem { ItemName = itemName };
+                    structure.Items.Add(item);
                 }
-            });
+                item.Amount = amount;
+                item.SequenceOrder = sequence;
+                item.DueMonth = dueMonth;
+            }
         }
 
         // EnsureCreated never alters an existing database. Apply the columns
