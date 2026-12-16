@@ -291,4 +291,31 @@ namespace TanaadCollege.Api.DTOs
         [Required, StringLength(100)] public string Name { get; set; } = string.Empty;
         public List<FeeStructureItemRequest> Items { get; set; } = new List<FeeStructureItemRequest>();
     }
+
+    // Student bulk upload: one request = one chunk of rows for ONE class
+    // (branch + course + component + batch + class time chosen for the
+    // whole file). The client sends chunks (500 rows) with the same
+    // ImportId so a retried chunk cannot double-record first payments.
+    public class BulkImportStudentsRequest
+    {
+        [StringLength(64)] public string ImportId { get; set; } = string.Empty;
+        [Range(1, int.MaxValue)] public int BranchId { get; set; }
+        [Range(1, int.MaxValue)] public int CourseId { get; set; }
+        public int? ModuleId { get; set; }
+        [Range(1, int.MaxValue)] public int IntakeId { get; set; }
+        [Range(1, int.MaxValue)] public int TimeSlotId { get; set; }
+        [Required] public List<BulkImportStudentRow> Rows { get; set; } = new List<BulkImportStudentRow>();
+    }
+    public class BulkImportStudentRow
+    {
+        // 1-based row number in the uploaded file (header excluded),
+        // echoed back so errors point at the spreadsheet row.
+        public int RowIndex { get; set; }
+        [StringLength(200)] public string FullName { get; set; } = string.Empty;
+        [StringLength(50)] public string Phone { get; set; } = string.Empty;
+        [StringLength(20)] public string Gender { get; set; } = string.Empty;
+        public decimal? FirstPayment { get; set; }
+        [StringLength(50)] public string PaymentMethod { get; set; } = string.Empty;
+        public decimal? Discount { get; set; }
+    }
 }

@@ -68,7 +68,8 @@ namespace TanaadCollege.Api.Controllers
                     ? rows
                     : new List<EnrollmentSummaryRow>(),
                 sectionCounts.TryGetValue(intake.Id, out var count) ? count : 0,
-                null)).ToList();
+                null,
+                branchScopedStats: !scope.IsSuperAdmin)).ToList();
 
             return Ok(result);
         }
@@ -319,7 +320,8 @@ namespace TanaadCollege.Api.Controllers
                 intake,
                 enrollments,
                 sectionCounts.TryGetValue(id, out var count) ? count : 0,
-                students);
+                students,
+                branchScopedStats: scope != null && !scope.IsSuperAdmin);
         }
 
         private async Task<Dictionary<int, List<EnrollmentSummaryRow>>>
@@ -383,7 +385,7 @@ namespace TanaadCollege.Api.Controllers
 
         private async Task<string> GenerateIntakeCodeAsync(DateTime startDate)
         {
-            var baseCode = $"INTAKE-{startDate.Year}-{startDate.Month:D2}";
+            var baseCode = IntakeNaming.CodeFor(startDate);
             var candidate = baseCode;
             var suffix = 2;
             while (await IntakeCodeExistsAsync(candidate, null))
@@ -427,6 +429,11 @@ namespace TanaadCollege.Api.Controllers
                     endDate = existing.EndDate;
             }
 
+            // A month-named intake ("February 2027 Batch") always starts
+            // in its named month: the form defaults dates to the current
+            // month, which used to save February 2027 with 2026 dates.
+            (startDate, endDate, _) = IntakeNaming.AlignDatesToName(name, startDate, endDate);
+
             if (endDate.Date < startDate.Date)
                 return (null, "Intake end date cannot be before its start date.");
 
@@ -452,8 +459,15 @@ namespace TanaadCollege.Api.Controllers
             IntakeRow intake,
             List<EnrollmentSummaryRow> enrollments,
             int totalSectionsCount,
-            List<object>? students)
+            List<object>? students,
+            bool branchScopedStats = false)
         {
+            // Stats derive from enrollments OF THIS INTAKE (payments via
+            // their enrollment, voided excluded), branch-filtered for
+            // non-admins. A shared intake can therefore legitimately
+            // show 0 to a branch user while another branch has students
+            // and payments in it; BranchScopedStats lets the UI say so
+            // instead of looking like lost data. Admin sees all branches.
             var totalExpected = enrollments.Sum(e => e.TotalExpectedAmount);
             var totalCollected = enrollments.Sum(e => e.TotalPaid);
             var remaining = Math.Max(0m, totalExpected - totalCollected);
@@ -488,7 +502,8 @@ namespace TanaadCollege.Api.Controllers
                     TotalSectionsCount = totalSectionsCount,
                     TotalFeesExpected = totalExpected,
                     TotalFeesCollected = totalCollected,
-                    RemainingBalance = remaining
+                    RemainingBalance = remaining,
+                    BranchScopedStats = branchScopedStats
                 };
             }
 
@@ -512,6 +527,7 @@ namespace TanaadCollege.Api.Controllers
                 TotalFeesExpected = totalExpected,
                 TotalFeesCollected = totalCollected,
                 RemainingBalance = remaining,
+                BranchScopedStats = branchScopedStats,
                 // Backwards-compatible aliases used by the previous detail shape.
                 TotalStudents = totalStudentsEnrolled,
                 TotalRevenueExpected = totalExpected,

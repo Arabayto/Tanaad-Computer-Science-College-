@@ -83,6 +83,12 @@ namespace TanaadCollege.Api.Data
             context.SaveChanges();
 
             EnsureIntakes(context);
+            // Repair legacy INTAKE- codes and month-named intakes whose
+            // dates disagree with the name (e.g. "February 2027" stored
+            // with 2026 dates). Code strings/dates only; nothing deleted,
+            // collisions left alone. See Services/IntakeNaming.cs.
+            foreach (var line in IntakeNaming.Reconcile(context))
+                Console.WriteLine("[IntakeNaming] " + line);
             EnsureGradeScales(context);
             EnsureDiplomaFeeStructure(context, courseDiploma.Id);
             EnsureFeeStructure(context, courseBasic.Id);
@@ -535,7 +541,7 @@ namespace TanaadCollege.Api.Data
             {
                 var start = first.AddMonths(offset);
                 var end = start.AddMonths(1).AddDays(-1);
-                string code = $"BATCH-{start.Year}-{start.Month:D2}";
+                string code = IntakeNaming.CodeFor(start);
                 if (!context.Intakes.Any(i => i.Code == code))
                 {
                     context.Intakes.Add(new Intake

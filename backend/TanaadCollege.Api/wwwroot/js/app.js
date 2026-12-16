@@ -468,6 +468,10 @@ function closeModal() {
 }
 // User-initiated close (X, Cancel, Esc, backdrop): confirm before discarding edits.
 function requestCloseModal() {
+  if (typeof bulkImporting !== 'undefined' && bulkImporting) {
+    showToast('Import is running — wait for it to finish.', 'info');
+    return;
+  }
   if (modalIsDirty() && !window.confirm('Discard changes?')) return;
   closeModal();
 }
@@ -569,6 +573,9 @@ function textareaInput(name, value = '', attrs = '') {
 }
 function hiddenInput(name, value = '', attrs = '') {
   return `<input type="hidden" name="${esc(name)}" value="${esc(value)}" ${attrs}>`;
+}
+function fileInput(name, attrs = '', opts = {}) {
+  return `<input type="file" name="${esc(name)}" class="${inputCls} fk-file"${opts.ariaLabel ? ` aria-label="${esc(opts.ariaLabel)}"` : ''} ${attrs}>`;
 }
 function checkboxInput(attrs = '', checked = false) {
   return `<input type="checkbox" class="fk-checkbox" ${checked ? 'checked' : ''} ${attrs}>`;
@@ -1794,6 +1801,7 @@ function renderStudents() {
         'ui.studentBranch=this.value;renderCurrentView()')}
       <span class="text-sm" style="color:var(--text-2)">${rows.length} of ${plural(state.students.length, 'student')}</span>
       <span class="spacer"></span>
+      ${canBulkUpload() ? btn('Bulk upload', 'openBulkUpload()', 'secondary', 'fa-file-arrow-up') : ''}
       ${primaryBtn('Register student', 'openStudentForm()', 'fa-user-plus')}
     </div>
     ${filterChips([
@@ -2098,6 +2106,447 @@ async function deleteStudent(studentId) {
     await reload(['students', 'dashboard']);
     renderCurrentView();
   } catch (err) { showToast(err.message, 'error'); }
+}
+
+// --------------------------------------------------------- bulk upload
+// Thousands of students from one CSV file, for ONE class: branch +
+// course + component + batch + class time are chosen once for the whole
+// file. Preview first (nothing imports until Import is clicked), then
+// valid rows go to POST /api/students/bulk-import in chunks of 500 with
+// a progress bar. Duplicate phone in the same course + batch is
+// skipped, never duplicated; the same phone in another course reuses
+// the existing student.
+let bulkImport = null;
+let bulkImporting = false;
+function canBulkUpload() {
+  const role = currentUser().role;
+  return role === 'Admin' || role === 'Staff';
+}
+// bulk-csv-start: pure CSV rules, mirrored by the server endpoint.
+function normalizeBulkPhone(phone) {
+  let digits = String(phone || '').replace(/\D/g, '');
+  if (digits.startsWith('252') && digits.length > 9) digits = digits.slice(3);
+  return digits.replace(/^0+/, '');
+}
+function canonicalBulkGender(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (v === 'male' || v === 'm') return 'Male';
+  if (v === 'female' || v === 'f') return 'Female';
+  return '';
+}
+function canonicalBulkMethod(value) {
+  const v = String(value || '').trim();
+  if (!v) return 'Cash';
+  const hit = PAYMENT_METHODS.find(m => m.toLowerCase() === v.toLowerCase());
+  if (hit) return hit;
+  const lower = v.toLowerCase();
+  if (lower === 'e dahab' || lower === 'edahab') return 'E-Dahab';
+  if (lower === 'bank' || lower === 'transfer') return 'Bank Transfer';
+  return '';
+}
+function parseBulkAmount(value) {
+  const cleaned = String(value ?? '').trim().replace(/[$,]/g, '').trim();
+  if (!cleaned) return { value: null, error: '' };
+  const amount = Number(cleaned);
+  if (!Number.isFinite(amount)) return { value: null, error: `"${value}" is not an amount.` };
+  if (amount < 0) return { value: null, error: 'Amounts cannot be negative.' };
+  if (Math.round(amount * 100) !== amount * 100)
+    return { value: null, error: 'Amounts must have at most two decimal places.' };
+  return { value: amount, error: '' };
+}
+// RFC-style CSV: quoted fields, "" escapes, CRLF, BOM. Returns rows of
+// cells; blank rows are kept here so spreadsheet row numbers stay true.
+function parseCsvRows(text) {
+  const source = String(text || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (source[i + 1] === '"') { cell += '"'; i++; }
+        else quoted = false;
+      } else cell += ch;
+    } else if (ch === '"' && cell === '') {
+      quoted = true;
+    } else if (ch === ',') {
+      row.push(cell); cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && source[i + 1] === '\n') i++;
+      row.push(cell); cell = '';
+      rows.push(row); row = [];
+    } else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+const BULK_HEADER_ALIASES = {
+  fullname: 'fullName', name: 'fullName', studentname: 'fullName',
+  phone: 'phone', phonenumber: 'phone', mobile: 'phone',
+  mobilenumber: 'phone', contact: 'phone', telephone: 'phone',
+  gender: 'gender', sex: 'gender',
+  firstpayment: 'firstPayment', payment: 'firstPayment',
+  amount: 'firstPayment', paid: 'firstPayment', amountpaid: 'firstPayment',
+  paymentmethod: 'paymentMethod', method: 'paymentMethod',
+  discount: 'discount'
+};
+// Parses + validates file rows. existingPhones = normalized phones
+// already enrolled in the chosen course + batch (may be empty before a
+// course/batch is chosen). Row numbers are spreadsheet rows (header=1).
+function parseBulkCsv(text, existingPhones = new Set()) {
+  const rows = parseCsvRows(text);
+  const headerAt = rows.findIndex(r => r.some(c => String(c).trim() !== ''));
+  if (headerAt < 0) return { error: 'The file is empty.', rows: [] };
+  const columns = {};
+  rows[headerAt].forEach((header, index) => {
+    const key = String(header || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const fieldName = BULK_HEADER_ALIASES[key];
+    if (fieldName && columns[fieldName] === undefined) columns[fieldName] = index;
+  });
+  if (columns.fullName === undefined || columns.phone === undefined) {
+    return {
+      error: 'The file needs FullName and Phone columns. Download the template to see the format.',
+      rows: []
+    };
+  }
+  const cell = (row, fieldName) => columns[fieldName] === undefined
+    ? '' : String(row[columns[fieldName]] ?? '').trim();
+  const parsed = [];
+  const seenPhones = new Map();
+  rows.forEach((row, index) => {
+    if (index <= headerAt) return;
+    if (!row.some(c => String(c).trim() !== '')) return; // blank row
+    const entry = {
+      rowIndex: index + 1,
+      fullName: cell(row, 'fullName'),
+      phone: cell(row, 'phone'),
+      gender: canonicalBulkGender(cell(row, 'gender')),
+      genderRaw: cell(row, 'gender'),
+      firstPayment: null, paymentMethod: 'Cash', discount: null,
+      status: 'valid', reason: ''
+    };
+    const fail = reason => { entry.status = 'error'; entry.reason = reason; };
+    const payment = parseBulkAmount(cell(row, 'firstPayment'));
+    const discount = parseBulkAmount(cell(row, 'discount'));
+    entry.firstPayment = payment.value;
+    entry.discount = discount.value;
+    entry.paymentMethod = canonicalBulkMethod(cell(row, 'paymentMethod'));
+    if (!entry.fullName) fail('Full name is missing.');
+    else if (entry.fullName.length > 120) fail('Full name must be 120 characters or fewer.');
+    else if (!entry.phone) fail('Phone is missing.');
+    else if (entry.phone.length > 30) fail('Phone must be 30 characters or fewer.');
+    else if (normalizeBulkPhone(entry.phone).length < 6) fail('Phone number looks too short.');
+    else if (!entry.gender) fail('Gender must be Male or Female.');
+    else if (payment.error) fail(`First payment: ${payment.error}`);
+    else if (discount.error) fail(`Discount: ${discount.error}`);
+    else if (!entry.paymentMethod)
+      fail(`Payment method "${cell(row, 'paymentMethod')}" is not known. Use Cash, Zaad, E-Dahab, Bank Transfer, Card or Other.`);
+    else {
+      const normalized = normalizeBulkPhone(entry.phone);
+      if (seenPhones.has(normalized)) {
+        entry.status = 'duplicate';
+        entry.reason = `Duplicate phone in file (first on row ${seenPhones.get(normalized)}).`;
+      } else if (existingPhones.has(normalized)) {
+        entry.status = 'duplicate';
+        entry.reason = 'Phone already enrolled in this course and batch.';
+        seenPhones.set(normalized, entry.rowIndex);
+      } else {
+        seenPhones.set(normalized, entry.rowIndex);
+      }
+    }
+    parsed.push(entry);
+  });
+  if (!parsed.length) return { error: 'No student rows found under the header.', rows: [] };
+  return { error: '', rows: parsed };
+}
+function bulkCsvEscape(value) {
+  const text = String(value ?? '');
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+function bulkRowsToCsv(rows) {
+  const lines = ['Row,FullName,Phone,Gender,FirstPayment,PaymentMethod,Discount,Problem'];
+  rows.forEach(r => lines.push([
+    r.rowIndex, r.fullName, r.phone, r.gender || r.genderRaw || '',
+    r.firstPayment ?? '', r.paymentMethod || '', r.discount ?? '',
+    r.reason || ''
+  ].map(bulkCsvEscape).join(',')));
+  return lines.join('\r\n');
+}
+// bulk-csv-end
+function downloadBulkCsv(filename, csvText) {
+  const blob = new Blob(['\uFEFF' + csvText], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function downloadBulkTemplate() {
+  downloadBulkCsv('tanaad-students-template.csv',
+    'FullName,Phone,Gender,FirstPayment,PaymentMethod,Discount\r\n' +
+    'Amina Ali,0634222001,Female,10,Zaad,0\r\n' +
+    'Bilal Omar,0634222002,Male,10,Cash,0\r\n');
+}
+function bulkExistingPhones(courseId, intakeId) {
+  const phones = new Set();
+  if (!courseId || !intakeId) return phones;
+  (state.enrollments || [])
+    .filter(e => String(e.courseId) === String(courseId) &&
+      String(e.intakeId) === String(intakeId) &&
+      (e.status === 'Active' || e.status === 'Suspended'))
+    .forEach(e => {
+      const normalized = normalizeBulkPhone(e.studentPhone);
+      if (normalized) phones.add(normalized);
+    });
+  return phones;
+}
+function openBulkUpload() {
+  bulkImport = null;
+  const user = currentUser();
+  const branchLocked = !!(user.branchId && !isSuperAdmin());
+  const sortedIntakes = [...state.intakes].sort((a, b) =>
+    (b.registrationOpen ? 1 : 0) - (a.registrationOpen ? 1 : 0));
+  openModal(modalShell('Bulk upload students', `
+    <form id="bulk-upload-form" class="fk-form-grid">
+      ${formSection('Class for every student in the file')}
+      ${field('Branch *', selectInput('branchId', branchOptions(null),
+        branchLocked ? user.branchId : '',
+        `${branchLocked ? 'required disabled' : 'required'} onchange="refreshStudentSectionInfo(this.form)"`,
+        { placeholder: 'Select branch', required: true }),
+        branchLocked ? 'Your branch.' : '', { prefilled: branchLocked })}
+      ${field('Course *', comboInput('courseId',
+        courseComboOptions(state.courses.filter(c => c.isActive), true), '',
+        { placeholder: 'Select course', required: true, onchange: 'refreshBulkCourse(this.form)' }))}
+      <div id="bulk-module-wrap" class="contents">${moduleField('', '', 'refreshStudentSectionInfo(this.form)')}</div>
+      ${field('Batch *', comboInput('intakeId', batchComboOptions(sortedIntakes), '',
+        { placeholder: 'Select batch', required: true,
+          onchange: 'refreshStudentSectionInfo(this.form);refreshBulkPreview()' }))}
+      ${studentTimeField()}
+      ${formSection('Student file (CSV)')}
+      <div class="fk-span-2">${field('CSV file *',
+        fileInput('csvFile', 'accept=".csv,text/csv" required onchange="onBulkFileChosen(this)"',
+          { ariaLabel: 'CSV file' }),
+        'Columns: FullName, Phone, Gender, FirstPayment, PaymentMethod, Discount. ' +
+        'In Excel or Google Sheets use Save As / Download as CSV.')}</div>
+      <div class="fk-span-2 flex flex-wrap gap-2">
+        ${btn('Download template', 'downloadBulkTemplate()', 'secondary', 'fa-download')}
+      </div>
+      <div class="fk-span-2" id="bulk-preview"></div>
+      <div class="fk-span-2" id="bulk-progress" style="display:none"></div>
+      ${formButtons('Import students')}
+    </form>`), 'lg');
+  const form = document.getElementById('bulk-upload-form');
+  refreshStudentSectionInfo(form);
+  refreshBulkPreview();
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    runBulkImport(form);
+  });
+}
+function refreshBulkCourse(form) {
+  const wrap = document.getElementById('bulk-module-wrap');
+  if (wrap) wrap.innerHTML = moduleField(
+    form.querySelector('[name="courseId"]')?.value || '', '',
+    'refreshStudentSectionInfo(this.form)');
+  refreshStudentSectionInfo(form);
+  refreshBulkPreview();
+}
+async function onBulkFileChosen(input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    bulkImport = { fileName: file.name, text, rows: [], error: '' };
+  } catch {
+    bulkImport = { fileName: file.name, text: '', rows: [], error: 'Could not read that file.' };
+  }
+  refreshBulkPreview();
+}
+function bulkFormChoices(form) {
+  const value = name => form?.querySelector(`[name="${name}"]`)?.value || '';
+  return {
+    branchId: value('branchId') || (currentUser().branchId ? String(currentUser().branchId) : ''),
+    courseId: value('courseId'),
+    moduleId: value('moduleId'),
+    intakeId: value('intakeId'),
+    timeSlotId: value('timeSlotId')
+  };
+}
+function refreshBulkPreview() {
+  const box = document.getElementById('bulk-preview');
+  const form = document.getElementById('bulk-upload-form');
+  if (!box || !form) return;
+  const submit = form.querySelector('[type="submit"]');
+  const setSubmit = (enabled, label) => {
+    if (submit) { submit.disabled = !enabled; submit.textContent = label; }
+  };
+  if (!bulkImport) {
+    box.innerHTML = `<div class="fk-info-row"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+      <span>Choose the class, then pick the CSV file. You will see a preview before anything is imported.</span></div>`;
+    setSubmit(false, 'Import students');
+    return;
+  }
+  const choices = bulkFormChoices(form);
+  const parsed = parseBulkCsv(bulkImport.text,
+    bulkExistingPhones(choices.courseId, choices.intakeId));
+  bulkImport.rows = parsed.rows;
+  bulkImport.error = parsed.error;
+  if (parsed.error) {
+    box.innerHTML = `<div class="fk-info-row"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+      <span>${esc(parsed.error)}</span></div>`;
+    setSubmit(false, 'Import students');
+    return;
+  }
+  const valid = parsed.rows.filter(r => r.status === 'valid');
+  const duplicates = parsed.rows.filter(r => r.status === 'duplicate');
+  const errors = parsed.rows.filter(r => r.status === 'error');
+  const problems = [...errors, ...duplicates];
+  const previewRows = parsed.rows.slice(0, 200);
+  box.innerHTML = `
+    <div class="bulk-summary">
+      <div class="card"><strong>${parsed.rows.length}</strong><span>Rows in file</span></div>
+      <div class="card"><strong style="color:var(--success,#15803d)">${valid.length}</strong><span>Ready to import</span></div>
+      <div class="card"><strong>${duplicates.length}</strong><span>Duplicates skipped</span></div>
+      <div class="card"><strong style="color:var(--danger,#b91c1c)">${errors.length}</strong><span>Errors</span></div>
+    </div>
+    ${problems.length ? `<div class="flex flex-wrap gap-2" style="margin-bottom:12px">
+      ${btn('Download problem rows', 'downloadBulkProblems()', 'secondary', 'fa-download')}</div>` : ''}
+    ${tableWrap(['Row', 'Student', 'Phone', 'Gender', 'First payment', 'Result'],
+      previewRows.map(r => `<tr>
+        <td class="num">${r.rowIndex}</td>
+        <td class="nowrap"><span class="font-semibold">${esc(titleCase(r.fullName) || '—')}</span></td>
+        <td class="nowrap">${esc(r.phone || '—')}</td>
+        <td>${esc(r.gender || r.genderRaw || '—')}</td>
+        <td class="num">${r.firstPayment ? money(r.firstPayment) + ' · ' + esc(r.paymentMethod) : '—'}</td>
+        <td>${r.status === 'valid' ? badge('Ready', 'success')
+          : r.status === 'duplicate' ? badge('Duplicate', 'amber') + ` <span class="text-xs">${esc(r.reason)}</span>`
+          : badge('Error', 'danger') + ` <span class="text-xs">${esc(r.reason)}</span>`}</td>
+      </tr>`).join(''))}
+    ${parsed.rows.length > previewRows.length
+      ? `<p class="text-xs mt-2" style="color:var(--text-3)">Showing first ${previewRows.length} of ${parsed.rows.length} rows. All ready rows will import.</p>` : ''}`;
+  enhanceTables(box);
+  const choicesReady = choices.branchId && choices.courseId && choices.intakeId && choices.timeSlotId &&
+    (!form.querySelector('[name="moduleId"]') || choices.moduleId);
+  setSubmit(valid.length > 0 && !!choicesReady,
+    valid.length ? `Import ${plural(valid.length, 'student')}` : 'Import students');
+}
+function downloadBulkProblems() {
+  const problems = (bulkImport?.rows || []).filter(r => r.status !== 'valid');
+  if (problems.length) downloadBulkCsv('tanaad-bulk-problem-rows.csv', bulkRowsToCsv(problems));
+}
+async function runBulkImport(form) {
+  if (bulkImporting || !bulkImport?.rows?.length) return;
+  if (!fkValidateForm(form)) return;
+  const choices = bulkFormChoices(form);
+  const valid = bulkImport.rows.filter(r => r.status === 'valid');
+  if (!valid.length) { showToast('No ready rows to import.', 'error'); return; }
+  const clientSkipped = bulkImport.rows.filter(r => r.status === 'duplicate');
+  const clientFailed = bulkImport.rows.filter(r => r.status === 'error');
+  const importId = crypto.randomUUID ? crypto.randomUUID()
+    : String(Date.now()) + Math.random().toString(16).slice(2);
+  const progress = document.getElementById('bulk-progress');
+  const submit = form.querySelector('[type="submit"]');
+  bulkImporting = true;
+  form.querySelectorAll('input, select, button').forEach(el => { el.disabled = true; });
+  if (submit) submit.innerHTML = '<span class="fk-spinner"></span> Importing…';
+  const totals = { created: 0, skipped: clientSkipped.length, failed: clientFailed.length };
+  const serverResults = [];
+  let done = 0;
+  const showProgress = () => {
+    const pct = valid.length ? Math.round(done / valid.length * 100) : 100;
+    progress.style.display = '';
+    progress.innerHTML = `<p class="text-sm" style="margin-bottom:8px">
+      Importing ${done} of ${plural(valid.length, 'student')}…</p>
+      <div class="progress"><div style="width:${pct}%"></div></div>`;
+  };
+  showProgress();
+  try {
+    for (let at = 0; at < valid.length; at += 500) {
+      const chunk = valid.slice(at, at + 500);
+      const response = await apiJson('/api/students/bulk-import', 'POST', {
+        importId,
+        branchId: num(choices.branchId),
+        courseId: num(choices.courseId),
+        moduleId: choices.moduleId ? num(choices.moduleId) : null,
+        intakeId: num(choices.intakeId),
+        timeSlotId: num(choices.timeSlotId),
+        rows: chunk.map(r => ({
+          rowIndex: r.rowIndex, fullName: r.fullName, phone: r.phone,
+          gender: r.gender, firstPayment: r.firstPayment,
+          paymentMethod: r.paymentMethod, discount: r.discount
+        }))
+      });
+      totals.created += num(response.created);
+      totals.skipped += num(response.skipped);
+      totals.failed += num(response.failed);
+      (response.results || []).forEach(r => serverResults.push(r));
+      done += chunk.length;
+      showProgress();
+    }
+  } catch (err) {
+    bulkImporting = false;
+    progress.innerHTML = `<div class="fk-info-row">
+      <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+      <span>Import stopped: ${esc(err.message)} ${done
+        ? `${done} rows were already sent; re-importing the same file is safe — duplicates are skipped.`
+        : 'Nothing was imported.'}</span></div>`;
+    form.querySelectorAll('input, select, button').forEach(el => { el.disabled = false; });
+    refreshBulkPreview();
+    return;
+  }
+  bulkImporting = false;
+  const problems = [
+    ...clientFailed, ...clientSkipped,
+    ...serverResults.filter(r => r.status !== 'created')
+      .map(r => ({ ...r, gender: '', firstPayment: null, paymentMethod: '', discount: null }))
+  ].sort((a, b) => a.rowIndex - b.rowIndex);
+  bulkImport.resultProblems = problems;
+  bulkImport.resultIntakeId = choices.intakeId;
+  showToast(`Bulk upload done: ${totals.created} created, ${totals.skipped} skipped, ${totals.failed} failed.`,
+    totals.failed ? 'info' : 'success');
+  const container = document.getElementById('modal-container');
+  container.innerHTML = modalShell('Bulk upload result', `
+    <div class="bulk-summary">
+      <div class="card"><strong style="color:var(--success,#15803d)">${totals.created}</strong><span>Created</span></div>
+      <div class="card"><strong>${totals.skipped}</strong><span>Skipped (duplicates)</span></div>
+      <div class="card"><strong style="color:var(--danger,#b91c1c)">${totals.failed}</strong><span>Failed</span></div>
+      <div class="card"><strong>${bulkImport.rows.length}</strong><span>Rows in file</span></div>
+    </div>
+    ${problems.length ? `
+      <div class="flex flex-wrap gap-2" style="margin-bottom:12px">
+        ${btn('Download problem rows', 'downloadBulkResultProblems()', 'secondary', 'fa-download')}
+      </div>
+      ${tableWrap(['Row', 'Student', 'Phone', 'Result'],
+        problems.slice(0, 200).map(r => `<tr>
+          <td class="num">${r.rowIndex}</td>
+          <td class="nowrap"><span class="font-semibold">${esc(titleCase(r.fullName) || '—')}</span></td>
+          <td class="nowrap">${esc(r.phone || '—')}</td>
+          <td>${r.status === 'skipped' || r.status === 'duplicate' ? badge('Skipped', 'amber') : badge('Failed', 'danger')}
+            <span class="text-xs">${esc(r.reason || '')}</span></td>
+        </tr>`).join(''))}
+      ${problems.length > 200
+        ? `<p class="text-xs mt-2" style="color:var(--text-3)">Showing first 200 problem rows. Download the CSV for all of them.</p>` : ''}`
+    : '<p class="text-sm">Every row imported cleanly.</p>'}`,
+    `${btn('Close', 'closeModal()', 'secondary')}
+     ${primaryBtn('View students in this batch', 'viewBulkImportedStudents()', 'fa-users')}`);
+  enhanceTables(container);
+  modalSnapshot = modalControlValues();
+  await reload(['students', 'enrollments', 'sections', 'dashboard', 'payments', 'intakes']);
+  renderCurrentView();
+}
+function downloadBulkResultProblems() {
+  const problems = bulkImport?.resultProblems || [];
+  if (problems.length) downloadBulkCsv('tanaad-bulk-problem-rows.csv', bulkRowsToCsv(problems));
+}
+function viewBulkImportedStudents() {
+  const intakeId = bulkImport?.resultIntakeId || '';
+  ui.studentIntake = String(intakeId);
+  ui.intakeScope = String(intakeId);
+  closeModal();
+  navigate('students');
 }
 
 async function viewStudent(studentId) {
@@ -3729,11 +4178,12 @@ function renderIntakes() {
           <div class="flex justify-between gap-3"><dt>Registration window</dt><dd class="font-semibold" style="color:var(--text)">${fmtDate(i.startDate)} – ${fmtDate(i.endDate)}</dd></div>
           <div class="flex justify-between gap-3 mt-1"><dt>Classes start</dt><dd class="font-semibold" style="color:var(--text)">${fmtDate(i.startDate)}</dd></div>
         </dl>
-        ${num(i.totalStudentsEnrolled) > 0 ? `<p class="text-sm mt-3" style="color:var(--text-2)">
-          ${plural(num(i.totalStudentsEnrolled), 'student')} · ${num(i.activeStudents)} active · ${plural(num(i.totalSectionsCount), 'section')}</p>` : ''}
-        ${expected > 0 ? `<p class="text-sm mt-3">Collected <strong style="color:var(--success)">${money(collected)}</strong>
+        <p class="text-sm mt-3" style="color:var(--text-2)">
+          ${plural(num(i.totalStudentsEnrolled), 'student')} · ${num(i.activeStudents)} active · ${plural(num(i.totalSectionsCount), 'section')}</p>
+        <p class="text-sm mt-3">Collected <strong style="color:var(--success)">${money(collected)}</strong>
           of ${money(expected)} · balance <strong>${money(i.remainingBalance)}</strong></p>
-          <div class="progress mt-2"><div style="width:${pct}%"></div></div>` : ''}
+        ${expected > 0 ? `<div class="progress mt-2"><div style="width:${pct}%"></div></div>` : ''}
+        ${i.branchScopedStats ? `<p class="text-xs mt-2" style="color:var(--text-3)">Your branch only — other branches are not counted here.</p>` : ''}
         <div class="flex items-center gap-2" style="margin-top:auto;padding-top:16px">
           ${btn('Enroll student', `openStudentForm(null, {intakeId:${i.id}})`, 'secondary')}
           ${isAdmin() ? btn('Edit', `openIntakeForm(${i.id})`, 'secondary') : ''}
@@ -3751,8 +4201,9 @@ function openIntakeForm(intakeId = null) {
   const defaultEnd = i?.endDate || new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString();
   openModal(modalShell(i ? 'Edit Intake' : 'New Intake', `
     <form id="intake-form" class="fk-form-grid">
-      ${field('Name *', textInput('name', i?.name || '', 'required maxlength="100" placeholder="January 2027 Batch"'))}
-      ${field('Code', textInput('code', i?.code || '', 'maxlength="40"'), 'Auto-generated if blank')}
+      ${field('Name *', textInput('name', i?.name || '', 'required maxlength="100" placeholder="January 2027 Batch"'),
+        'A month name like February 2027 sets the dates to that month.')}
+      ${field('Code', textInput('code', i?.code || '', 'maxlength="40" placeholder="BATCH-2027-01"'), 'Auto-generated if blank')}
       ${field('Start date *', dateInput('startDate', defaultStart, 'required', { ariaLabel: 'Start date' }))}
       ${field('End date *', dateInput('endDate', defaultEnd, 'required', { ariaLabel: 'End date' }))}
       ${field('Registration', switchInput('registrationOpen', i?.registrationOpen ?? true,
@@ -4484,6 +4935,10 @@ function openRoomForm(roomId = null) {
       ${field('Room name *', textInput('name', r?.name || '', 'required maxlength="60" placeholder="e.g. Room 1"'))}
       ${field('Capacity *', numberInput('capacity', r?.capacity ?? 30,
         'required min="1" max="10000" step="1"', { suffix: 'seats', stepper: true }))}
+      <div class="fk-span-2">${field('Status', segmentedInput('status',
+        ['Available', 'Maintenance', 'Unavailable'],
+        ['Available', 'Maintenance', 'Unavailable'].includes(r?.status) ? r.status : 'Available',
+        '', { ariaLabel: 'Status' }))}</div>
       <div class="fk-span-2">${field('Notes', textareaInput('notes', r?.notes || '', 'maxlength="2000"'))}</div>
       ${formButtons(r ? 'Save Changes' : 'Add Room')}
     </form>`));
@@ -4512,6 +4967,8 @@ function openInstructorForm(instructorId = null) {
       ${field('Specialization', textInput('specialization', i?.specialization || '', 'maxlength="120" placeholder="Specialization"'))}
       ${field('Phone', textInput('phone', i?.phone || '', 'maxlength="30" inputmode="tel" placeholder="Phone number"'))}
       ${field('Email', textInput('email', i?.email || '', 'maxlength="120" placeholder="name@example.com"', { type: 'email' }))}
+      ${field('Status', segmentedInput('status', ['Active', 'Inactive'],
+        i?.status === 'Inactive' ? 'Inactive' : 'Active', '', { ariaLabel: 'Status' }))}
       <div class="fk-span-2">${field('Notes', textareaInput('notes', i?.notes || '', 'maxlength="2000"'))}</div>
       ${formButtons(i ? 'Save Changes' : 'Add Instructor')}
     </form>`));

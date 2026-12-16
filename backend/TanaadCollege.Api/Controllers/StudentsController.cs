@@ -25,13 +25,16 @@ namespace TanaadCollege.Api.Controllers
         private readonly TanaadDbContext _db;
         private readonly IBranchScopeService _branchScope;
         private readonly IMonthlyLedgerService _monthlyLedger;
+        private readonly ISchedulingConflictService _conflictService;
 
         public StudentsController(TanaadDbContext db, IBranchScopeService branchScope,
-            IMonthlyLedgerService monthlyLedger)
+            IMonthlyLedgerService monthlyLedger,
+            ISchedulingConflictService conflictService)
         {
             _db = db;
             _branchScope = branchScope;
             _monthlyLedger = monthlyLedger;
+            _conflictService = conflictService;
         }
 
         [HttpGet]
@@ -572,6 +575,597 @@ namespace TanaadCollege.Api.Controllers
             return Ok(await BuildStudentDtoAsync(id));
         }
 
+
+        // ------------------------------------------------------------------
+        // Student bulk upload: one chunk of spreadsheet rows for ONE class
+        // (branch + course + component + batch + class time for the whole
+        // file). Mirrors Register & Enroll exactly: student (auto TC code,
+        // Hargeisa, Active) -> enrollment (find-or-create section at the
+        // class time, capacity 30, fee-stage totals) -> optional first
+        // payment (method + discount only, no overpayment, receipt +
+        // fee month = first stage month). Per-row failures never abort
+        // the chunk; duplicates are skipped, never duplicated:
+        //   * same phone already enrolled (Active/Suspended) in this
+        //     course + batch -> skipped
+        //   * same phone repeated inside the file -> skipped
+        //   * same phone in a different course -> existing student is
+        //     reused and enrolled in the new course
+        // Efficient for thousands: existing phones/enrollments/codes are
+        // preloaded once per chunk and inserts are batched (a handful of
+        // SaveChanges per chunk, no per-row lookups).
+        // ------------------------------------------------------------------
+        [Authorize(Roles = "Admin,Staff")]
+        [HttpPost("bulk-import")]
+        public async Task<IActionResult> BulkImportStudents(
+            [FromBody] BulkImportStudentsRequest request)
+        {
+            if (request == null || request.Rows == null || request.Rows.Count == 0)
+                return BadRequest(new { message = "No student rows were sent." });
+            if (request.Rows.Count > 1000)
+                return BadRequest(new { message = "Send at most 1000 rows per request." });
+
+            var scope = await _branchScope.GetAsync(User);
+
+            // Branch: branch users import into their own branch only;
+            // the Super Admin uses the chosen branch.
+            int branchId;
+            if (!scope.IsSuperAdmin)
+            {
+                if (!scope.BranchId.HasValue)
+                    return BadRequest(new { message = "Your account has no branch assigned." });
+                if (request.BranchId != scope.BranchId.Value)
+                    return NotFound(new { message = "Branch not found." });
+                branchId = scope.BranchId.Value;
+            }
+            else
+            {
+                if (!await _branchScope.BranchExistsAsync(request.BranchId))
+                    return BadRequest(new { message = "Branch does not exist." });
+                branchId = request.BranchId;
+            }
+
+            var course = await _db.Courses
+                .Include(c => c.Category)
+                .FirstOrDefaultAsync(c => c.Id == request.CourseId);
+            if (course == null || !scope.CanAccess(course.BranchId, allowShared: true))
+                return BadRequest(new { message = "Course does not exist." });
+            if (!course.IsActive)
+                return BadRequest(new { message = $"Course '{course.Name}' is inactive and cannot take enrollments." });
+            if (course.BranchId.HasValue && course.BranchId.Value != branchId)
+                return BadRequest(new { message = $"Course '{course.Name}' belongs to a different branch." });
+
+            var intake = await _db.Intakes.FirstOrDefaultAsync(i => i.Id == request.IntakeId);
+            if (intake == null || !scope.CanAccess(intake.BranchId, allowShared: true))
+                return BadRequest(new { message = "Batch does not exist." });
+            if (intake.BranchId.HasValue && intake.BranchId.Value != branchId)
+                return BadRequest(new { message = $"Batch '{intake.Name}' belongs to a different branch." });
+            if (!intake.RegistrationOpen)
+                return BadRequest(new { message = $"Registration is closed for batch '{intake.Name}'. Open registration or choose another batch." });
+
+            CurriculumModule? module = null;
+            if (request.ModuleId.HasValue)
+            {
+                module = await _db.CurriculumModules
+                    .FirstOrDefaultAsync(m => m.Id == request.ModuleId.Value);
+                if (module == null)
+                    return BadRequest(new { message = "Component does not exist." });
+                if (module.CourseId != course.Id)
+                    return BadRequest(new { message = $"Component '{module.Name}' belongs to a different course." });
+                if (!module.IsActive)
+                    return BadRequest(new { message = $"Component '{module.Name}' is inactive and cannot take enrollments." });
+            }
+            else if (await _db.CurriculumModules.AnyAsync(m => m.CourseId == course.Id && m.IsActive))
+            {
+                return BadRequest(new { message = "Choose a component for this course." });
+            }
+
+            var timeSlot = await _db.TimeSlots.FirstOrDefaultAsync(t => t.Id == request.TimeSlotId);
+            if (timeSlot == null)
+                return BadRequest(new { message = "Class time does not exist." });
+            if (!timeSlot.IsActive)
+                return BadRequest(new { message = $"Class time '{timeSlot.Name}' is inactive and cannot take enrollments." });
+
+            // Fees exactly as enrollment creation: Diploma in ICT tuition
+            // is the sum of the $15 component stages and the certificate
+            // fee is the certificate stage ($65 default); other courses
+            // use the course default fee (Basic $42) with no certificate.
+            decimal tuition, certificateFee;
+            if (IsDiplomaCourse(course))
+                (tuition, certificateFee) = await DiplomaStageFeesAsync(course.Id);
+            else
+                (tuition, certificateFee) = (Money(course.DefaultFee), 0m);
+
+            var scheduleType = string.Equals(
+                (course.DefaultScheduleType ?? "").Trim(), "Weekend",
+                StringComparison.OrdinalIgnoreCase) ? "Weekend" : "Normal";
+            var startDate = DateTime.UtcNow.Date;
+            var expectedEndDate = startDate.AddMonths(Math.Max(1, course.DurationMonths));
+            var recordedBy = CurrentUserName();
+            if (string.IsNullOrWhiteSpace(recordedBy)) recordedBy = "Bulk import";
+            var importId = (request.ImportId ?? "").Trim();
+            if (importId.Length > 64) importId = importId.Substring(0, 64);
+
+            // ---- Preload once per chunk (no per-row queries) ----
+            var existingStudents = await _db.Students.AsNoTracking()
+                .Where(s => s.Phone != "")
+                .Select(s => new ExistingStudentRow
+                {
+                    Id = s.Id, FullName = s.FullName, Phone = s.Phone,
+                    Status = s.Status, BranchId = s.BranchId
+                })
+                .ToListAsync();
+            var studentsByPhone = existingStudents
+                .GroupBy(s => BulkImportRules.NormalizePhone(s.Phone))
+                .Where(g => g.Key.Length > 0)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var enrolledRows = await _db.Enrollments.AsNoTracking()
+                .Where(e => e.CourseId == course.Id && e.IntakeId == intake.Id
+                            && (e.Status == "Active" || e.Status == "Suspended"))
+                .Select(e => new
+                {
+                    e.StudentId,
+                    Phone = e.Student != null ? e.Student.Phone : ""
+                })
+                .ToListAsync();
+            var enrolledStudentIds = enrolledRows.Select(e => e.StudentId).ToHashSet();
+            var enrolledPhones = enrolledRows
+                .Select(e => BulkImportRules.NormalizePhone(e.Phone))
+                .Where(p => p.Length > 0)
+                .ToHashSet();
+
+            var takenStudentCodes = (await _db.Students.AsNoTracking()
+                    .Select(s => s.StudentId).ToListAsync())
+                .Select(c => c.Trim().ToLowerInvariant()).ToHashSet();
+
+            var idempotencyKeys = importId.Length == 0
+                ? new HashSet<string>()
+                : (await _db.Payments.AsNoTracking()
+                    .Where(p => p.IdempotencyKey != null
+                                && p.IdempotencyKey.StartsWith("bulk:" + importId + ":"))
+                    .Select(p => p.IdempotencyKey!)
+                    .ToListAsync()).ToHashSet();
+
+            // Sections for course + component + batch + branch at this
+            // time, earliest first, with live active counts.
+            var sections = await _db.ClassSections
+                .Where(cs => cs.CourseId == course.Id
+                             && cs.ModuleId == (module != null ? module.Id : (int?)null)
+                             && cs.IntakeId == intake.Id
+                             && cs.BranchId == branchId
+                             && cs.Schedules.Any(sch => sch.TimeSlotId == timeSlot.Id))
+                .OrderBy(cs => cs.Id)
+                .ToListAsync();
+            var dbSectionCounts = await ActiveSectionCountsAsync(
+                sections.Select(s => s.Id).ToList());
+            // Counted by object, not Id: sections created during this
+            // chunk all carry temporary Id 0 until saved, and keying by
+            // Id would merge their counts and overfill them.
+            var sectionCounts = sections.ToDictionary(
+                s => s, s => dbSectionCounts.TryGetValue(s.Id, out var c) ? c : 0);
+            var takenSectionNames = (await _db.ClassSections.AsNoTracking()
+                    .Where(cs => cs.CourseId == course.Id
+                                 && cs.ModuleId == (module != null ? module.Id : (int?)null)
+                                 && cs.IntakeId == intake.Id
+                                 && cs.BranchId == branchId)
+                    .Select(cs => cs.SectionName).ToListAsync())
+                .Select(n => n.Trim().ToLowerInvariant()).ToHashSet();
+
+            var results = new List<BulkRowResult>();
+            var planned = new List<PlannedBulkRow>();
+            var seenPhones = new Dictionary<string, int>();
+            var newSections = new List<ClassSection>();
+
+            ClassSection AssignSection()
+            {
+                foreach (var candidate in sections)
+                {
+                    if (!string.Equals((candidate.Status ?? "").Trim(), "Active",
+                            StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var count = sectionCounts.TryGetValue(candidate, out var c) ? c : 0;
+                    if (count < candidate.MaxCapacity)
+                    {
+                        sectionCounts[candidate] = count + 1;
+                        return candidate;
+                    }
+                }
+                // Every matching section is full (or none exists): a new
+                // section at the same time, capacity 30 like Register.
+                var baseName = $"{module?.Name ?? course.Name} · {SectionLabels.FormatTime(timeSlot.StartTime)}";
+                var name = baseName;
+                for (var i = 2; takenSectionNames.Contains(name.Trim().ToLowerInvariant()); i++)
+                    name = $"{baseName} ({i})";
+                if (name.Length > 80) name = name.Substring(0, 80).TrimEnd();
+                takenSectionNames.Add(name.Trim().ToLowerInvariant());
+                var section = new ClassSection
+                {
+                    SectionName = name,
+                    CourseId = course.Id,
+                    ModuleId = module?.Id,
+                    IntakeId = intake.Id,
+                    MaxCapacity = 30,
+                    Status = "Active",
+                    CreatedAt = DateTime.UtcNow,
+                    BranchId = branchId
+                };
+                var days = scheduleType == "Weekend"
+                    ? new List<string> { "Thursday", "Friday" }
+                    : SectionLabels.ParseDefaultDays(course.Category?.DefaultDays);
+                foreach (var day in days)
+                {
+                    section.Schedules.Add(new ClassSchedule
+                    {
+                        DayOfWeek = day,
+                        TimeSlotId = timeSlot.Id
+                    });
+                }
+                _db.ClassSections.Add(section);
+                sections.Add(section);
+                newSections.Add(section);
+                sectionCounts[section] = 1;
+                return section;
+            }
+
+            // ---- Validate + plan every row ----
+            foreach (var row in request.Rows)
+            {
+                var result = new BulkRowResult
+                {
+                    RowIndex = row.RowIndex,
+                    FullName = (row.FullName ?? "").Trim(),
+                    Phone = (row.Phone ?? "").Trim()
+                };
+                results.Add(result);
+
+                string? Fail(string reason) { result.Status = "failed"; result.Reason = reason; return reason; }
+                string? Skip(string reason) { result.Status = "skipped"; result.Reason = reason; return reason; }
+
+                var name = result.FullName;
+                if (name.Length == 0) { Fail("Full name is missing."); continue; }
+                if (name.Length > 120) { Fail("Full name must be 120 characters or fewer."); continue; }
+                if (result.Phone.Length == 0) { Fail("Phone is missing."); continue; }
+                if (result.Phone.Length > 30) { Fail("Phone must be 30 characters or fewer."); continue; }
+                var normalizedPhone = BulkImportRules.NormalizePhone(result.Phone);
+                if (normalizedPhone.Length < 6) { Fail("Phone number looks too short."); continue; }
+
+                var gender = BulkImportRules.CanonicalGender(row.Gender);
+                if (gender == null) { Fail("Gender must be Male or Female."); continue; }
+
+                var discount = Money(row.Discount ?? 0m);
+                var firstPayment = Money(row.FirstPayment ?? 0m);
+                if ((row.Discount ?? 0m) < 0 || (row.FirstPayment ?? 0m) < 0)
+                { Fail("First payment and discount cannot be negative."); continue; }
+                if (!BulkImportRules.HasAtMostTwoDecimals(row.Discount ?? 0m) ||
+                    !BulkImportRules.HasAtMostTwoDecimals(row.FirstPayment ?? 0m))
+                { Fail("Amounts must have at most two decimal places."); continue; }
+                if (discount > tuition + certificateFee)
+                { Fail($"Discount ({discount:0.00}) cannot exceed the course fee ({tuition + certificateFee:0.00})."); continue; }
+                var totalExpected = Money(tuition + certificateFee - discount);
+                if (firstPayment > totalExpected)
+                { Fail($"First payment ({firstPayment:0.00}) exceeds the amount due ({totalExpected:0.00}). Overpayments are not accepted."); continue; }
+                var method = BulkImportRules.CanonicalMethod(row.PaymentMethod);
+                if (method == null)
+                { Fail($"Payment method '{(row.PaymentMethod ?? "").Trim()}' is not known. Use Cash, Zaad, E-Dahab, Bank Transfer, Card or Other."); continue; }
+
+                var idempotencyKey = importId.Length == 0
+                    ? null
+                    : $"bulk:{importId}:{row.RowIndex}";
+                if (idempotencyKey != null && idempotencyKeys.Contains(idempotencyKey))
+                { Skip("Already imported from this file."); continue; }
+
+                if (seenPhones.TryGetValue(normalizedPhone, out var firstRow))
+                { Skip($"Duplicate phone in file (first on row {firstRow})."); continue; }
+                seenPhones[normalizedPhone] = row.RowIndex;
+
+                if (enrolledPhones.Contains(normalizedPhone))
+                { Skip($"Phone already enrolled in {course.Name} for {intake.Name}."); continue; }
+
+                ExistingStudentRow? existing = null;
+                if (studentsByPhone.TryGetValue(normalizedPhone, out var matches))
+                {
+                    existing = matches.FirstOrDefault(m =>
+                        string.Equals(m.FullName.Trim(), name, StringComparison.OrdinalIgnoreCase))
+                        ?? (matches.Count == 1 ? matches[0] : null);
+                    if (existing == null)
+                    { Fail($"Phone matches {matches.Count} existing students. Register this student manually."); continue; }
+                    if (enrolledStudentIds.Contains(existing.Id))
+                    { Skip($"Already enrolled in {course.Name} for {intake.Name}."); continue; }
+                    if (existing.BranchId.HasValue && existing.BranchId.Value != branchId)
+                    { Fail("Phone belongs to a student in another branch. Ask Admin to transfer or register manually."); continue; }
+                    if (!string.Equals((existing.Status ?? "").Trim(), "Active",
+                            StringComparison.OrdinalIgnoreCase))
+                    { Fail($"Existing student is not active (status: {existing.Status}) and cannot be enrolled."); continue; }
+                }
+
+                planned.Add(new PlannedBulkRow
+                {
+                    Result = result,
+                    FullName = name,
+                    Phone = result.Phone,
+                    Gender = gender,
+                    Discount = discount,
+                    FirstPayment = firstPayment,
+                    Method = method,
+                    TotalExpected = totalExpected,
+                    IdempotencyKey = idempotencyKey,
+                    ExistingStudentId = existing?.Id,
+                    Section = AssignSection()
+                });
+            }
+
+            // ---- Persist: sections, conflict checks, batched inserts ----
+            await using var transaction = _db.Database.IsRelational()
+                ? await _db.Database.BeginTransactionAsync()
+                : null;
+            try
+            {
+                if (newSections.Count > 0)
+                    await _db.SaveChangesAsync();
+
+                // Timetable conflicts only possible for reused students.
+                foreach (var plan in planned.Where(p => p.ExistingStudentId.HasValue).ToList())
+                {
+                    var conflict = await _conflictService
+                        .CheckStudentEnrollmentConflictAsync(
+                            plan.ExistingStudentId!.Value, plan.Section.Id);
+                    if (conflict.HasConflict)
+                    {
+                        plan.Result.Status = "failed";
+                        plan.Result.Reason = conflict.Message;
+                        planned.Remove(plan);
+                    }
+                }
+
+                var now = DateTime.UtcNow;
+                foreach (var plan in planned.Where(p => !p.ExistingStudentId.HasValue))
+                {
+                    plan.NewStudent = new Student
+                    {
+                        // Unique placeholder; permanent TC code derives
+                        // from the database Id after insert (as Register).
+                        StudentId = "TMP-" + Guid.NewGuid().ToString("N").Substring(0, 26),
+                        FullName = plan.FullName,
+                        Gender = plan.Gender,
+                        Phone = plan.Phone,
+                        City = "Hargeisa",
+                        PhotoUrl = "",
+                        Status = "Active",
+                        RegistrationDate = now,
+                        CreatedAt = now,
+                        BranchId = branchId,
+                        OriginalBranchId = branchId
+                    };
+                    _db.Students.Add(plan.NewStudent);
+                }
+                if (planned.Any(p => p.NewStudent != null))
+                    await _db.SaveChangesAsync();
+
+                foreach (var plan in planned.Where(p => p.NewStudent != null))
+                {
+                    var baseCode = $"TC-{plan.NewStudent!.Id + 100:D6}";
+                    var candidate = baseCode;
+                    for (var suffix = 2;
+                         takenStudentCodes.Contains(candidate.ToLowerInvariant()); suffix++)
+                        candidate = $"{baseCode}-{suffix}";
+                    plan.NewStudent.StudentId = candidate;
+                    takenStudentCodes.Add(candidate.ToLowerInvariant());
+                    plan.Result.StudentCode = candidate;
+                }
+                if (planned.Any(p => p.NewStudent != null))
+                    await _db.SaveChangesAsync();
+
+                foreach (var plan in planned)
+                {
+                    var studentId = plan.ExistingStudentId ?? plan.NewStudent!.Id;
+                    plan.Enrollment = new Enrollment
+                    {
+                        StudentId = studentId,
+                        CourseId = course.Id,
+                        IntakeId = intake.Id,
+                        PrimarySectionId = plan.Section.Id,
+                        ScheduleType = scheduleType,
+                        StartDate = startDate,
+                        ExpectedEndDate = expectedEndDate,
+                        TuitionFee = tuition,
+                        Discount = plan.Discount,
+                        CertificateFee = certificateFee,
+                        TotalExpectedAmount = plan.TotalExpected,
+                        Status = "Active",
+                        CompletedAt = null,
+                        CreatedAt = now,
+                        BranchId = branchId
+                    };
+                    _db.Enrollments.Add(plan.Enrollment);
+                }
+                if (planned.Count > 0)
+                    await _db.SaveChangesAsync();
+
+                foreach (var plan in planned)
+                {
+                    _db.EnrollmentSections.Add(new EnrollmentSection
+                    {
+                        EnrollmentId = plan.Enrollment!.Id,
+                        ClassSectionId = plan.Section.Id,
+                        EnrolledAt = now
+                    });
+                    if (plan.FirstPayment > 0)
+                    {
+                        plan.Payment = new Payment
+                        {
+                            ReceiptNumber = "TMP-" + Guid.NewGuid().ToString("N"),
+                            StudentId = plan.Enrollment.StudentId,
+                            EnrollmentId = plan.Enrollment.Id,
+                            Amount = plan.FirstPayment,
+                            PaymentDate = now,
+                            PaymentMethod = plan.Method,
+                            RecordedBy = recordedBy,
+                            Notes = "Bulk upload first payment",
+                            PreviousBalance = plan.TotalExpected,
+                            RemainingBalance = plan.TotalExpected - plan.FirstPayment,
+                            IdempotencyKey = plan.IdempotencyKey,
+                            BranchId = branchId,
+                            // First fee stage month, as the ledger resolves.
+                            FeeMonth = startDate.ToString("yyyy-MM",
+                                System.Globalization.CultureInfo.InvariantCulture),
+                            CreatedAt = now
+                        };
+                        _db.Payments.Add(plan.Payment);
+                    }
+                    plan.Result.Status = "created";
+                    plan.Result.Reason = plan.ExistingStudentId.HasValue
+                        ? "Existing student enrolled."
+                        : "Student created and enrolled.";
+                }
+                if (planned.Count > 0)
+                    await _db.SaveChangesAsync();
+
+                var payments = planned.Where(p => p.Payment != null)
+                    .Select(p => p.Payment!).ToList();
+                if (payments.Count > 0)
+                {
+                    var candidates = payments
+                        .Select(p => $"REC-{now.Year}-{p.Id:D5}").ToList();
+                    var takenReceipts = (await _db.Payments.AsNoTracking()
+                            .Where(p => candidates.Contains(p.ReceiptNumber))
+                            .Select(p => p.ReceiptNumber).ToListAsync())
+                        .Select(r => r.ToLowerInvariant()).ToHashSet();
+                    foreach (var payment in payments)
+                    {
+                        var baseReceipt = $"REC-{now.Year}-{payment.Id:D5}";
+                        var candidate = baseReceipt;
+                        for (var suffix = 2;
+                             takenReceipts.Contains(candidate.ToLowerInvariant()); suffix++)
+                            candidate = $"{baseReceipt}-{suffix}";
+                        payment.ReceiptNumber = candidate;
+                        takenReceipts.Add(candidate.ToLowerInvariant());
+                    }
+                    await _db.SaveChangesAsync();
+                }
+
+                if (transaction != null) await transaction.CommitAsync();
+            }
+            catch
+            {
+                if (transaction != null) await transaction.RollbackAsync();
+                _db.ChangeTracker.Clear();
+                throw;
+            }
+
+            return Ok(new
+            {
+                created = results.Count(r => r.Status == "created"),
+                skipped = results.Count(r => r.Status == "skipped"),
+                failed = results.Count(r => r.Status == "failed"),
+                sectionsUsed = planned.Select(p => p.Section.Id).Distinct().ToList(),
+                results = results.Select(r => new
+                {
+                    r.RowIndex,
+                    r.Status,
+                    r.Reason,
+                    r.StudentCode,
+                    r.FullName,
+                    r.Phone
+                }).ToList()
+            });
+        }
+
+        private static decimal Money(decimal value) =>
+            Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
+        private static bool IsDiplomaCourse(Course course) =>
+            string.Equals(course.Code, "DIP-ICT", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(course.Category?.Code, "DIP", StringComparison.OrdinalIgnoreCase);
+
+        // Diploma stage fees from the seeded stage schedule (mirrors
+        // EnrollmentsController): tuition = non-certificate stages
+        // (8 x $15), certificate = certificate stage ($65 default).
+        private async Task<(decimal Tuition, decimal CertificateFee)>
+            DiplomaStageFeesAsync(int courseId)
+        {
+            var structure = await _db.FeeStructures
+                .AsNoTracking()
+                .Include(f => f.Items)
+                .Where(f => f.CourseId == courseId
+                            && f.Name == DbInitializer.DiplomaStageScheduleName)
+                .OrderByDescending(f => !f.IntakeId.HasValue)
+                .ThenByDescending(f => f.Id)
+                .FirstOrDefaultAsync();
+            if (structure == null || structure.Items.Count == 0)
+                return (120m, 65m);
+
+            static bool IsCertificate(FeeStructureItem item) =>
+                item.ItemName.IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            var certificate = structure.Items
+                .Where(IsCertificate)
+                .OrderByDescending(i => string.Equals(
+                    i.ItemName.Trim(), "Certificate Fee", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(i => i.SequenceOrder)
+                .FirstOrDefault();
+            decimal tuition = Money(structure.Items
+                .Where(i => !IsCertificate(i)).Sum(i => i.Amount));
+            return (tuition, certificate != null ? Money(certificate.Amount) : 65m);
+        }
+
+        private async Task<Dictionary<int, int>> ActiveSectionCountsAsync(
+            List<int> sectionIds)
+        {
+            var counts = sectionIds.ToDictionary(id => id, _ => new HashSet<int>());
+            if (sectionIds.Count == 0)
+                return counts.ToDictionary(kv => kv.Key, kv => 0);
+            var linked = await _db.EnrollmentSections.AsNoTracking()
+                .Where(es => sectionIds.Contains(es.ClassSectionId)
+                             && es.Enrollment != null && es.Enrollment.Status == "Active")
+                .Select(es => new { es.ClassSectionId, es.EnrollmentId })
+                .ToListAsync();
+            foreach (var row in linked) counts[row.ClassSectionId].Add(row.EnrollmentId);
+            var primary = await _db.Enrollments.AsNoTracking()
+                .Where(e => e.PrimarySectionId.HasValue
+                            && sectionIds.Contains(e.PrimarySectionId.Value)
+                            && e.Status == "Active")
+                .Select(e => new { SectionId = e.PrimarySectionId!.Value, e.Id })
+                .ToListAsync();
+            foreach (var row in primary) counts[row.SectionId].Add(row.Id);
+            return counts.ToDictionary(kv => kv.Key, kv => kv.Value.Count);
+        }
+
+        private sealed class ExistingStudentRow
+        {
+            public int Id { get; set; }
+            public string FullName { get; set; } = "";
+            public string Phone { get; set; } = "";
+            public string Status { get; set; } = "";
+            public int? BranchId { get; set; }
+        }
+
+        private sealed class BulkRowResult
+        {
+            public int RowIndex { get; set; }
+            public string Status { get; set; } = "failed";
+            public string Reason { get; set; } = "";
+            public string StudentCode { get; set; } = "";
+            public string FullName { get; set; } = "";
+            public string Phone { get; set; } = "";
+        }
+
+        private sealed class PlannedBulkRow
+        {
+            public BulkRowResult Result { get; set; } = new BulkRowResult();
+            public string FullName { get; set; } = "";
+            public string Phone { get; set; } = "";
+            public string Gender { get; set; } = "";
+            public decimal Discount { get; set; }
+            public decimal FirstPayment { get; set; }
+            public string Method { get; set; } = "Cash";
+            public decimal TotalExpected { get; set; }
+            public string? IdempotencyKey { get; set; }
+            public int? ExistingStudentId { get; set; }
+            public ClassSection Section { get; set; } = null!;
+            public Student? NewStudent { get; set; }
+            public Enrollment? Enrollment { get; set; }
+            public Payment? Payment { get; set; }
+        }
 
         [Authorize(Roles = "Admin,Staff")]
         [HttpPost("{id}/transfer-branch")]

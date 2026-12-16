@@ -146,7 +146,7 @@ namespace TanaadCollege.Api.Models
     {
         public int Id { get; set; }
         [Required, MaxLength(40)]
-        public string Code { get; set; } = string.Empty; // e.g. INTAKE-2027-01
+        public string Code { get; set; } = string.Empty; // e.g. BATCH-2027-01
         [Required, MaxLength(100)]
         public string Name { get; set; } = string.Empty; // e.g. January 2027 Intake
         public DateTime StartDate { get; set; }
