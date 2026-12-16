@@ -62,7 +62,7 @@ namespace TanaadCollege.Api.Controllers
 
             var role = await FindRoleAsync(request.Role);
             if (role == null)
-                return BadRequest(new { message = "Role must be Admin or Staff." });
+                return BadRequest(new { message = "Role must be Admin, Staff, Cashier, or Teacher." });
 
             var loweredUsername = username.ToLower();
             var loweredEmail = email.ToLower();
@@ -106,7 +106,7 @@ namespace TanaadCollege.Api.Controllers
 
             var role = await FindRoleAsync(request.Role);
             if (role == null)
-                return BadRequest(new { message = "Role must be Admin or Staff." });
+                return BadRequest(new { message = "Role must be Admin, Staff, Cashier, or Teacher." });
 
             var isSelf = CurrentUserId() == user.Id;
             var roleChanges = user.RoleId != role.Id;
@@ -180,8 +180,7 @@ namespace TanaadCollege.Api.Controllers
         private async Task<Role?> FindRoleAsync(string? roleName)
         {
             var name = (roleName ?? string.Empty).Trim();
-            if (!string.Equals(name, "Admin", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(name, "Staff", StringComparison.OrdinalIgnoreCase))
+            if (!new[] { "Admin", "Staff", "Cashier", "Teacher" }.Contains(name, StringComparer.OrdinalIgnoreCase))
                 return null;
             var lowered = name.ToLower();
             return await _db.Roles.FirstOrDefaultAsync(r => r.Name.ToLower() == lowered);

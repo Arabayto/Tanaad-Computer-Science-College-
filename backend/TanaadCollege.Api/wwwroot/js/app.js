@@ -1969,7 +1969,7 @@ function openUserForm(userId = null) {
       ${u ? '' : field('Username *', textInput('username', '', 'required minlength="3" maxlength="50" autocomplete="off"'))}
       ${field('Full name *', textInput('fullName', u?.fullName || '', 'required maxlength="100"'))}
       ${field('Email *', `<input name="email" type="email" value="${esc(u?.email || '')}" required class="${inputCls}" maxlength="100">`)}
-      ${field('Role *', selectInput('role', ['Admin', 'Staff'], u?.role || 'Staff', 'required'))}
+      ${field('Role *', selectInput('role', ['Admin', 'Staff', 'Cashier', 'Teacher'], u?.role || 'Staff', 'required'))}
       ${u ? '' : field('Password *', `<input name="password" type="password" required minlength="12" autocomplete="new-password" class="${inputCls}">`,
         'At least 12 characters.')}
       ${field('Status', selectInput('isActive',

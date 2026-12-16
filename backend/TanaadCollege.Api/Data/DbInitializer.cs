@@ -19,6 +19,8 @@ namespace TanaadCollege.Api.Data
             // the next start instead of being left broken forever.
             var adminRole = EnsureRole(context, "Admin", "Full system administration and reporting access");
             var staffRole = EnsureRole(context, "Staff", "Staff member for admissions, payments, and schedules");
+            EnsureRole(context, "Cashier", "Cashier for recording payments and receipts");
+            EnsureRole(context, "Teacher", "Teacher for exams, results, and class schedules");
             context.SaveChanges();
 
             EnsureUsers(context, adminRole, staffRole);
@@ -58,8 +60,8 @@ namespace TanaadCollege.Api.Data
             EnsureModule(context, courseBasic.Id, "MS PowerPoint", "Slide presentations, transitions, animations & media", 1, 5, 3, 3);
             EnsureModule(context, courseBasic.Id, "MS Publisher", "Marketing flyers, newsletters, business cards & publications", 1, 6, 3, 3);
             EnsureModule(context, courseBasic.Id, "MS Outlook", "Business email management, calendar, contacts & scheduling", 1, 7, 3, 3);
-            EnsureModule(context, courseBasic.Id, "Computer Ethics", "Digital citizenship, intellectual property, cyber laws", 1, 8, 3, 3);
-            EnsureModule(context, courseBasic.Id, "Internet Training", "Web browsing, search techniques, cloud tools & online safety", 1, 9, 3, 3);
+            // Computer Ethics + Internet Training are ONE section: one book, one exam.
+            MergeEthicsInternetModule(context, courseBasic.Id);
 
             EnsureCourse(context, "Graphic Design", "ADV-GD", catAdvanced.Id, 2, 15.00m, false, "Weekend",
                 "Photoshop, Illustrator, InDesign and creative branding");
@@ -74,6 +76,30 @@ namespace TanaadCollege.Api.Data
             EnsureIntakes(context);
             EnsureGradeScales(context);
             EnsureFeeStructure(context, courseBasic.Id);
+            context.SaveChanges();
+        }
+
+        private static void MergeEthicsInternetModule(TanaadDbContext context, int courseId)
+        {
+            const string mergedName = "Computer Ethics & Internet Training";
+            var modules = context.CurriculumModules.Where(m => m.CourseId == courseId &&
+                (m.Name == "Computer Ethics" || m.Name == "Internet Training" || m.Name == mergedName)).ToList();
+            var keep = modules.FirstOrDefault(m => m.Name == mergedName) ?? modules.FirstOrDefault();
+            if (keep == null)
+            {
+                EnsureModule(context, courseId, mergedName,
+                    "Digital citizenship, intellectual property, cyber laws, web browsing, search techniques, cloud tools & online safety",
+                    1, 8, 3, 3);
+                return;
+            }
+            keep.Name = mergedName;
+            keep.Description = "Digital citizenship, intellectual property, cyber laws, web browsing, search techniques, cloud tools & online safety";
+            keep.SequenceOrder = 8; keep.StartMonth = 3; keep.EndMonth = 3; keep.ExamRequired = true; keep.IsActive = true;
+            foreach (var dup in modules.Where(m => m.Id != keep.Id))
+            {
+                foreach (var exam in context.Exams.Where(e => e.CourseModuleId == dup.Id)) exam.ModuleId = keep.Id;
+                context.CurriculumModules.Remove(dup);
+            }
             context.SaveChanges();
         }
 
