@@ -14,6 +14,7 @@ namespace TanaadCollege.Api.Data
 
         public DbSet<User> Users => Set<User>();
         public DbSet<Role> Roles => Set<Role>();
+        public DbSet<Branch> Branches => Set<Branch>();
         public DbSet<Student> Students => Set<Student>();
         public DbSet<CourseCategory> CourseCategories => Set<CourseCategory>();
         public DbSet<Course> Courses => Set<Course>();
@@ -64,6 +65,7 @@ namespace TanaadCollege.Api.Data
                 .IsUnique();
 
             modelBuilder.Entity<Role>().HasIndex(r => r.Name).IsUnique();
+            modelBuilder.Entity<Branch>().HasIndex(b => b.Name).IsUnique();
             modelBuilder.Entity<CourseCategory>().HasIndex(c => c.Code).IsUnique();
             modelBuilder.Entity<Course>().HasIndex(c => c.Code).IsUnique();
             modelBuilder.Entity<Room>().HasIndex(r => r.Name).IsUnique();

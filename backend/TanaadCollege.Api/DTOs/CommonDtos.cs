@@ -42,6 +42,14 @@ namespace TanaadCollege.Api.DTOs
     {
         [Required, StringLength(200, MinimumLength = 12)] public string NewPassword { get; set; } = string.Empty;
     }
+    public class CreateBranchRequest
+    {
+        [Required, StringLength(100)] public string Name { get; set; } = string.Empty;
+        [StringLength(20)] public string Code { get; set; } = string.Empty;
+        [StringLength(500)] public string Address { get; set; } = string.Empty;
+        [StringLength(30)] public string Phone { get; set; } = string.Empty;
+        public bool IsActive { get; set; } = true;
+    }
     public class CreateStudentRequest
     {
         [StringLength(30)] public string? StudentId { get; set; }

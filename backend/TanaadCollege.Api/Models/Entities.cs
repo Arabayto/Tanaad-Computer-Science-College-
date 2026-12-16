@@ -33,6 +33,19 @@ namespace TanaadCollege.Api.Models
         public string Description { get; set; } = string.Empty;
     }
 
+    public class Branch
+    {
+        public int Id { get; set; }
+        [Required, MaxLength(100)]
+        public string Name { get; set; } = string.Empty; // "Tanaad Campus One", "Tanaad Campus 2"
+        [MaxLength(20)]
+        public string Code { get; set; } = string.Empty;
+        public string Address { get; set; } = string.Empty;
+        public string Phone { get; set; } = string.Empty;
+        public bool IsActive { get; set; } = true;
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+
     public class Student
     {
         public int Id { get; set; }

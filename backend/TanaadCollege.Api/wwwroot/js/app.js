@@ -190,7 +190,7 @@ async function logout() {
 // --------------------------------------------------------------------- state
 const state = {
   dashboard: null, students: [], courses: [], categories: [], intakes: [],
-  rooms: [], instructors: [], sections: [], slots: [], timetable: null,
+  branches: [], rooms: [], instructors: [], sections: [], slots: [], timetable: null,
   payments: [], exams: [], certificates: [], enrollments: [], users: [],
   gradeScales: [], feeStructures: [], reports: null, loadErrors: []
 };
@@ -236,7 +236,7 @@ async function loadAllData() {
   const endpoints = [
     ['dashboard', '/api/dashboard'], ['students', '/api/students'],
     ['courses', '/api/courses?includeInactive=true'], ['categories', '/api/courses/categories'],
-    ['intakes', '/api/intakes'], ['rooms', '/api/rooms'],
+    ['intakes', '/api/intakes'], ['branches', '/api/branches'], ['rooms', '/api/rooms'],
     ['instructors', '/api/instructors'], ['sections', '/api/classsections'],
     ['slots', '/api/timetable/slots'], ['timetable', '/api/timetable'],
     ['payments', '/api/payments'], ['exams', '/api/exams'],
@@ -262,7 +262,7 @@ async function loadAllData() {
 async function reload(keys) {
   const map = {
     dashboard: '/api/dashboard', students: '/api/students', courses: '/api/courses?includeInactive=true',
-    categories: '/api/courses/categories', intakes: '/api/intakes', rooms: '/api/rooms',
+    categories: '/api/courses/categories', intakes: '/api/intakes', branches: '/api/branches', rooms: '/api/rooms',
     instructors: '/api/instructors', sections: '/api/classsections',
     slots: '/api/timetable/slots', timetable: '/api/timetable',
     payments: '/api/payments', exams: '/api/exams', certificates: '/api/certificates',
@@ -303,6 +303,7 @@ const VIEWS = {
   payments: ['Payments Ledger', 'Fee payments, receipts and balances'],
   exams: ['Exams & Grading', 'Schedule exams and record marks'],
   certificates: ['Certificates', 'Issue, verify and print certificates'],
+  branches: ['Branches', 'College campuses and branches'],
   rooms: ['Rooms & Faculty', 'Rooms, instructors and time slots'],
   reports: ['Reports & Analytics', 'Revenue, balances, utilization and performance'],
   users: ['Users & Roles', 'Admin and staff accounts'],
@@ -334,7 +335,7 @@ function renderCurrentView() {
     dashboard: renderDashboard, students: renderStudents, enrollments: renderEnrollments,
     classes: renderClasses, timetable: renderTimetable, courses: renderCourses,
     intakes: renderIntakes, payments: renderPayments, exams: renderExams,
-    certificates: renderCertificates, rooms: renderRooms, reports: renderReports,
+    certificates: renderCertificates, branches: renderBranches, rooms: renderRooms, reports: renderReports,
     users: renderUsers, settings: renderSettings
   };
   const main = document.getElementById('main-view');
@@ -1721,6 +1722,53 @@ function openVerifyCertificate() {
       ${c ? `<span class="block mt-1 font-normal">${esc(c.studentName)} · ${esc(c.courseName)} · ${esc(c.classification)} · issued ${fmtDate(c.issueDate)}</span>` : ''}
     </div>`;
   }));
+}
+
+// ---------------------------------------------------------------- branches
+function renderBranches() {
+  return pageHeader('Branches', `${state.branches.length} branches · ${state.branches.filter(b => b.isActive).length} active`,
+      isAdmin() ? btn('Add Branch', 'openBranchForm()', 'green', 'fa-plus') : '') +
+    (state.branches.length ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      ${state.branches.map(b => `<section class="bg-white rounded-2xl border border-slate-200 p-5">
+        <div class="flex items-start justify-between gap-2"><h5 class="font-black text-slate-900">${esc(b.name)}</h5>${statusBadge(b.isActive ? 'Active' : 'Inactive')}</div>
+        ${b.code ? `<p class="text-xs font-bold text-emerald-700 mt-1">${esc(b.code)}</p>` : ''}
+        ${b.address ? `<p class="text-sm text-slate-500 mt-2">${esc(b.address)}</p>` : ''}
+        ${b.phone ? `<p class="text-xs text-slate-400 mt-1">${esc(b.phone)}</p>` : ''}
+        ${isAdmin() ? `<div class="flex gap-2 mt-4">${btn('Edit', `openBranchForm(${b.id})`)}${btn('Delete', `deleteBranch(${b.id})`, 'red')}</div>` : ''}
+      </section>`).join('')}</div>`
+    : emptyState('fa-building', 'No branches yet', isAdmin() ? 'Add your first branch to get started.' : 'No branches have been added yet.') +
+      (isAdmin() ? `<div class="mt-4">${btn('Add Branch', 'openBranchForm()', 'green', 'fa-plus')}</div>` : ''));
+}
+function openBranchForm(branchId = null) {
+  const b = branchId ? state.branches.find(x => x.id === branchId) : null;
+  openModal(modalShell(b ? 'Edit Branch' : 'Add Branch', `
+    <form id="branch-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      ${field('Branch name *', textInput('name', b?.name || '', 'required maxlength="100"'))}
+      ${field('Code', textInput('code', b?.code || '', 'maxlength="20"'))}
+      <div class="sm:col-span-2">${field('Address', textInput('address', b?.address || '', 'maxlength="500"'))}</div>
+      ${field('Phone', textInput('phone', b?.phone || '', 'maxlength="30" inputmode="tel"'))}
+      ${field('Status', selectInput('isActive',
+        [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }], String(b?.isActive ?? true)))}
+      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(b ? 'Save Changes' : 'Add Branch')}</div>
+    </form>`));
+  document.getElementById('branch-form').addEventListener('submit', event => submitForm(event, async fd => {
+    const body = { name: fd.get('name').trim(), code: fd.get('code').trim(),
+      address: fd.get('address').trim(), phone: fd.get('phone').trim(),
+      isActive: fd.get('isActive') === 'true' };
+    if (b) await apiJson(`/api/branches/${b.id}`, 'PUT', body);
+    else await apiJson('/api/branches', 'POST', body);
+    closeModal(); showToast('Branch saved.', 'success');
+    await reload(['branches']); renderCurrentView();
+  }));
+}
+async function deleteBranch(branchId) {
+  const b = state.branches.find(x => x.id === branchId);
+  if (!await confirmAction('Delete Branch', `Delete ${b ? b.name : 'this branch'}? This cannot be undone.`, 'Delete')) return;
+  try {
+    await apiJson(`/api/branches/${branchId}`, 'DELETE');
+    showToast('Branch deleted.', 'success');
+    await reload(['branches']); renderCurrentView();
+  } catch (err) { showToast(err.message, 'error'); }
 }
 
 // ------------------------------------------------------------ rooms & faculty
