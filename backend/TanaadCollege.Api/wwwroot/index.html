@@ -510,8 +510,6 @@
       .fk-date-pop{width:min(280px,calc(100vw - 32px))}
       #receipt-modal{padding:12px;padding-bottom:calc(12px + var(--safe-b))}
       #receipt-modal>div{max-height:calc(100dvh - 24px - var(--safe-b));overflow-y:auto}
-      #login-overlay{padding:16px;padding-bottom:calc(16px + var(--safe-b))}
-      #login-overlay>div{padding:24px!important;max-height:calc(100dvh - 32px);overflow-y:auto}
       /* Labelled table cards */
       .ds-table-scroll{overflow-x:visible}
       .ds-table tbody tr{position:relative;padding:10px 16px 12px}
@@ -536,6 +534,63 @@
       .cert-view{padding:20px!important}
     }
     @media print{.bottom-nav{display:none!important}}
+
+    /* ===== Login: relaxed card, breathing room (2026-12-17) ===== */
+    #login-overlay{position:fixed;inset:0;z-index:60;display:flex;overflow-y:auto;
+      box-sizing:border-box;padding:28px 24px;
+      padding-top:calc(28px + var(--safe-t,0px));padding-bottom:calc(28px + var(--safe-b,0px));
+      background:
+        radial-gradient(560px 380px at 12% -6%,rgba(22,163,74,.14),rgba(22,163,74,0) 62%),
+        radial-gradient(620px 420px at 105% 108%,rgba(30,62,98,.14),rgba(30,62,98,0) 62%),
+        linear-gradient(160deg,#f2f8f3 0%,#f6f9fc 58%,#eef4fa 100%)}
+    .login-card{width:100%;max-width:432px;margin:auto;background:#fff;box-sizing:border-box;
+      border:1px solid #e2e8f0;border-radius:20px;padding:36px 32px 28px;
+      box-shadow:0 24px 60px -24px rgba(11,25,44,.28),0 4px 16px rgba(11,25,44,.06)}
+    .login-head{text-align:center}
+    .login-logo{width:96px;height:96px;border-radius:50%;object-fit:cover;display:block;margin:0 auto;
+      border:2px solid #bbf7d0;box-shadow:0 0 0 5px #f0fdf4,0 10px 22px -10px rgba(21,128,61,.45)}
+    .login-title{margin:20px 0 0;font-size:27px;line-height:34px;font-weight:650;
+      color:var(--text);letter-spacing:-.01em}
+    .login-subtitle{margin:6px 0 0;font-size:14px;line-height:20px;color:var(--text-3)}
+    .login-form{margin-top:28px;display:grid;row-gap:18px}
+    #login-overlay .fk-label{margin-bottom:8px;font-weight:550;color:#334155}
+    .login-input-wrap{position:relative;display:block}
+    .login-input-icon{position:absolute;left:16px;top:50%;transform:translateY(-50%);
+      font-size:15px;color:var(--text-3);pointer-events:none}
+    #login-overlay .fk-control{height:52px;min-height:52px;padding:0 16px 0 44px;
+      border-radius:12px;font-size:16px;background:#fbfdff}
+    #login-overlay #login-password{padding-right:56px}
+    .login-eye-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);
+      width:44px;height:44px;border:0;border-radius:10px;background:transparent;
+      color:var(--text-3);cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:16px}
+    .login-eye-btn:hover{background:#f1f5f9;color:var(--text-2)}
+    .login-error{margin:0;font-size:14px;line-height:20px;font-weight:600;color:#be123c;
+      background:#fff1f2;border:1px solid #fecdd3;border-radius:12px;padding:12px 16px}
+    #login-overlay .login-submit{width:100%;min-height:54px;margin-top:6px;border-radius:12px;
+      font-size:16px;line-height:22px;font-weight:650;gap:8px;transition:background .15s ease}
+    #login-overlay .login-submit::after{content:"\2192";font-weight:600}
+    .login-footer{margin:20px 0 0;display:flex;align-items:center;justify-content:center;gap:7px;
+      font-size:13px;line-height:18px;color:var(--text-3)}
+    @media(max-width:639px){
+      #login-overlay{padding:20px;padding-top:calc(20px + var(--safe-t,0px));
+        padding-bottom:calc(20px + var(--safe-b,0px))}
+      .login-card{padding:30px 24px 24px}
+      .login-logo{width:88px;height:88px}
+      .login-title{font-size:25px;line-height:32px}
+    }
+    @media(max-height:640px){
+      #login-overlay{padding-top:16px;padding-bottom:16px}
+      .login-card{padding:24px 24px 20px}
+      .login-logo{width:72px;height:72px}
+      .login-title{margin-top:14px;font-size:24px;line-height:30px}
+      .login-form{margin-top:20px;row-gap:14px}
+      #login-overlay .fk-control{height:48px;min-height:48px}
+      #login-overlay .login-submit{min-height:50px;margin-top:2px}
+      .login-footer{margin-top:14px}
+    }
+    @media(prefers-reduced-motion:reduce){
+      #login-overlay .login-submit{transition:none}
+    }
   </style>
 </head>
 <body class="h-full font-sans antialiased flex flex-col">

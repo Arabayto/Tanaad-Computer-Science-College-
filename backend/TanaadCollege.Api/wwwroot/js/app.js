@@ -159,21 +159,22 @@ function showLoginPage(errorMsg = '') {
   document.getElementById('login-overlay')?.remove();
   const overlay = document.createElement('div');
   overlay.id = 'login-overlay';
-  overlay.className = 'fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4';
+  overlay.className = 'login-overlay';
   overlay.innerHTML = `
-    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl p-8">
-      <div class="text-center">
-        <img src="/images/tanaad-logo.jpg" alt="Tanaad College" class="w-20 h-20 rounded-full mx-auto border-2 border-emerald-500 shadow object-cover">
-        <h1 class="mt-4 text-2xl font-semibold text-slate-900 tracking-tight">TANAAD COLLEGE</h1>
-        <p class="text-xs font-semibold text-emerald-700 tracking-wider uppercase mt-1">Center of Leading IT &amp; Technology</p>
+    <div class="login-card">
+      <div class="login-head">
+        <img src="/images/tanaad-logo.jpg" alt="Tanaad College" class="login-logo">
+        <h1 class="login-title">Sign in to Tanaad College</h1>
+        <p class="login-subtitle">Center of Leading IT &amp; Technology</p>
       </div>
-      <form id="login-form" class="mt-8" style="display:grid;row-gap:20px" novalidate>
-        ${field('Username *', textInput('username', '', 'autocomplete="username" required placeholder="admin"', { id: 'login-username' }))}
-        ${field('Password *', `<span class="relative" style="display:block">${textInput('password', '', 'autocomplete="current-password" required placeholder="Your password"', { type: 'password', id: 'login-password' })}
-          <button type="button" id="toggle-password" aria-label="Show or hide password" class="fk-chevron-btn" style="right:8px"><i class="fa-solid fa-eye"></i></button></span>`)}
-        <p id="login-error-msg" role="alert" class="${errorMsg ? '' : 'hidden'} text-sm font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-4 py-3"></p>
-        <button id="login-submit" type="submit" class="btn btn-primary" style="width:100%">Sign In</button>
+      <form id="login-form" class="login-form" novalidate>
+        ${field('Username *', `<span class="login-input-wrap"><i class="fa-regular fa-user login-input-icon" aria-hidden="true"></i>${textInput('username', '', 'autocomplete="username" required placeholder="Enter your username"', { id: 'login-username' })}</span>`)}
+        ${field('Password *', `<span class="login-input-wrap"><i class="fa-solid fa-lock login-input-icon" aria-hidden="true"></i>${textInput('password', '', 'autocomplete="current-password" required placeholder="Enter your password"', { type: 'password', id: 'login-password' })}
+          <button type="button" id="toggle-password" aria-label="Show or hide password" class="login-eye-btn"><i class="fa-regular fa-eye" aria-hidden="true"></i></button></span>`)}
+        <p id="login-error-msg" role="alert" class="login-error${errorMsg ? '' : ' hidden'}"></p>
+        <button id="login-submit" type="submit" class="btn btn-primary login-submit">Sign In</button>
       </form>
+      <p class="login-footer"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Authorised users only</p>
     </div>`;
   document.body.appendChild(overlay);
   const errorEl = overlay.querySelector('#login-error-msg');
