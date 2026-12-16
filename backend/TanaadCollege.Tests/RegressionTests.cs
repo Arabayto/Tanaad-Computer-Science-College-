@@ -40,7 +40,7 @@ namespace TanaadCollege.Tests
         {
             DbInitializer.Initialize(_db);
             DbInitializer.Initialize(_db);
-            Assert.Equal(2, _db.Roles.Count());
+            Assert.Equal(4, _db.Roles.Count()); // Admin, Staff, Cashier, Teacher
             Assert.Equal(2, _db.Users.Count());
             Assert.Equal(8, _db.TimeSlots.Count());
             Assert.Equal(6, _db.GradeScales.Count());

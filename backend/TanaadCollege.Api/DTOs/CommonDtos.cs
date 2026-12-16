@@ -16,6 +16,9 @@ namespace TanaadCollege.Api.DTOs
         public string FullName { get; set; } = string.Empty;
         public string Role { get; set; } = string.Empty;
         public string Token { get; set; } = string.Empty;
+        public int? BranchId { get; set; }
+        public string? BranchName { get; set; }
+        public bool IsSuperAdmin { get; set; }
     }
     public class ChangePasswordRequest
     {
@@ -30,6 +33,7 @@ namespace TanaadCollege.Api.DTOs
         [Required, StringLength(200, MinimumLength = 12)] public string Password { get; set; } = string.Empty;
         [Required, StringLength(50)] public string Role { get; set; } = "Staff";
         public bool IsActive { get; set; } = true;
+        public int? BranchId { get; set; }
     }
     public class UpdateUserRequest
     {
@@ -37,6 +41,7 @@ namespace TanaadCollege.Api.DTOs
         [Required, StringLength(100)] public string FullName { get; set; } = string.Empty;
         [Required, StringLength(50)] public string Role { get; set; } = "Staff";
         public bool IsActive { get; set; } = true;
+        public int? BranchId { get; set; }
     }
     public class ResetPasswordRequest
     {
@@ -59,6 +64,12 @@ namespace TanaadCollege.Api.DTOs
         [StringLength(100)] public string City { get; set; } = "Hargeisa";
         [StringLength(500)] public string PhotoUrl { get; set; } = string.Empty;
         [StringLength(30)] public string Status { get; set; } = "Active";
+        public int? BranchId { get; set; }
+    }
+    public class TransferBranchRequest
+    {
+        [Range(1, int.MaxValue)] public int ToBranchId { get; set; }
+        [StringLength(2000)] public string? Notes { get; set; }
     }
     public class CreateCategoryRequest
     {
@@ -80,6 +91,8 @@ namespace TanaadCollege.Api.DTOs
         [StringLength(50)] public string DefaultScheduleType { get; set; } = "Normal";
         [StringLength(2000)] public string Description { get; set; } = string.Empty;
         public bool IsActive { get; set; } = true;
+        // Null = shared across all branches.
+        public int? BranchId { get; set; }
     }
     public class CreateModuleRequest
     {
@@ -100,6 +113,8 @@ namespace TanaadCollege.Api.DTOs
         public DateTime EndDate { get; set; }
         public bool RegistrationOpen { get; set; } = true;
         [StringLength(2000)] public string Notes { get; set; } = string.Empty;
+        // Null = shared across all branches.
+        public int? BranchId { get; set; }
     }
     public class CreateRoomRequest
     {
@@ -134,7 +149,10 @@ namespace TanaadCollege.Api.DTOs
         public int? InstructorId { get; set; }
         public int? RoomId { get; set; }
         [Range(1, 10000)] public int MaxCapacity { get; set; } = 30;
-        [StringLength(30)] public string Status { get; set; } = "Active";
+        // Null/blank from the client is coerced to "Active" server-side;
+        // it must never fail validation as a missing required field.
+        [StringLength(30)] public string? Status { get; set; } = "Active";
+        public int? BranchId { get; set; }
     }
     public class CreateScheduleRequest
     {
@@ -168,6 +186,26 @@ namespace TanaadCollege.Api.DTOs
         [StringLength(100)] public string RecordedBy { get; set; } = string.Empty;
         [StringLength(2000)] public string Notes { get; set; } = string.Empty;
         [StringLength(80)] public string? IdempotencyKey { get; set; }
+        // Optional fee month covered, yyyy-MM.
+        [StringLength(7)] public string? FeeMonth { get; set; }
+    }
+    public class BulkMoveBatchRequest
+    {
+        [Required] public List<int> EnrollmentIds { get; set; } = new List<int>();
+        [Range(1, int.MaxValue)] public int TargetIntakeId { get; set; }
+        public int? TargetSectionId { get; set; }
+    }
+    public class AttendanceMarkItem
+    {
+        [Range(1, int.MaxValue)] public int StudentId { get; set; }
+        [Range(1, int.MaxValue)] public int EnrollmentId { get; set; }
+        [Required, StringLength(20)] public string Status { get; set; } = "Present";
+    }
+    public class AttendanceMarkRequest
+    {
+        [Range(1, int.MaxValue)] public int ClassSectionId { get; set; }
+        public DateTime Date { get; set; }
+        [Required] public List<AttendanceMarkItem> Marks { get; set; } = new List<AttendanceMarkItem>();
     }
     public class VoidPaymentRequest
     {

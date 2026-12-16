@@ -36,6 +36,10 @@ namespace TanaadCollege.Api.Services
         public string VoidReason { get; set; } = string.Empty;
         public DateTime? VoidedAt { get; set; }
         public string VoidedBy { get; set; } = string.Empty;
+        public string FeeMonth { get; set; } = string.Empty;
+        public int? BranchId { get; set; }
+        public string? BranchName { get; set; }
+        public string StudentPhone { get; set; } = string.Empty;
         public string CollegeName { get; set; } = "Tanaad College";
         public string CollegeTagline { get; set; } = "Center of Leading IT & Technology";
     }
@@ -62,12 +66,17 @@ namespace TanaadCollege.Api.Services
         // Includes voided payments (flagged IsVoided) for audit; they are
         // never counted in TotalPaid / RemainingBalance.
         public List<Payment> Payments { get; set; } = new List<Payment>();
+        public MonthlyLedgerDto? MonthlyLedger { get; set; }
+        public string StudentPhone { get; set; } = string.Empty;
+        public int? BranchId { get; set; }
+        public string? BranchName { get; set; }
     }
 
     public interface IFeeLedgerService
     {
         Task<PaymentReceiptDto> RecordPaymentAsync(int studentId, int enrollmentId, decimal amount, string paymentMethod, string recordedBy, string notes);
         Task<PaymentReceiptDto> RecordPaymentAsync(int studentId, int enrollmentId, decimal amount, string paymentMethod, string recordedBy, string notes, string? idempotencyKey);
+        Task<PaymentReceiptDto> RecordPaymentAsync(int studentId, int enrollmentId, decimal amount, string paymentMethod, string recordedBy, string notes, string? idempotencyKey, string? feeMonth);
         Task<EnrollmentBalanceDto> GetEnrollmentBalanceAsync(int enrollmentId);
         Task<List<PaymentReceiptDto>> GetStudentPaymentHistoryAsync(int studentId);
         Task<PaymentReceiptDto?> GetReceiptByNumberAsync(string receiptNumber);
@@ -89,7 +98,14 @@ namespace TanaadCollege.Api.Services
         public Task<PaymentReceiptDto> RecordPaymentAsync(
             int studentId, int enrollmentId, decimal amount,
             string paymentMethod, string recordedBy, string notes)
-            => RecordPaymentAsync(studentId, enrollmentId, amount, paymentMethod, recordedBy, notes, null);
+            => RecordPaymentAsync(studentId, enrollmentId, amount, paymentMethod, recordedBy, notes, null, null);
+
+        public Task<PaymentReceiptDto> RecordPaymentAsync(
+            int studentId, int enrollmentId, decimal amount,
+            string paymentMethod, string recordedBy, string notes,
+            string? idempotencyKey)
+            => RecordPaymentAsync(studentId, enrollmentId, amount, paymentMethod,
+                recordedBy, notes, idempotencyKey, null);
 
         public async Task<PaymentReceiptDto> RecordPaymentAsync(
             int studentId,
@@ -98,7 +114,8 @@ namespace TanaadCollege.Api.Services
             string paymentMethod,
             string recordedBy,
             string notes,
-            string? idempotencyKey)
+            string? idempotencyKey,
+            string? feeMonth)
         {
             if (amount <= 0)
                 throw new InvalidOperationException("Payment amount must be greater than zero.");
@@ -158,6 +175,24 @@ namespace TanaadCollege.Api.Services
                     "Overpayments are not accepted; record at most the remaining balance.");
 
             var now = DateTime.UtcNow;
+
+            // Fee month: the supplied valid yyyy-MM wins; otherwise the
+            // earliest month still carrying a balance; otherwise the
+            // payment month itself.
+            string resolvedFeeMonth;
+            if (MonthlyLedgerService.IsValidFeeMonth(feeMonth))
+            {
+                resolvedFeeMonth = feeMonth!.Trim();
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(feeMonth))
+                    throw new InvalidOperationException("FeeMonth must be in yyyy-MM format.");
+                var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollmentId);
+                resolvedFeeMonth = ledger?.Months.FirstOrDefault(m => m.Balance > 0m)?.Month
+                    ?? now.AddHours(3).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            }
+
             var payment = new Payment
             {
                 // Placeholder keeps the unique index satisfied until the real
@@ -173,6 +208,8 @@ namespace TanaadCollege.Api.Services
                 PreviousBalance = previousBalance,
                 RemainingBalance = previousBalance - amount,
                 IdempotencyKey = key,
+                BranchId = student.BranchId ?? enrollment.BranchId,
+                FeeMonth = resolvedFeeMonth,
                 CreatedAt = now
             };
 
@@ -243,6 +280,10 @@ namespace TanaadCollege.Api.Services
                 TotalPaid = totalPaid,
                 RemainingBalance = remaining,
                 PaymentStatus = paymentStatus,
+                StudentPhone = enrollment.Student?.Phone ?? string.Empty,
+                BranchId = enrollment.BranchId ?? enrollment.Student?.BranchId,
+                BranchName = await BranchNameAsync(enrollment.BranchId ?? enrollment.Student?.BranchId),
+                MonthlyLedger = await new MonthlyLedgerService(_db).BuildAsync(enrollmentId),
                 Payments = enrollment.Payments
                     .OrderByDescending(p => p.PaymentDate)
                     .ThenByDescending(p => p.Id)
@@ -362,7 +403,16 @@ namespace TanaadCollege.Api.Services
             throw new InvalidOperationException("The original payment for this IdempotencyKey could not be loaded.");
         }
 
-        private static PaymentReceiptDto BuildReceipt(
+        private async Task<string?> BranchNameAsync(int? branchId)
+        {
+            if (!branchId.HasValue) return null;
+            return await _db.Branches.AsNoTracking()
+                .Where(b => b.Id == branchId.Value)
+                .Select(b => b.Name)
+                .FirstOrDefaultAsync();
+        }
+
+        private PaymentReceiptDto BuildReceipt(
             Payment payment, Student student, Enrollment? enrollment,
             decimal previousBalance, decimal remainingBalance, decimal totalPaid)
         {
@@ -390,7 +440,15 @@ namespace TanaadCollege.Api.Services
                 IsVoided = payment.IsVoided,
                 VoidReason = payment.VoidReason,
                 VoidedAt = payment.VoidedAt,
-                VoidedBy = payment.VoidedBy
+                VoidedBy = payment.VoidedBy,
+                FeeMonth = payment.FeeMonth ?? string.Empty,
+                BranchId = payment.BranchId ?? student.BranchId,
+                BranchName = payment.Branch?.Name
+                    ?? _db.Branches.AsNoTracking()
+                        .Where(b => b.Id == (payment.BranchId ?? student.BranchId))
+                        .Select(b => b.Name)
+                        .FirstOrDefault(),
+                StudentPhone = student.Phone
             };
         }
 

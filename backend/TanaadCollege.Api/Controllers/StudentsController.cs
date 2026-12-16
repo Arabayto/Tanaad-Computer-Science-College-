@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using TanaadCollege.Api.Data;
 using TanaadCollege.Api.DTOs;
 using TanaadCollege.Api.Models;
+using TanaadCollege.Api.Services;
 
 namespace TanaadCollege.Api.Controllers
 {
@@ -22,10 +23,15 @@ namespace TanaadCollege.Api.Controllers
             { "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday" };
 
         private readonly TanaadDbContext _db;
+        private readonly IBranchScopeService _branchScope;
+        private readonly IMonthlyLedgerService _monthlyLedger;
 
-        public StudentsController(TanaadDbContext db)
+        public StudentsController(TanaadDbContext db, IBranchScopeService branchScope,
+            IMonthlyLedgerService monthlyLedger)
         {
             _db = db;
+            _branchScope = branchScope;
+            _monthlyLedger = monthlyLedger;
         }
 
         [HttpGet]
@@ -33,9 +39,23 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] string? search,
             [FromQuery] string? status,
             [FromQuery] int? intakeId,
-            [FromQuery] int? courseId)
+            [FromQuery] int? courseId,
+            [FromQuery] int? branchId = null)
         {
+            var scope = await _branchScope.GetAsync(User);
             var query = _db.Students.AsNoTracking().AsQueryable();
+
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                var includeLegacy = scope.IncludesLegacyNullBranch;
+                query = query.Where(s => s.BranchId == ownBranchId
+                                         || (includeLegacy && s.BranchId == null));
+            }
+            else if (branchId.HasValue)
+            {
+                query = query.Where(s => s.BranchId == branchId.Value);
+            }
 
             if (!string.IsNullOrWhiteSpace(search))
             {
@@ -77,6 +97,8 @@ namespace TanaadCollege.Api.Controllers
                     Status = s.Status,
                     PhotoUrl = s.PhotoUrl,
                     CreatedAt = s.CreatedAt,
+                    BranchId = s.BranchId,
+                    OriginalBranchId = s.OriginalBranchId,
                     ActiveEnrollmentsCount = s.Enrollments.Count(e => e.Status == "Active"),
                     TotalEnrollmentsCount = s.Enrollments.Count,
                     TotalFeesExpected = s.Enrollments.Sum(e => e.TotalExpectedAmount),
@@ -97,13 +119,15 @@ namespace TanaadCollege.Api.Controllers
                 })
                 .ToListAsync();
 
-            return Ok(rows.Select(MapStudentSummary).ToList());
+            var branchNames = await _branchScope.BranchNamesAsync();
+            return Ok(rows.Select(row => MapStudentSummary(row, branchNames)).ToList());
         }
 
         [HttpGet("{id}")]
         public async Task<IActionResult> GetStudentById(int id)
         {
-            var student = await BuildStudentDtoAsync(id);
+            var scope = await _branchScope.GetAsync(User);
+            var student = await BuildStudentDtoAsync(id, scope);
             if (student == null)
                 return NotFound(new { message = $"Student with ID #{id} not found." });
 
@@ -167,12 +191,25 @@ namespace TanaadCollege.Api.Controllers
                 .Include(s => s.ExamResults)
                     .ThenInclude(r => r.Exam)
                         .ThenInclude(ex => ex!.Module)
+                .Include(s => s.ExamResults)
+                    .ThenInclude(r => r.Exam)
+                        .ThenInclude(ex => ex!.Course)
                 .Include(s => s.Certificates)
                     .ThenInclude(c => c.Course)
                 .FirstOrDefaultAsync(s => s.Id == id);
 
-            if (student == null)
+            var scope = await _branchScope.GetAsync(User);
+            if (student == null || !scope.CanAccess(student.BranchId))
                 return NotFound(new { message = $"Student #{id} not found." });
+
+            var branchNames = await _branchScope.BranchNamesAsync();
+            string? BranchNameOf(int? branchId) =>
+                branchId.HasValue && branchNames.TryGetValue(branchId.Value, out var n) ? n : null;
+            var ledgers = (await _monthlyLedger.BuildManyAsync(
+                    student.Enrollments.Select(e => e.Id).ToList()))
+                .ToDictionary(l => l.EnrollmentId);
+            var courseNameByEnrollment = student.Enrollments
+                .ToDictionary(e => e.Id, e => e.Course?.Name ?? "");
 
             var lifetimeEnrollments = student.Enrollments
                 .OrderByDescending(e => e.StartDate)
@@ -247,6 +284,9 @@ namespace TanaadCollege.Api.Controllers
                         RemainingBalance = balance,
                         PaymentStatus = PaymentStatus(e.TotalExpectedAmount, totalPaid),
                         e.Status,
+                        BranchId = e.BranchId ?? student.BranchId,
+                        BranchName = BranchNameOf(e.BranchId ?? student.BranchId),
+                        MonthlyLedger = ledgers.TryGetValue(e.Id, out var ledger) ? ledger : null,
                         Schedules = schedules,
                         Payments = e.Payments
                             .OrderByDescending(p => p.PaymentDate)
@@ -263,7 +303,11 @@ namespace TanaadCollege.Api.Controllers
                                 p.IsVoided,
                                 p.VoidReason,
                                 p.VoidedAt,
-                                p.VoidedBy
+                                p.VoidedBy,
+                                CourseName = courseNameByEnrollment.TryGetValue(e.Id, out var cn) ? cn : "",
+                                FeeMonth = p.FeeMonth ?? "",
+                                BranchId = p.BranchId ?? student.BranchId,
+                                BranchName = BranchNameOf(p.BranchId ?? student.BranchId)
                             })
                             .ToList()
                     };
@@ -280,6 +324,7 @@ namespace TanaadCollege.Api.Controllers
                     r.EnrollmentId,
                     ExamTitle = r.Exam?.Title ?? "",
                     CourseId = r.Exam?.CourseId,
+                    CourseName = r.Exam?.Course?.Name ?? "",
                     ModuleId = r.Exam?.ModuleId,
                     ModuleName = r.Exam?.Module?.Name ?? "",
                     r.MarksObtained,
@@ -320,8 +365,14 @@ namespace TanaadCollege.Api.Controllers
                 .Sum(p => p.Amount);
             var grandRemainingBalance = Math.Max(0m, grandTotalExpected - grandTotalPaid);
 
+            var profilePaymentStatus = PaymentStatus(grandTotalExpected, grandTotalPaid);
             return Ok(new
             {
+                BranchId = student.BranchId,
+                BranchName = BranchNameOf(student.BranchId),
+                OriginalBranchId = student.OriginalBranchId,
+                OriginalBranchName = BranchNameOf(student.OriginalBranchId),
+                PaymentStatus = profilePaymentStatus,
                 Student = new
                 {
                     student.Id,
@@ -332,15 +383,21 @@ namespace TanaadCollege.Api.Controllers
                     student.City,
                     student.RegistrationDate,
                     student.Status,
+                    PaymentStatus = profilePaymentStatus,
                     student.PhotoUrl,
-                    student.CreatedAt
+                    student.CreatedAt,
+                    student.BranchId,
+                    BranchName = BranchNameOf(student.BranchId),
+                    student.OriginalBranchId,
+                    OriginalBranchName = BranchNameOf(student.OriginalBranchId)
                 },
                 FinancialSummary = new
                 {
                     TotalExpected = grandTotalExpected,
                     TotalPaid = grandTotalPaid,
                     RemainingBalance = grandRemainingBalance,
-                    Status = PaymentStatus(grandTotalExpected, grandTotalPaid)
+                    Status = profilePaymentStatus,
+                    PaymentStatus = profilePaymentStatus
                 },
                 Enrollments = lifetimeEnrollments,
                 ExamResults = examHistory,
@@ -358,6 +415,27 @@ namespace TanaadCollege.Api.Controllers
             var (input, error) = ValidateStudent(request);
             if (error != null || input == null)
                 return BadRequest(new { message = error ?? "Invalid student details." });
+
+            // Branch is required at registration: branch users always
+            // register into their own branch; the Super Admin uses the
+            // supplied branch, defaulting to the first branch.
+            var scope = await _branchScope.GetAsync(User);
+            int? branchId;
+            if (!scope.IsSuperAdmin)
+            {
+                branchId = scope.BranchId;
+            }
+            else if (request.BranchId.HasValue)
+            {
+                if (!await _branchScope.BranchExistsAsync(request.BranchId.Value))
+                    return BadRequest(new { message = "Branch does not exist." });
+                branchId = request.BranchId;
+            }
+            else
+            {
+                branchId = await _branchScope.FirstBranchIdAsync();
+            }
+            input = input with { BranchId = branchId };
 
             if (!string.IsNullOrWhiteSpace(input.StudentCode))
             {
@@ -438,7 +516,8 @@ namespace TanaadCollege.Api.Controllers
                 return BadRequest(new { message = "Student details are required." });
 
             var student = await _db.Students.FirstOrDefaultAsync(s => s.Id == id);
-            if (student == null)
+            var scope = await _branchScope.GetAsync(User);
+            if (student == null || !scope.CanAccess(student.BranchId))
                 return NotFound(new { message = $"Student #{id} not found." });
 
             var (input, error) = ValidateStudent(request);
@@ -460,6 +539,15 @@ namespace TanaadCollege.Api.Controllers
             student.City = input.City;
             student.PhotoUrl = input.PhotoUrl;
             student.Status = input.Status;
+            // Branch changes go through transfer-branch so history is
+            // recorded; only fill a missing branch here.
+            if (!student.BranchId.HasValue)
+            {
+                student.BranchId = scope.IsSuperAdmin
+                    ? request.BranchId ?? await _branchScope.FirstBranchIdAsync()
+                    : scope.BranchId;
+                student.OriginalBranchId ??= student.BranchId;
+            }
 
             try
             {
@@ -473,6 +561,78 @@ namespace TanaadCollege.Api.Controllers
                 throw;
             }
 
+            return Ok(await BuildStudentDtoAsync(id));
+        }
+
+
+        [Authorize(Roles = "Admin,Staff")]
+        [HttpPost("{id}/transfer-branch")]
+        public async Task<IActionResult> TransferBranch(int id, [FromBody] TransferBranchRequest request)
+        {
+            if (request == null || request.ToBranchId <= 0)
+                return BadRequest(new { message = "A destination branch is required." });
+
+            var student = await _db.Students.FirstOrDefaultAsync(s => s.Id == id);
+            var scope = await _branchScope.GetAsync(User);
+            // Staff may only transfer students out of their own branch;
+            // the Super Admin may transfer from any branch.
+            if (student == null || !scope.CanAccess(student.BranchId))
+                return NotFound(new { message = $"Student #{id} not found." });
+
+            var targetBranch = await _db.Branches.FirstOrDefaultAsync(b => b.Id == request.ToBranchId);
+            if (targetBranch == null)
+                return BadRequest(new { message = "Destination branch does not exist." });
+
+            if (student.BranchId == request.ToBranchId)
+                return Ok(await BuildStudentDtoAsync(id));
+
+            var fromBranchId = student.BranchId;
+            student.OriginalBranchId ??= fromBranchId;
+            student.BranchId = request.ToBranchId;
+
+            // Current enrollments move with the student; payments, exams
+            // and balances are preserved exactly as they are.
+            var enrollments = await _db.Enrollments
+                .Include(e => e.PrimarySection)
+                .Include(e => e.EnrollmentSections)
+                    .ThenInclude(es => es.ClassSection)
+                .Where(e => e.StudentId == id &&
+                            (e.Status == "Active" || e.Status == "Suspended"))
+                .ToListAsync();
+            foreach (var enrollment in enrollments)
+            {
+                enrollment.BranchId = request.ToBranchId;
+                // Drop section seats that belong to another branch
+                // (shared sections with no branch are kept).
+                if (enrollment.PrimarySection != null &&
+                    enrollment.PrimarySection.BranchId.HasValue &&
+                    enrollment.PrimarySection.BranchId.Value != request.ToBranchId)
+                {
+                    enrollment.PrimarySectionId = null;
+                }
+                var staleLinks = enrollment.EnrollmentSections
+                    .Where(es => es.ClassSection != null &&
+                                 es.ClassSection.BranchId.HasValue &&
+                                 es.ClassSection.BranchId.Value != request.ToBranchId)
+                    .ToList();
+                foreach (var link in staleLinks)
+                {
+                    enrollment.EnrollmentSections.Remove(link);
+                    _db.EnrollmentSections.Remove(link);
+                }
+            }
+
+            _db.BranchTransfers.Add(new BranchTransfer
+            {
+                StudentId = id,
+                FromBranchId = fromBranchId,
+                ToBranchId = request.ToBranchId,
+                TransferredBy = CurrentUserName(),
+                Notes = (request.Notes ?? string.Empty).Trim(),
+                CreatedAt = DateTime.UtcNow
+            });
+
+            await _db.SaveChangesAsync();
             return Ok(await BuildStudentDtoAsync(id));
         }
 
@@ -522,7 +682,16 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        private async Task<object?> BuildStudentDtoAsync(int id)
+        private string CurrentUserName()
+        {
+            return User.FindFirst(System.Security.Claims.ClaimTypes.GivenName)?.Value
+                ?? User.FindFirst("given_name")?.Value
+                ?? User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value
+                ?? User.Identity?.Name
+                ?? string.Empty;
+        }
+
+        private async Task<object?> BuildStudentDtoAsync(int id, BranchScope? scope = null)
         {
             var row = await _db.Students
                 .AsNoTracking()
@@ -539,6 +708,8 @@ namespace TanaadCollege.Api.Controllers
                     Status = s.Status,
                     PhotoUrl = s.PhotoUrl,
                     CreatedAt = s.CreatedAt,
+                    BranchId = s.BranchId,
+                    OriginalBranchId = s.OriginalBranchId,
                     ActiveEnrollmentsCount = s.Enrollments.Count(e => e.Status == "Active"),
                     TotalEnrollmentsCount = s.Enrollments.Count,
                     TotalFeesExpected = s.Enrollments.Sum(e => e.TotalExpectedAmount),
@@ -559,7 +730,10 @@ namespace TanaadCollege.Api.Controllers
                 })
                 .FirstOrDefaultAsync();
 
-            return row == null ? null : MapStudentSummary(row);
+            if (row == null) return null;
+            if (scope != null && !scope.CanAccess(row.BranchId)) return null;
+            var branchNames = await _branchScope.BranchNamesAsync();
+            return MapStudentSummary(row, branchNames);
         }
 
         private async Task<bool> StudentCodeExistsAsync(string code, int? excludeStudentId)
@@ -583,7 +757,9 @@ namespace TanaadCollege.Api.Controllers
                 PhotoUrl = input.PhotoUrl,
                 Status = input.Status,
                 RegistrationDate = now,
-                CreatedAt = now
+                CreatedAt = now,
+                BranchId = input.BranchId,
+                OriginalBranchId = input.BranchId
             };
         }
 
@@ -632,7 +808,8 @@ namespace TanaadCollege.Api.Controllers
                 phone,
                 city,
                 photoUrl,
-                status), null);
+                status,
+                request.BranchId), null);
         }
 
         private static string? Canonical(string value, IEnumerable<string> allowed)
@@ -655,9 +832,13 @@ namespace TanaadCollege.Api.Controllers
             return paid > 0m ? "Partial" : "Unpaid";
         }
 
-        private static object MapStudentSummary(StudentSummaryRow row)
+        private static object MapStudentSummary(
+            StudentSummaryRow row, IReadOnlyDictionary<int, string>? branchNames = null)
         {
             var remaining = Math.Max(0m, row.TotalFeesExpected - row.TotalFeesPaid);
+            string? NameOf(int? branchId) =>
+                branchId.HasValue && branchNames != null &&
+                branchNames.TryGetValue(branchId.Value, out var n) ? n : null;
             return new
             {
                 row.Id,
@@ -677,7 +858,11 @@ namespace TanaadCollege.Api.Controllers
                 RemainingBalance = remaining,
                 PaymentStatus = PaymentStatus(row.TotalFeesExpected, row.TotalFeesPaid),
                 LatestCourse = row.LatestCourse ?? "",
-                LatestIntake = row.LatestIntake ?? ""
+                LatestIntake = row.LatestIntake ?? "",
+                row.BranchId,
+                BranchName = NameOf(row.BranchId),
+                row.OriginalBranchId,
+                OriginalBranchName = NameOf(row.OriginalBranchId)
             };
         }
 
@@ -688,7 +873,8 @@ namespace TanaadCollege.Api.Controllers
             string Phone,
             string City,
             string PhotoUrl,
-            string Status);
+            string Status,
+            int? BranchId);
 
         private sealed class StudentSummaryRow
         {
@@ -708,6 +894,8 @@ namespace TanaadCollege.Api.Controllers
             public decimal TotalFeesPaid { get; set; }
             public string? LatestCourse { get; set; }
             public string? LatestIntake { get; set; }
+            public int? BranchId { get; set; }
+            public int? OriginalBranchId { get; set; }
         }
     }
 }

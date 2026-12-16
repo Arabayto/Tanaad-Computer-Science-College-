@@ -136,6 +136,8 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddScoped<ISchedulingConflictService, SchedulingConflictService>();
 builder.Services.AddScoped<IFeeLedgerService, FeeLedgerService>();
 builder.Services.AddScoped<IExamGradingService, ExamGradingService>();
+builder.Services.AddScoped<IBranchScopeService, BranchScopeService>();
+builder.Services.AddScoped<IMonthlyLedgerService, MonthlyLedgerService>();
 
 // ─── 5. Controllers & JSON ─────────────────────────────────────────────────
 builder.Services.AddControllers()

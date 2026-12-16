@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TanaadCollege.Api.Data;
 using TanaadCollege.Api.Models;
+using TanaadCollege.Api.Services;
 
 namespace TanaadCollege.Api.Controllers
 {
@@ -16,10 +17,12 @@ namespace TanaadCollege.Api.Controllers
     public class DashboardController : ControllerBase
     {
         private readonly TanaadDbContext _db;
+        private readonly IBranchScopeService _branchScope;
 
-        public DashboardController(TanaadDbContext db)
+        public DashboardController(TanaadDbContext db, IBranchScopeService branchScope)
         {
             _db = db;
+            _branchScope = branchScope;
         }
 
         [HttpGet]
@@ -37,18 +40,44 @@ namespace TanaadCollege.Api.Controllers
                 new DateTime(somaliaNow.Year, somaliaNow.Month, 1).AddHours(-3), DateTimeKind.Utc);
             var nextMonthStartUtc = monthStartUtc.AddMonths(1);
 
-            int totalStudents = await _db.Students.CountAsync();
-            int activeStudents = await _db.Students.CountAsync(s => s.Status == "Active");
-            int activeEnrollments = await _db.Enrollments.CountAsync(e => e.Status == "Active");
+            var scope = await _branchScope.GetAsync(User);
+            var studentsQuery = _db.Students.AsQueryable();
+            var enrollmentsQuery = _db.Enrollments.AsQueryable();
+            var paymentsQuery = _db.Payments.AsQueryable();
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                var includeLegacy = scope.IncludesLegacyNullBranch;
+                studentsQuery = studentsQuery.Where(s => s.BranchId == ownBranchId
+                    || (includeLegacy && s.BranchId == null));
+                enrollmentsQuery = enrollmentsQuery.Where(e =>
+                    (e.BranchId ?? (e.Student != null ? e.Student.BranchId : null)) == ownBranchId
+                    || (includeLegacy && e.BranchId == null
+                        && (e.Student == null || e.Student.BranchId == null)));
+                paymentsQuery = paymentsQuery.Where(p =>
+                    (p.BranchId ?? (p.Student != null ? p.Student.BranchId : null)) == ownBranchId
+                    || (includeLegacy && p.BranchId == null
+                        && (p.Student == null || p.Student.BranchId == null)));
+            }
+
+            int totalStudents = await studentsQuery.CountAsync();
+            int activeStudents = await studentsQuery.CountAsync(s => s.Status == "Active");
+            int activeEnrollments = await enrollmentsQuery.CountAsync(e => e.Status == "Active");
 
             // Current intake: the registration-open intake covering now,
             // otherwise the nearest upcoming one starting within a month.
-            var currentIntake = await _db.Intakes
+            var intakesQuery = _db.Intakes.AsQueryable();
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                intakesQuery = intakesQuery.Where(i => i.BranchId == null || i.BranchId == ownBranchId);
+            }
+            var currentIntake = await intakesQuery
                 .Where(i => i.RegistrationOpen && i.StartDate <= nowUtc && i.EndDate >= nowUtc)
                 .OrderByDescending(i => i.StartDate)
                 .Select(i => new { i.Id, i.Code, i.Name, i.StartDate, i.EndDate })
                 .FirstOrDefaultAsync()
-                ?? await _db.Intakes
+                ?? await intakesQuery
                     .Where(i => i.RegistrationOpen
                                 && i.StartDate > nowUtc
                                 && i.StartDate <= nowUtc.AddMonths(1))
@@ -56,33 +85,33 @@ namespace TanaadCollege.Api.Controllers
                     .Select(i => new { i.Id, i.Code, i.Name, i.StartDate, i.EndDate })
                     .FirstOrDefaultAsync();
 
-            int newRegistrationsThisMonth = await _db.Students
+            int newRegistrationsThisMonth = await studentsQuery
                 .CountAsync(s => s.RegistrationDate >= monthStartUtc
                                  && s.RegistrationDate < nextMonthStartUtc);
 
             // Voided payments never count toward revenue.
-            decimal todaysPayments = await _db.Payments
+            decimal todaysPayments = await paymentsQuery
                 .Where(p => !p.IsVoided
                             && p.PaymentDate >= todayStartUtc
                             && p.PaymentDate < tomorrowStartUtc)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
-            decimal monthlyRevenue = await _db.Payments
+            decimal monthlyRevenue = await paymentsQuery
                 .Where(p => !p.IsVoided
                             && p.PaymentDate >= monthStartUtc
                             && p.PaymentDate < nextMonthStartUtc)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
-            decimal totalFeesExpected = await _db.Enrollments
+            decimal totalFeesExpected = await enrollmentsQuery
                 .SumAsync(e => (decimal?)e.TotalExpectedAmount) ?? 0m;
 
-            decimal totalAllTimePayments = await _db.Payments
+            decimal totalAllTimePayments = await paymentsQuery
                 .Where(p => !p.IsVoided)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
             // Outstanding is clamped per enrollment: an overpaid/settled
             // enrollment can never mask another student's balance.
-            var enrollmentBalances = await _db.Enrollments
+            var enrollmentBalances = await enrollmentsQuery
                 .Select(e => new
                 {
                     e.TotalExpectedAmount,
@@ -92,8 +121,14 @@ namespace TanaadCollege.Api.Controllers
             decimal outstandingBalance = enrollmentBalances
                 .Sum(e => Math.Max(0m, e.TotalExpectedAmount - e.Paid));
 
-            int activeCourses = await _db.Courses.CountAsync(c => c.IsActive);
-            int upcomingExams = await _db.Exams.CountAsync(e => e.ExamDate >= todayStartUtc);
+            int activeCourses = scope.IsSuperAdmin
+                ? await _db.Courses.CountAsync(c => c.IsActive)
+                : await _db.Courses.CountAsync(c => c.IsActive &&
+                    (c.BranchId == null || c.BranchId == scope.BranchId));
+            int upcomingExams = scope.IsSuperAdmin
+                ? await _db.Exams.CountAsync(e => e.ExamDate >= todayStartUtc)
+                : await _db.Exams.CountAsync(e => e.ExamDate >= todayStartUtc &&
+                    e.Course != null && (e.Course.BranchId == null || e.Course.BranchId == scope.BranchId));
 
             string dayOfWeek = somaliaNow.DayOfWeek.ToString();
             var schedules = await _db.ClassSchedules
@@ -111,6 +146,7 @@ namespace TanaadCollege.Api.Controllers
                 .ToListAsync();
 
             var todaysClasses = schedules
+                .Where(s => scope.CanAccess(s.ClassSection?.BranchId, allowShared: true))
                 .Where(s => string.Equals((s.DayOfWeek ?? string.Empty).Trim(), dayOfWeek,
                     StringComparison.OrdinalIgnoreCase))
                 .OrderBy(s => s.TimeSlot != null ? s.TimeSlot.StartTime : TimeSpan.Zero)
@@ -135,7 +171,7 @@ namespace TanaadCollege.Api.Controllers
                 })
                 .ToList();
 
-            var recentPayments = await _db.Payments
+            var recentPayments = await paymentsQuery
                 .Include(p => p.Student)
                 .Include(p => p.Enrollment)
                     .ThenInclude(e => e!.Course)
@@ -159,7 +195,7 @@ namespace TanaadCollege.Api.Controllers
                 })
                 .ToListAsync();
 
-            var recentRegistrations = await _db.Students
+            var recentRegistrations = await studentsQuery
                 .OrderByDescending(s => s.RegistrationDate)
                 .ThenByDescending(s => s.Id)
                 .Take(5)
@@ -213,31 +249,50 @@ namespace TanaadCollege.Api.Controllers
     public class ReportsController : ControllerBase
     {
         private readonly TanaadDbContext _db;
+        private readonly IBranchScopeService _branchScope;
 
-        public ReportsController(TanaadDbContext db)
+        public ReportsController(TanaadDbContext db, IBranchScopeService branchScope)
         {
             _db = db;
+            _branchScope = branchScope;
         }
+
+        private bool EnrollmentInScope(BranchScope scope, Enrollment e) =>
+            scope.CanAccess(e.BranchId ?? e.Student?.BranchId);
 
         [HttpGet("revenue-by-intake")]
         public async Task<IActionResult> GetRevenueByIntake()
         {
-            var intakes = await _db.Intakes
+            var scope = await _branchScope.GetAsync(User);
+            var intakesQuery = _db.Intakes.AsQueryable();
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                intakesQuery = intakesQuery.Where(i => i.BranchId == null || i.BranchId == ownBranchId);
+            }
+            var intakes = await intakesQuery
                 .Include(i => i.Enrollments)
                     .ThenInclude(e => e.Payments)
+                .Include(i => i.Enrollments)
+                    .ThenInclude(e => e.Student)
                 .OrderBy(i => i.StartDate)
                 .ToListAsync();
 
-            var report = intakes.Select(i => new
+            var report = intakes.Select(i =>
             {
-                i.Id,
-                i.Code,
-                i.Name,
-                StudentsCount = i.Enrollments.Select(e => e.StudentId).Distinct().Count(),
-                EnrollmentsCount = i.Enrollments.Count,
-                TotalExpected = i.Enrollments.Sum(e => e.TotalExpectedAmount),
-                TotalCollected = Collected(i.Enrollments),
-                Outstanding = Outstanding(i.Enrollments)
+                var enrollments = i.Enrollments.Where(e => EnrollmentInScope(scope, e)).ToList();
+                return new
+                {
+                    i.Id,
+                    i.Code,
+                    i.Name,
+                    BranchId = i.BranchId,
+                    StudentsCount = enrollments.Select(e => e.StudentId).Distinct().Count(),
+                    EnrollmentsCount = enrollments.Count,
+                    TotalExpected = enrollments.Sum(e => e.TotalExpectedAmount),
+                    TotalCollected = Collected(enrollments),
+                    Outstanding = Outstanding(enrollments)
+                };
             });
 
             return Ok(report);
@@ -246,23 +301,37 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("revenue-by-course")]
         public async Task<IActionResult> GetRevenueByCourse()
         {
-            var courses = await _db.Courses
+            var scope = await _branchScope.GetAsync(User);
+            var coursesQuery = _db.Courses.AsQueryable();
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                coursesQuery = coursesQuery.Where(c => c.BranchId == null || c.BranchId == ownBranchId);
+            }
+            var courses = await coursesQuery
                 .Include(c => c.Category)
                 .Include(c => c.Enrollments)
                     .ThenInclude(e => e.Payments)
+                .Include(c => c.Enrollments)
+                    .ThenInclude(e => e.Student)
                 .OrderBy(c => c.Name)
                 .ToListAsync();
 
-            var report = courses.Select(c => new
+            var report = courses.Select(c =>
             {
-                c.Id,
-                c.Name,
-                Category = c.Category?.Name ?? string.Empty,
-                StudentsCount = c.Enrollments.Select(e => e.StudentId).Distinct().Count(),
-                EnrollmentsCount = c.Enrollments.Count,
-                TotalExpected = c.Enrollments.Sum(e => e.TotalExpectedAmount),
-                TotalCollected = Collected(c.Enrollments),
-                Outstanding = Outstanding(c.Enrollments)
+                var enrollments = c.Enrollments.Where(e => EnrollmentInScope(scope, e)).ToList();
+                return new
+                {
+                    c.Id,
+                    c.Name,
+                    Category = c.Category?.Name ?? string.Empty,
+                    BranchId = c.BranchId,
+                    StudentsCount = enrollments.Select(e => e.StudentId).Distinct().Count(),
+                    EnrollmentsCount = enrollments.Count,
+                    TotalExpected = enrollments.Sum(e => e.TotalExpectedAmount),
+                    TotalCollected = Collected(enrollments),
+                    Outstanding = Outstanding(enrollments)
+                };
             });
 
             return Ok(report);
@@ -273,6 +342,7 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] int? intakeId,
             [FromQuery] int? courseId)
         {
+            var scope = await _branchScope.GetAsync(User);
             var query = _db.Enrollments
                 .Include(e => e.Student)
                 .Include(e => e.Course)
@@ -280,6 +350,15 @@ namespace TanaadCollege.Api.Controllers
                 .Include(e => e.Payments)
                 .AsQueryable();
 
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                var includeLegacy = scope.IncludesLegacyNullBranch;
+                query = query.Where(e =>
+                    (e.BranchId ?? (e.Student != null ? e.Student.BranchId : null)) == ownBranchId
+                    || (includeLegacy && e.BranchId == null
+                        && (e.Student == null || e.Student.BranchId == null)));
+            }
             if (intakeId.HasValue) query = query.Where(e => e.IntakeId == intakeId.Value);
             if (courseId.HasValue) query = query.Where(e => e.CourseId == courseId.Value);
 
@@ -296,6 +375,8 @@ namespace TanaadCollege.Api.Controllers
                         e.StudentId,
                         StudentCode = e.Student?.StudentId ?? string.Empty,
                         StudentName = e.Student?.FullName ?? string.Empty,
+                        StudentPhone = e.Student?.Phone ?? string.Empty,
+                        BranchId = e.BranchId ?? e.Student?.BranchId,
                         e.CourseId,
                         CourseName = e.Course?.Name ?? string.Empty,
                         e.IntakeId,
@@ -320,12 +401,21 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] int? courseId,
             [FromQuery] int? intakeId)
         {
+            var scope = await _branchScope.GetAsync(User);
             var query = _db.Exams
                 .Include(e => e.Course)
                 .Include(e => e.Module)
                 .Include(e => e.Intake)
                 .Include(e => e.Results)
+                    .ThenInclude(r => r.Student)
                 .AsQueryable();
+
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                query = query.Where(e => e.Course == null || e.Course.BranchId == null
+                                         || e.Course.BranchId == ownBranchId);
+            }
 
             if (courseId.HasValue) query = query.Where(e => e.CourseId == courseId.Value);
             if (intakeId.HasValue) query = query.Where(e => e.IntakeId == intakeId.Value);
@@ -337,8 +427,11 @@ namespace TanaadCollege.Api.Controllers
 
             var report = exams.Select(e =>
             {
-                int candidates = e.Results.Count;
-                int passed = e.Results.Count(r => r.IsPass);
+                var results = e.Results
+                    .Where(r => scope.CanAccess(r.Student?.BranchId))
+                    .ToList();
+                int candidates = results.Count;
+                int passed = results.Count(r => r.IsPass);
                 return new
                 {
                     ExamId = e.Id,
@@ -356,10 +449,10 @@ namespace TanaadCollege.Api.Controllers
                     Passed = passed,
                     Failed = candidates - passed,
                     AverageMarks = candidates > 0
-                        ? Math.Round(e.Results.Average(r => r.MarksObtained), 2, MidpointRounding.AwayFromZero)
+                        ? Math.Round(results.Average(r => r.MarksObtained), 2, MidpointRounding.AwayFromZero)
                         : 0m,
                     AveragePercentage = candidates > 0
-                        ? Math.Round(e.Results.Average(r => r.Percentage), 2, MidpointRounding.AwayFromZero)
+                        ? Math.Round(results.Average(r => r.Percentage), 2, MidpointRounding.AwayFromZero)
                         : 0m,
                     PassRate = candidates > 0
                         ? Math.Round((decimal)passed / candidates * 100m, 2, MidpointRounding.AwayFromZero)
@@ -373,8 +466,11 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("room-utilization")]
         public async Task<IActionResult> GetRoomUtilization()
         {
+            var scope = await _branchScope.GetAsync(User);
             var rooms = await _db.Rooms.OrderBy(r => r.Name).ToListAsync();
-            var schedules = await LoadSchedulesAsync();
+            var schedules = (await LoadSchedulesAsync())
+                .Where(sch => scope.CanAccess(sch.ClassSection?.BranchId, allowShared: true))
+                .ToList();
 
             // Effective room: schedule override wins over the section's room.
             var byRoom = schedules
@@ -420,8 +516,11 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("instructor-schedules")]
         public async Task<IActionResult> GetInstructorSchedules()
         {
+            var scope = await _branchScope.GetAsync(User);
             var instructors = await _db.Instructors.OrderBy(i => i.Name).ToListAsync();
-            var schedules = await LoadSchedulesAsync();
+            var schedules = (await LoadSchedulesAsync())
+                .Where(sch => scope.CanAccess(sch.ClassSection?.BranchId, allowShared: true))
+                .ToList();
 
             // Effective instructor: schedule override wins over the section's.
             var byInstructor = schedules

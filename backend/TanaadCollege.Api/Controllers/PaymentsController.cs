@@ -19,12 +19,25 @@ namespace TanaadCollege.Api.Controllers
     {
         private readonly TanaadDbContext _db;
         private readonly IFeeLedgerService _ledgerService;
+        private readonly IBranchScopeService _branchScope;
+        private readonly IMonthlyLedgerService _monthlyLedger;
 
-        public PaymentsController(TanaadDbContext db, IFeeLedgerService ledgerService)
+        public PaymentsController(TanaadDbContext db, IFeeLedgerService ledgerService,
+            IBranchScopeService branchScope, IMonthlyLedgerService monthlyLedger)
         {
             _db = db;
             _ledgerService = ledgerService;
+            _branchScope = branchScope;
+            _monthlyLedger = monthlyLedger;
         }
+
+        // Payments carry their own branch; legacy rows fall back to the
+        // student's branch, then to the first branch.
+        private static int? EffectiveBranchId(Payment p) =>
+            p.BranchId ?? p.Student?.BranchId;
+
+        private async Task<Dictionary<int, string>> BranchNamesAsync() =>
+            await _branchScope.BranchNamesAsync();
 
         [HttpGet]
         public async Task<IActionResult> GetPayments(
@@ -36,8 +49,13 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] string? method,
             [FromQuery] DateTime? from,
             [FromQuery] DateTime? to,
-            [FromQuery] bool includeVoided = true)
+            [FromQuery] bool includeVoided = true,
+            [FromQuery] string? month = null)
         {
+            if (!string.IsNullOrWhiteSpace(month) && !MonthlyLedgerService.IsValidFeeMonth(month))
+                return BadRequest(new { message = "Month must be in yyyy-MM format." });
+
+            var scope = await _branchScope.GetAsync(User);
             var query = _db.Payments
                 .Include(p => p.Student)
                 .Include(p => p.Enrollment)
@@ -45,6 +63,31 @@ namespace TanaadCollege.Api.Controllers
                 .Include(p => p.Enrollment)
                     .ThenInclude(e => e!.Intake)
                 .AsQueryable();
+
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                var includeLegacy = scope.IncludesLegacyNullBranch;
+                query = query.Where(p =>
+                    (p.BranchId ?? (p.Student != null ? p.Student.BranchId : null)) == ownBranchId
+                    || (includeLegacy && p.BranchId == null
+                        && (p.Student == null || p.Student.BranchId == null)));
+            }
+
+            if (!string.IsNullOrWhiteSpace(month))
+            {
+                var feeMonth = month.Trim();
+                var monthStart = DateTime.ParseExact(feeMonth + "-01", "yyyy-MM-dd",
+                    System.Globalization.CultureInfo.InvariantCulture);
+                var monthStartUtc = DateTime.SpecifyKind(monthStart, DateTimeKind.Utc);
+                var nextMonthUtc = monthStartUtc.AddMonths(1);
+                // FeeMonth is authoritative; legacy rows without one fall
+                // back to the month the payment was made.
+                query = query.Where(p => p.FeeMonth == feeMonth
+                    || ((p.FeeMonth == null || p.FeeMonth == "")
+                        && p.PaymentDate >= monthStartUtc
+                        && p.PaymentDate < nextMonthUtc));
+            }
 
             if (!includeVoided) query = query.Where(p => !p.IsVoided);
             if (studentId.HasValue) query = query.Where(p => p.StudentId == studentId.Value);
@@ -64,7 +107,8 @@ namespace TanaadCollege.Api.Controllers
                 query = query.Where(p =>
                     p.ReceiptNumber.ToLower().Contains(term) ||
                     (p.Student != null && p.Student.FullName.ToLower().Contains(term)) ||
-                    (p.Student != null && p.Student.StudentId.ToLower().Contains(term)));
+                    (p.Student != null && p.Student.StudentId.ToLower().Contains(term)) ||
+                    (p.Student != null && p.Student.Phone.ToLower().Contains(term)));
             }
 
             if (from.HasValue)
@@ -86,22 +130,97 @@ namespace TanaadCollege.Api.Controllers
                 .ThenByDescending(p => p.Id)
                 .ToListAsync();
 
-            return Ok(list.Select(PaymentDto));
+            var branchNames = await BranchNamesAsync();
+            return Ok(list.Select(p => PaymentDto(p, branchNames)).ToList());
+        }
+
+        // Monthly fee ledgers: one row per enrollment with the exact
+        // month-by-month expected/paid/balance/status breakdown.
+        [HttpGet("monthly")]
+        public async Task<IActionResult> GetMonthlyLedgers(
+            [FromQuery] string? search,
+            [FromQuery] int? courseId,
+            [FromQuery] int? intakeId,
+            [FromQuery] string? month,
+            [FromQuery] bool missingOnly = false)
+        {
+            if (!string.IsNullOrWhiteSpace(month) && !MonthlyLedgerService.IsValidFeeMonth(month))
+                return BadRequest(new { message = "Month must be in yyyy-MM format." });
+
+            var scope = await _branchScope.GetAsync(User);
+            var query = _db.Enrollments.AsNoTracking().AsQueryable();
+
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                var includeLegacy = scope.IncludesLegacyNullBranch;
+                query = query.Where(e =>
+                    (e.BranchId ?? (e.Student != null ? e.Student.BranchId : null)) == ownBranchId
+                    || (includeLegacy && e.BranchId == null
+                        && (e.Student == null || e.Student.BranchId == null)));
+            }
+            if (courseId.HasValue) query = query.Where(e => e.CourseId == courseId.Value);
+            if (intakeId.HasValue) query = query.Where(e => e.IntakeId == intakeId.Value);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLower();
+                query = query.Where(e => e.Student != null &&
+                    (e.Student.StudentId.ToLower().Contains(term) ||
+                     e.Student.FullName.ToLower().Contains(term) ||
+                     e.Student.Phone.ToLower().Contains(term)));
+            }
+
+            var enrollmentIds = await query
+                .OrderBy(e => e.Student != null ? e.Student.FullName : "")
+                .ThenBy(e => e.Id)
+                .Select(e => e.Id)
+                .ToListAsync();
+
+            var ledgers = await _monthlyLedger.BuildManyAsync(enrollmentIds);
+
+            if (!string.IsNullOrWhiteSpace(month))
+            {
+                var wanted = month.Trim();
+                ledgers = ledgers.Where(l => l.Months.Any(m => m.Month == wanted)).ToList();
+                if (missingOnly)
+                {
+                    ledgers = ledgers.Where(l => l.MissingMonths.Any(m => m.Month == wanted)).ToList();
+                }
+            }
+            else if (missingOnly)
+            {
+                ledgers = ledgers.Where(l => l.MissingMonths.Count > 0).ToList();
+            }
+
+            return Ok(ledgers);
         }
 
         [HttpGet("{id:int}")]
         public async Task<IActionResult> GetPayment(int id)
         {
             var payment = await LoadPaymentAsync(id);
-            if (payment == null)
+            var scope = await _branchScope.GetAsync(User);
+            if (payment == null || !scope.CanAccess(EffectiveBranchId(payment)))
                 return NotFound(new { message = $"Payment #{id} not found." });
-            return Ok(PaymentDto(payment));
+            return Ok(PaymentDto(payment, await BranchNamesAsync()));
         }
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Admin,Staff,Cashier")]
         [HttpPost]
         public async Task<IActionResult> RecordPayment([FromBody] RecordPaymentRequest request)
         {
+            var scope = await _branchScope.GetAsync(User);
+            var student = await _db.Students.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == request.StudentId);
+            if (student != null && !scope.CanAccess(student.BranchId))
+                return NotFound(new { message = $"Student #{request.StudentId} not found." });
+            var enrollmentBranchId = await _db.Enrollments.AsNoTracking()
+                .Where(e => e.Id == request.EnrollmentId)
+                .Select(e => e.BranchId)
+                .FirstOrDefaultAsync();
+            if (enrollmentBranchId.HasValue && !scope.CanAccess(enrollmentBranchId))
+                return NotFound(new { message = $"Enrollment #{request.EnrollmentId} not found." });
+
             try
             {
                 // RecordedBy always comes from the signed-in user (JWT);
@@ -113,7 +232,8 @@ namespace TanaadCollege.Api.Controllers
                     request.PaymentMethod,
                     CurrentUserName(),
                     request.Notes,
-                    request.IdempotencyKey);
+                    request.IdempotencyKey,
+                    request.FeeMonth);
 
                 return CreatedAtAction(nameof(GetPayment), new { id = receipt.PaymentId }, new
                 {
@@ -158,7 +278,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(new
             {
                 message = $"Payment {payment.ReceiptNumber} voided. It no longer counts toward balances or revenue.",
-                payment = PaymentDto(payment),
+                payment = PaymentDto(payment, await BranchNamesAsync()),
                 receipt
             });
         }
@@ -167,7 +287,8 @@ namespace TanaadCollege.Api.Controllers
         public async Task<IActionResult> GetReceipt(string receiptNumber)
         {
             var receipt = await _ledgerService.GetReceiptByNumberAsync(receiptNumber);
-            if (receipt == null)
+            var scope = await _branchScope.GetAsync(User);
+            if (receipt == null || !scope.CanAccess(receipt.BranchId))
                 return NotFound(new { message = $"Receipt '{receiptNumber}' not found." });
             return Ok(receipt);
         }
@@ -175,6 +296,14 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("enrollment/{enrollmentId:int}/balance")]
         public async Task<IActionResult> GetEnrollmentBalance(int enrollmentId)
         {
+            var scope = await _branchScope.GetAsync(User);
+            var enrollment = await _db.Enrollments.AsNoTracking()
+                .Include(e => e.Student)
+                .FirstOrDefaultAsync(e => e.Id == enrollmentId);
+            if (enrollment != null &&
+                !scope.CanAccess(enrollment.BranchId ?? enrollment.Student?.BranchId))
+                return NotFound(new { message = $"Enrollment #{enrollmentId} not found." });
+
             try
             {
                 var balance = await _ledgerService.GetEnrollmentBalanceAsync(enrollmentId);
@@ -193,6 +322,12 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("student/{studentId:int}/history")]
         public async Task<IActionResult> GetStudentHistory(int studentId)
         {
+            var scope = await _branchScope.GetAsync(User);
+            var student = await _db.Students.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == studentId);
+            if (student != null && !scope.CanAccess(student.BranchId))
+                return NotFound(new { message = $"Student #{studentId} not found." });
+
             try
             {
                 var history = await _ledgerService.GetStudentPaymentHistoryAsync(studentId);
@@ -219,13 +354,20 @@ namespace TanaadCollege.Api.Controllers
                 .FirstOrDefaultAsync(p => p.Id == id);
         }
 
-        private static object PaymentDto(Payment p) => new
+        private static object PaymentDto(Payment p, IReadOnlyDictionary<int, string>? branchNames = null) => new
         {
             p.Id,
             p.ReceiptNumber,
             p.StudentId,
             StudentCode = p.Student?.StudentId ?? string.Empty,
             StudentName = p.Student?.FullName ?? string.Empty,
+            StudentPhone = p.Student?.Phone ?? string.Empty,
+            BranchId = EffectiveBranchId(p),
+            BranchName = EffectiveBranchId(p).HasValue && branchNames != null &&
+                         branchNames.TryGetValue(EffectiveBranchId(p)!.Value, out var branchName)
+                ? branchName
+                : null,
+            FeeMonth = p.FeeMonth ?? string.Empty,
             p.EnrollmentId,
             CourseId = p.Enrollment?.CourseId ?? 0,
             CourseName = p.Enrollment?.Course?.Name ?? string.Empty,

@@ -44,10 +44,10 @@ function badge(text, tone) {
 }
 function statusBadge(status) {
   const s = String(status || '');
-  if (['Active', 'Available', 'Paid', 'Open'].includes(s)) return badge(s, 'green');
-  if (['Partial', 'Suspended', 'Maintenance'].includes(s)) return badge(s, 'amber');
-  if (['Dropped', 'Inactive', 'Unpaid', 'Unavailable', 'Voided', 'Revoked', 'Failed'].includes(s)) return badge(s, 'red');
-  if (['Completed', 'Passed'].includes(s)) return badge(s, 'blue');
+  if (['Active', 'Available', 'Paid', 'Open', 'Present'].includes(s)) return badge(s, 'green');
+  if (['Partial', 'Suspended', 'Maintenance', 'Late'].includes(s)) return badge(s, 'amber');
+  if (['Dropped', 'Inactive', 'Unpaid', 'Unavailable', 'Voided', 'Revoked', 'Failed', 'Missing', 'Absent', 'Overdue'].includes(s)) return badge(s, 'red');
+  if (['Completed', 'Passed', 'Excused'].includes(s)) return badge(s, 'blue');
   return badge(s || '—', 'slate');
 }
 function emptyState(icon, title, hint, actionHtml = '') {
@@ -67,6 +67,37 @@ function clearSession() { localStorage.removeItem(AUTH_KEY); }
 function getToken() { return getSession()?.token || null; }
 function currentUser() { return getSession() || {}; }
 function isAdmin() { return currentUser().role === 'Admin'; }
+function isSuperAdmin() {
+  const u = currentUser();
+  return u.isSuperAdmin === true || (u.isSuperAdmin === undefined && u.role === 'Admin');
+}
+function roleLabel(role) { return role === 'Admin' ? 'Admin (Super Admin)' : (role || '—'); }
+function branchNameById(id) {
+  return (state.branches || []).find(b => b.id === num(id))?.name || '';
+}
+function branchOptions(sharedLabel) {
+  const opts = [];
+  if (sharedLabel !== null) opts.push({ value: '', label: sharedLabel || 'Shared / all branches' });
+  (state.branches || []).filter(b => b.isActive !== false)
+    .forEach(b => opts.push({ value: b.id, label: b.name }));
+  return opts;
+}
+function branchBadge(branchName) {
+  return branchName ? badge(branchName, 'blue') : '';
+}
+function formatFeeMonth(value) {
+  if (!value) return '—';
+  const m = String(value).match(/^(\d{4})-(\d{2})/);
+  if (!m) return String(value);
+  const d = new Date(num(m[1]), num(m[2]) - 1, 1);
+  return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+}
+function missingChips(missingMonths) {
+  const list = missingMonths || [];
+  if (!list.length) return '<span class="text-xs text-slate-400">None</span>';
+  return `<span class="flex flex-wrap gap-1">${list.map(m =>
+    `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">${esc(m.monthLabel || formatFeeMonth(m.month))} ${money(m.balance)}</span>`).join('')}</span>`;
+}
 
 async function api(url, options = {}) {
   const headers = { ...(options.headers || {}) };
@@ -164,8 +195,11 @@ async function handleLogin(event) {
   try {
     const data = await apiJson('/api/auth/login', 'POST', { username, password });
     saveSession({
-      token: data.token, userId: data.userId, username: data.username,
-      fullName: data.fullName, role: data.role
+      token: data.token, userId: data.userId ?? data.user?.id, username: data.username ?? data.user?.username,
+      fullName: data.fullName ?? data.user?.fullName, role: data.role ?? data.user?.role,
+      branchId: data.branchId ?? data.user?.branchId ?? null,
+      branchName: data.branchName ?? data.user?.branchName ?? null,
+      isSuperAdmin: data.isSuperAdmin ?? data.user?.isSuperAdmin
     });
     document.getElementById('login-overlay')?.remove();
     await initApp();
@@ -192,12 +226,17 @@ const state = {
   dashboard: null, students: [], courses: [], categories: [], intakes: [],
   branches: [], rooms: [], instructors: [], sections: [], slots: [], timetable: null,
   payments: [], exams: [], certificates: [], enrollments: [], users: [],
-  gradeScales: [], feeStructures: [], reports: null, loadErrors: []
+  gradeScales: [], feeStructures: [], reports: null, loadErrors: [],
+  monthlyLedgers: [], attendanceSections: [], attendanceGrid: null
 };
 const ui = {
   studentSearch: '', studentStatus: '', enrollmentSearch: '', enrollmentStatus: '',
   paymentSearch: '', paymentMethod: '', examSearch: '', certificateSearch: '',
-  intakeYear: '', timetableDay: '', courseSearch: '', reportTab: 'revenue-course'
+  intakeYear: '', timetableDay: '', courseSearch: '', reportTab: 'revenue-course',
+  monthlySearch: '', monthlyCourse: '', monthlyIntake: '', monthlyMonth: '', monthlyMissingOnly: false,
+  paymentCourse: '', paymentIntake: '', paymentMonth: '',
+  attendanceDate: '', attendanceSectionId: '',
+  enrollmentChecked: {}, bulkTargetIntake: '', bulkTargetSection: '', visibleEnrollmentIds: []
 };
 function resetState() {
   for (const key of Object.keys(state)) {
@@ -210,7 +249,7 @@ let appInitialized = false;
 async function initApp() {
   const user = currentUser();
   document.getElementById('sidebar-user-name').textContent = user.fullName || user.username || 'User';
-  document.getElementById('sidebar-user-role').textContent = user.role || '';
+  document.getElementById('sidebar-user-role').textContent = roleLabel(user.role) + (user.branchName ? ' · ' + user.branchName : '');
   document.getElementById('nav-users').style.display = isAdmin() ? '' : 'none';
   if (localStorage.getItem('tanaad_sidebar_collapsed') === '1' && window.innerWidth >= 768) {
     document.getElementById('sidebar').classList.add('sidebar-collapsed');
@@ -298,6 +337,7 @@ const VIEWS = {
   enrollments: ['Enrollments', 'Course enrollments, fees and section assignment'],
   classes: ['Class Sections', 'Sections, rooms, instructors and schedules'],
   timetable: ['Timetable', 'Weekly class timetable with parallel classes'],
+  attendance: ['Attendance', 'Daily attendance for Diploma in ICT sections'],
   courses: ['Courses & Curricula', 'Programs, categories and curriculum modules'],
   intakes: ['Intakes / Cohorts', 'Monthly intake batches and registration'],
   payments: ['Payments Ledger', 'Fee payments, receipts and balances'],
@@ -333,7 +373,7 @@ function renderCurrentView() {
   toggleMobileSidebar(false);
   const renderers = {
     dashboard: renderDashboard, students: renderStudents, enrollments: renderEnrollments,
-    classes: renderClasses, timetable: renderTimetable, courses: renderCourses,
+    classes: renderClasses, timetable: renderTimetable, attendance: renderAttendance, courses: renderCourses,
     intakes: renderIntakes, payments: renderPayments, exams: renderExams,
     certificates: renderCertificates, branches: renderBranches, rooms: renderRooms, reports: renderReports,
     users: renderUsers, settings: renderSettings
@@ -346,6 +386,8 @@ function renderCurrentView() {
     </div>` : '';
   main.innerHTML = errorBanner + renderers[view]();
   if (view === 'settings') bindSettings();
+  if (view === 'attendance') loadAttendance();
+  if (view === 'payments') loadMonthlyLedgers();
   refreshIcons();
   main.scrollTop = 0;
 }
@@ -572,28 +614,31 @@ function renderStudents() {
   const term = ui.studentSearch.toLowerCase();
   const rows = state.students.filter(s =>
     (!ui.studentStatus || s.status === ui.studentStatus) &&
-    (!term || [s.fullName, s.studentId, s.phone].join(' ').toLowerCase().includes(term)));
+    (!term || [s.fullName, s.studentId, s.phone, s.branchName].join(' ').toLowerCase().includes(term)));
   return pageHeader('Students', `${rows.length} of ${state.students.length} students`,
       btn('Register Student', 'openStudentForm()', 'green', 'fa-user-plus')) + `
     <div class="flex flex-wrap gap-3 mb-4">
       ${searchBox(ui.studentSearch, "ui.studentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search name, ID or phone…')}
       <select onchange="ui.studentStatus=this.value;renderCurrentView()" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
         ${['', 'Active', 'Inactive', 'Suspended', 'Completed'].map(s =>
-          `<option value="${s}" ${ui.studentStatus === s ? 'selected' : ''}>${s || 'All statuses'}</option>`).join('')}
+          `<option value="${s}" ${ui.studentStatus === s ? 'selected' : ''}>${s || 'All student statuses'}</option>`).join('')}
       </select>
     </div>
-    ${rows.length ? tableWrap(['Student', 'Contact', 'Latest Course', 'Fees', 'Balance', 'Status', 'Actions'],
+    ${rows.length ? tableWrap(['Student', 'Contact', 'Branch', 'Latest Course', 'Fees', 'Balance', 'Student Status', 'Payment Status', 'Actions'],
       rows.map(s => `<tr class="hover:bg-slate-50">
         <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(s.fullName)}</span>
           <span class="block text-xs text-slate-400 font-mono">${esc(s.studentId)} · ${esc(s.gender || '')}</span></td>
         <td class="px-4 py-3">${esc(s.phone || '—')}</td>
+        <td class="px-4 py-3">${esc(s.branchName || branchNameById(s.branchId) || '—')}${s.originalBranchName && s.originalBranchName !== s.branchName ? `<span class="block text-xs text-slate-400">from ${esc(s.originalBranchName)}</span>` : ''}</td>
         <td class="px-4 py-3">${esc(s.latestCourse || '—')}<span class="block text-xs text-slate-400">${esc(s.latestIntake || '')}</span></td>
         <td class="px-4 py-3">${money(s.totalFeesPaid)} <span class="text-slate-400">/ ${money(s.totalFeesExpected)}</span></td>
         <td class="px-4 py-3 font-bold ${num(s.remainingBalance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(s.remainingBalance)}</td>
         <td class="px-4 py-3">${statusBadge(s.status)}</td>
-        <td class="px-4 py-3"><div class="flex gap-1.5 justify-end">
+        <td class="px-4 py-3">${statusBadge(s.paymentStatus || '—')}</td>
+        <td class="px-4 py-3"><div class="flex flex-wrap gap-1.5 justify-end">
           ${btn('View', `viewStudent(${s.id})`)}
           ${btn('Edit', `openStudentForm(${s.id})`)}
+          ${btn('Transfer', `openTransferBranch(${s.id})`, 'amber')}
           ${isAdmin() ? btn('Delete', `deleteStudent(${s.id})`, 'red') : ''}
         </div></td></tr>`).join(''))
     : emptyState('fa-graduation-cap', 'No students found', 'Register the first student or clear the search.',
@@ -601,9 +646,11 @@ function renderStudents() {
 }
 function renderCurrentViewKeepFocus(input) {
   const pos = input.selectionStart;
+  const placeholder = input.placeholder;
   renderCurrentView();
-  const next = document.querySelector('#main-view input');
-  if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+  const inputs = [...document.querySelectorAll('#main-view input')];
+  const next = inputs.find(i => i.placeholder === placeholder) || inputs[0];
+  if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch { /* non-text input */ } }
 }
 
 
@@ -639,6 +686,9 @@ function refreshFirstPayment(form) {
 }
 function openStudentForm(studentId = null) {
   const s = studentId ? state.students.find(x => x.id === studentId) : null;
+  const user = currentUser();
+  const branchLocked = !!(user.branchId && !isSuperAdmin());
+  const branchValue = s?.branchId ?? (branchLocked ? user.branchId : '');
   const courseId = state.courses.find(c => c.isActive)?.id || '';
   const sortedIntakes = [...state.intakes].sort((a, b) =>
     (b.registrationOpen ? 1 : 0) - (a.registrationOpen ? 1 : 0));
@@ -649,6 +699,10 @@ function openStudentForm(studentId = null) {
       ${field('Student ID (optional)', textInput('studentId', s?.studentId || '', 'maxlength="30" placeholder="Auto-generated if blank"'))}
       ${field('Gender', selectInput('gender', ['Male', 'Female'], s?.gender || 'Male'))}
       ${field('Phone', textInput('phone', s?.phone || '', 'maxlength="30" inputmode="tel"'))}
+      ${field('Branch *', selectInput('branchId',
+        [{ value: '', label: 'Select branch…' }, ...branchOptions(null)], branchValue,
+        (s || branchLocked) ? 'required disabled' : 'required'),
+        s ? 'Use Transfer Branch on the student profile to move branches.' : (branchLocked ? 'Your branch.' : ''))}
       ${s ? '' : `
       ${field('Course *', selectInput('courseId',
         [{ value: '', label: 'Select course…' },
@@ -665,10 +719,13 @@ function openStudentForm(studentId = null) {
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Register & Enroll')}</div>
     </form>`));
   document.getElementById('student-form').addEventListener('submit', event => submitForm(event, async fd => {
+    const branchId = fd.get('branchId') ? num(fd.get('branchId'))
+      : (s?.branchId ?? (currentUser().branchId ? num(currentUser().branchId) : null));
+    if (!branchId) throw new Error('Branch is required.');
     const body = {
       fullName: fd.get('fullName').trim(), studentId: fd.get('studentId').trim() || null,
       gender: fd.get('gender'), status: s?.status || 'Active', phone: fd.get('phone').trim(),
-      city: 'Hargeisa', photoUrl: s?.photoUrl || ''
+      city: 'Hargeisa', photoUrl: s?.photoUrl || '', branchId
     };
     if (s) {
       await apiJson(`/api/students/${s.id}`, 'PUT', body);
@@ -745,26 +802,32 @@ async function viewStudent(studentId) {
   const s = profile.student || {};
   const fin = profile.financialSummary || {};
   const enrollments = profile.enrollments || [];
-  const payments = enrollments.flatMap(e => (e.payments || []).map(p => ({ ...p, courseName: e.courseName })));
+  const payments = enrollments.flatMap(e => (e.payments || []).map(p => ({ ...p, courseName: p.courseName || e.courseName })));
   const exams = profile.examResults || [];
   const certificates = profile.certificates || [];
   openModal(modalShell(`${s.fullName || 'Student'} · ${s.studentId || ''}`, `
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
       ${[['Expected', money(fin.totalExpected)], ['Paid', money(fin.totalPaid)],
-         ['Balance', money(fin.remainingBalance)], ['Status', fin.status || '—']]
+         ['Balance', money(fin.remainingBalance)], ['Payment status', fin.status || s.paymentStatus || '—']]
         .map(([label, value]) => `<div class="bg-slate-50 rounded-2xl p-4">
           <p class="text-[11px] font-bold text-slate-500 uppercase">${label}</p>
           <p class="text-lg font-black text-slate-900">${esc(value)}</p></div>`).join('')}
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm mb-6">
+      <p><span class="font-bold text-slate-500">Student status:</span> ${statusBadge(s.status)}</p>
+      <p><span class="font-bold text-slate-500">Payment status:</span> ${statusBadge(fin.status || s.paymentStatus || '—')}</p>
       ${[['Gender', s.gender], ['Phone', s.phone], ['City', s.city],
-         ['Registered', fmtDate(s.registrationDate)], ['Status', s.status]]
+         ['Registered', fmtDate(s.registrationDate)],
+         ['Current branch', s.branchName || branchNameById(s.branchId)],
+         ...(s.originalBranchName && s.originalBranchName !== s.branchName
+           ? [['Original branch', s.originalBranchName]] : [])]
         .map(([label, value]) => `<p><span class="font-bold text-slate-500">${label}:</span> ${esc(value || '—')}</p>`).join('')}
     </div>
     <div class="flex flex-wrap gap-2 mb-6">
       ${btn('Enroll in Course', `openEnrollmentForm({studentId:${s.id}})`, 'green', 'fa-user-check')}
       ${btn('Record Payment', `openPaymentForm({studentId:${s.id}})`, 'dark', 'fa-dollar-sign')}
       ${btn('Edit Student', `openStudentForm(${s.id})`)}
+      ${btn('Transfer Branch', `openTransferBranch(${s.id})`, 'amber', 'fa-arrow-right-arrow-left')}
     </div>
     <h4 class="font-black text-slate-900 mb-3">Enrollments</h4>
     ${enrollments.length ? tableWrap(['Course', 'Intake', 'Section', 'Fees', 'Balance', 'Status'],
@@ -777,19 +840,42 @@ async function viewStudent(studentId) {
         <td class="px-4 py-3 font-bold">${money(e.remainingBalance)}</td>
         <td class="px-4 py-3">${statusBadge(e.status)} ${statusBadge(e.paymentStatus)}</td></tr>`).join(''))
       : '<p class="text-sm text-slate-500 mb-4">No enrollments yet.</p>'}
+    ${enrollments.map(e => {
+      const ledger = e.monthlyLedger || {};
+      const months = ledger.months || [];
+      if (!months.length && !(ledger.missingMonths || []).length) return '';
+      return `<div class="mt-4">
+        <p class="text-sm font-bold text-slate-700 mb-2">${esc(e.courseName)}${e.intakeName ? ' · ' + esc(e.intakeName) : ''} — monthly fees
+          ${ledger.currentMonthOutstanding !== undefined && ledger.currentMonthOutstanding !== null
+            ? `<span class="font-normal text-slate-500">· current month outstanding <strong class="text-rose-600">${money(ledger.currentMonthOutstanding)}</strong></span>` : ''}</p>
+        ${(ledger.missingMonths || []).length ? `<div class="mb-2 flex flex-wrap items-center gap-2"><span class="text-xs font-bold text-rose-700">Missing:</span>${missingChips(ledger.missingMonths)}</div>` : ''}
+        ${months.length ? tableWrap(['Month', 'Expected', 'Paid', 'Balance', 'Status'],
+          months.map(m => {
+            const missing = /missing|unpaid|overdue/i.test(String(m.status || '')) || (num(m.balance) > 0 && !m.isCurrentMonth && /partial/i.test(String(m.status || '')));
+            return `<tr class="${missing ? 'bg-rose-50' : (m.isCurrentMonth ? 'bg-amber-50' : '')}">
+              <td class="px-4 py-2.5 font-bold">${esc(m.monthLabel || formatFeeMonth(m.month) || m.label || '—')}${m.label && m.monthLabel && m.label !== m.monthLabel ? `<span class="block text-xs text-slate-400 font-normal">${esc(m.label)}</span>` : ''}${m.isCurrentMonth ? ' ' + badge('Current', 'amber') : ''}</td>
+              <td class="px-4 py-2.5">${money(m.expected)}</td>
+              <td class="px-4 py-2.5">${money(m.paid)}</td>
+              <td class="px-4 py-2.5 font-bold ${num(m.balance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(m.balance)}</td>
+              <td class="px-4 py-2.5">${statusBadge(m.status || (num(m.balance) > 0 ? 'Unpaid' : 'Paid'))}</td></tr>`;
+          }).join('')) : ''}
+      </div>`;
+    }).join('')}
     <h4 class="font-black text-slate-900 mt-6 mb-3">Payments</h4>
-    ${payments.length ? tableWrap(['Receipt', 'Course', 'Date', 'Method', 'Amount', ''],
+    ${payments.length ? tableWrap(['Receipt', 'Course', 'Fee Month', 'Date', 'Method', 'Amount', ''],
       payments.map(p => `<tr class="${p.isVoided ? 'opacity-50 line-through' : ''}">
         <td class="px-4 py-3 font-mono text-xs">${esc(p.receiptNumber)}</td>
         <td class="px-4 py-3">${esc(p.courseName)}</td>
+        <td class="px-4 py-3">${esc(formatFeeMonth(p.feeMonth))}</td>
         <td class="px-4 py-3">${fmtDate(p.paymentDate)}</td>
         <td class="px-4 py-3">${esc(p.paymentMethod)}${p.isVoided ? ' ' + statusBadge('Voided') : ''}</td>
         <td class="px-4 py-3 font-bold">${money(p.amount)}</td>
         <td class="px-4 py-3 text-right">${btn('Receipt', `showReceiptModal('${esc(p.receiptNumber)}')`)}</td></tr>`).join(''))
       : '<p class="text-sm text-slate-500 mb-4">No payments yet.</p>'}
     <h4 class="font-black text-slate-900 mt-6 mb-3">Exam Results</h4>
-    ${exams.length ? tableWrap(['Exam', 'Module', 'Marks', 'Percentage', 'Grade', 'Result'],
+    ${exams.length ? tableWrap(['Exam', 'Course', 'Module', 'Marks', 'Percentage', 'Grade', 'Result'],
       exams.map(r => `<tr><td class="px-4 py-3 font-bold">${esc(r.examTitle)}</td>
+        <td class="px-4 py-3">${esc(r.courseName || '—')}</td>
         <td class="px-4 py-3">${esc(r.moduleName || '—')}</td>
         <td class="px-4 py-3">${num(r.marksObtained)} / ${num(r.maxMarks)}</td>
         <td class="px-4 py-3">${num(r.percentage).toFixed(2)}%</td>
@@ -806,12 +892,97 @@ async function viewStudent(studentId) {
   `), true);
 }
 
+function openTransferBranch(studentId) {
+  const s = state.students.find(x => x.id === studentId) || {};
+  const targets = branchOptions(null).filter(o => num(o.value) !== num(s.branchId));
+  openModal(modalShell('Transfer Branch', `
+    <form id="transfer-form" class="space-y-4">
+      <p class="text-sm text-slate-600">Move <strong>${esc(s.fullName || 'this student')}</strong>${s.branchName ? ` from <strong>${esc(s.branchName)}</strong>` : ''} to another branch.
+      Enrollment, payment history, balances and unpaid months are preserved.</p>
+      ${field('Target branch *', selectInput('toBranchId',
+        [{ value: '', label: 'Select branch…' }, ...targets], '', 'required'))}
+      ${field('Notes', `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000"></textarea>`)}
+      <div class="flex gap-3 justify-end">${formButtons('Transfer Student')}</div>
+    </form>`));
+  document.getElementById('transfer-form').addEventListener('submit', event => submitForm(event, async fd => {
+    await apiJson(`/api/students/${studentId}/transfer-branch`, 'POST', {
+      toBranchId: num(fd.get('toBranchId')), notes: fd.get('notes').trim()
+    });
+    closeModal();
+    showToast('Student transferred. History, balances and unpaid months preserved.', 'success');
+    await reload(['students', 'enrollments', 'payments', 'dashboard']);
+    renderCurrentView();
+  }));
+}
+
 // --------------------------------------------------------------- enrollments
+function bulkSectionOptions(targetIntakeId, selected = '') {
+  const options = [{ value: '', label: 'No section (keep / unassigned)' }];
+  (state.sections || [])
+    .filter(sec => sec.status === 'Active' && (!targetIntakeId || sec.intakeId === num(targetIntakeId)))
+    .forEach(sec => options.push({
+      value: sec.id,
+      label: `${sec.sectionName} · ${sec.courseName} · ${sec.intakeName}`
+    }));
+  return selectInput('bulkTargetSection', options, selected,
+    'onchange="ui.bulkTargetSection=this.value"');
+}
+function toggleEnrollmentCheck(id, checked) {
+  if (checked) ui.enrollmentChecked[id] = true; else delete ui.enrollmentChecked[id];
+  updateBulkCount();
+}
+function updateBulkCount() {
+  const el = document.getElementById('bulk-count');
+  if (el) el.textContent = `${Object.keys(ui.enrollmentChecked).length} selected`;
+}
+function selectAllEnrollments(checked) {
+  (ui.visibleEnrollmentIds || []).forEach(id => {
+    if (checked) ui.enrollmentChecked[id] = true; else delete ui.enrollmentChecked[id];
+  });
+  document.querySelectorAll('.enrollment-check').forEach(cb => { cb.checked = checked; });
+  updateBulkCount();
+}
+function refreshBulkSections(select) {
+  ui.bulkTargetIntake = select.value;
+  ui.bulkTargetSection = '';
+  const wrap = document.getElementById('bulk-section-wrap');
+  if (wrap) wrap.innerHTML = bulkSectionOptions(ui.bulkTargetIntake);
+}
+async function bulkMoveEnrollments() {
+  const enrollmentIds = Object.keys(ui.enrollmentChecked).map(num).filter(Boolean);
+  if (!enrollmentIds.length) { showToast('Select at least one student to move.', 'error'); return; }
+  if (!ui.bulkTargetIntake) { showToast('Select the target batch first.', 'error'); return; }
+  try {
+    const result = await apiJson('/api/enrollments/bulk-move-batch', 'POST', {
+      enrollmentIds,
+      targetIntakeId: num(ui.bulkTargetIntake),
+      targetSectionId: ui.bulkTargetSection ? num(ui.bulkTargetSection) : null
+    });
+    const moved = result?.moved || [];
+    ui.enrollmentChecked = {};
+    await reload(['enrollments', 'payments', 'students', 'sections', 'dashboard']);
+    renderCurrentView();
+    showToast(result?.message || `${moved.length || enrollmentIds.length} student(s) moved. Payment history preserved.`, 'success');
+    openModal(modalShell('Batch Move Complete', `
+      <p class="text-sm text-slate-600 mb-4">${esc(result?.message || 'Students moved. Payment history, balances and unpaid months preserved.')}
+      Current-month outstanding for the cashier:</p>
+      ${moved.length ? tableWrap(['Student', 'Course / Batch', 'Current Month Outstanding', 'Missing Months'],
+        moved.map(m => `<tr>
+          <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(m.studentName || '—')}</span>
+            <span class="block text-xs text-slate-400 font-mono">${esc(m.studentCode || '')}${m.studentPhone ? ' · ' + esc(m.studentPhone) : ''}</span></td>
+          <td class="px-4 py-3">${esc(m.courseName || '—')}<span class="block text-xs text-slate-400">${esc(m.intakeName || '')}</span></td>
+          <td class="px-4 py-3 font-black ${num(m.currentMonthOutstanding) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(m.currentMonthOutstanding)}</td>
+          <td class="px-4 py-3">${missingChips(m.missingMonths)}</td></tr>`).join(''))
+      : '<p class="text-sm text-slate-500">Move completed.</p>'}`,
+      btn('Close', 'closeModal()', 'green')), true);
+  } catch (err) { showToast(err.message, 'error'); }
+}
 function renderEnrollments() {
   const term = ui.enrollmentSearch.toLowerCase();
   const rows = state.enrollments.filter(e =>
     (!ui.enrollmentStatus || e.status === ui.enrollmentStatus) &&
-    (!term || [e.studentName, e.studentCode, e.courseName, e.intakeName].join(' ').toLowerCase().includes(term)));
+    (!term || [e.studentName, e.studentCode, e.courseName, e.intakeName, e.branchName].join(' ').toLowerCase().includes(term)));
+  ui.visibleEnrollmentIds = rows.map(e => e.id);
   return pageHeader('Enrollments', `${rows.length} of ${state.enrollments.length} enrollments`,
       btn('New Enrollment', 'openEnrollmentForm()', 'green', 'fa-user-check')) + `
     <div class="flex flex-wrap gap-3 mb-4">
@@ -821,8 +992,27 @@ function renderEnrollments() {
           `<option value="${s}" ${ui.enrollmentStatus === s ? 'selected' : ''}>${s || 'All statuses'}</option>`).join('')}
       </select>
     </div>
-    ${rows.length ? tableWrap(['Student', 'Course / Intake', 'Section', 'Fees', 'Balance', 'Status', 'Actions'],
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 mb-4">
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="flex items-center gap-2 text-sm font-bold text-slate-700 pb-2.5">
+          <input type="checkbox" onchange="selectAllEnrollments(this.checked)" class="w-4 h-4 accent-emerald-600">
+          Select all <span id="bulk-count" class="text-slate-400 font-semibold">${Object.keys(ui.enrollmentChecked).length} selected</span>
+        </label>
+        <div class="flex-1 min-w-[180px]">${field('Move to batch', selectInput('bulkTargetIntake',
+          [{ value: '', label: 'Select target batch…' }, ...state.intakes.map(i => ({ value: i.id, label: i.name }))],
+          ui.bulkTargetIntake, 'onchange="refreshBulkSections(this)"'))}</div>
+        <div class="flex-1 min-w-[180px]">${field('Target section (optional)',
+          `<span id="bulk-section-wrap">${bulkSectionOptions(ui.bulkTargetIntake, ui.bulkTargetSection)}</span>`)}</div>
+        <button type="button" onclick="bulkMoveEnrollments()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow">
+          <i class="fa-solid fa-arrow-right-arrow-left"></i> Move selected</button>
+      </div>
+      <p class="text-xs text-slate-400 mt-2">Payment history, outstanding balances and unpaid months move with each student.</p>
+    </div>
+    ${rows.length ? tableWrap(['Select', 'Student', 'Course / Intake', 'Section', 'Fees', 'Balance', 'Status', 'Actions'],
       rows.map(e => `<tr class="hover:bg-slate-50">
+        <td class="px-4 py-3"><input type="checkbox" class="enrollment-check w-4 h-4 accent-emerald-600"
+          ${ui.enrollmentChecked[e.id] ? 'checked' : ''} onchange="toggleEnrollmentCheck(${e.id}, this.checked)"
+          aria-label="Select ${esc(e.studentName)}"></td>
         <td class="px-4 py-3"><button class="font-bold text-slate-900 hover:underline" onclick="viewStudent(${e.studentId})">${esc(e.studentName)}</button>
           <span class="block text-xs text-slate-400 font-mono">${esc(e.studentCode)}</span></td>
         <td class="px-4 py-3">${esc(e.courseName)}<span class="block text-xs text-slate-400">${esc(e.intakeName)} · ${esc(e.scheduleType)}</span></td>
@@ -957,7 +1147,8 @@ function renderClasses() {
         <div class="flex items-start justify-between gap-3">
           <div><h4 class="font-black text-slate-900">${esc(s.sectionName)}</h4>
           <p class="text-sm text-slate-500">${esc(s.courseName)}${s.moduleName ? ' · ' + esc(s.moduleName) : ''}</p>
-          <p class="text-xs text-slate-400">${esc(s.intakeName)} · ${esc(s.roomName || 'No room')} · ${esc(s.instructorName || 'No instructor')}</p></div>
+          <p class="text-xs text-slate-400">${esc(s.intakeName)} · ${esc(s.roomName || 'No room')} · ${esc(s.instructorName || 'No instructor')}</p>
+          ${s.branchName ? `<p class="mt-1.5">${branchBadge(s.branchName)}</p>` : ''}</div>
           ${statusBadge(s.status)}
         </div>
         <div class="mt-4">
@@ -1004,15 +1195,18 @@ function openSectionForm(sectionId = null) {
       ${field('Instructor', selectInput('instructorId',
         [{ value: '', label: 'No default instructor' }, ...state.instructors.filter(i => i.status === 'Active' || i.id === s?.instructorId)
           .map(i => ({ value: i.id, label: i.name }))], s?.instructorId || ''))}
+      ${field('Status *', selectInput('status', ['Active', 'Inactive', 'Completed', 'Cancelled'], s?.status || 'Active', 'required'))}
+      ${field('Branch', selectInput('branchId', branchOptions('Shared / all branches'), s?.branchId ?? ''))}
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Create Section')}</div>
     </form>`));
   document.getElementById('section-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
-      sectionName: fd.get('sectionName').trim(), status: fd.get('status'),
+      sectionName: fd.get('sectionName').trim(), status: fd.get('status') || 'Active',
       courseId: num(fd.get('courseId')), moduleId: fd.get('moduleId') ? num(fd.get('moduleId')) : null,
       intakeId: num(fd.get('intakeId')), maxCapacity: num(fd.get('maxCapacity')),
       roomId: fd.get('roomId') ? num(fd.get('roomId')) : null,
-      instructorId: fd.get('instructorId') ? num(fd.get('instructorId')) : null
+      instructorId: fd.get('instructorId') ? num(fd.get('instructorId')) : null,
+      branchId: fd.get('branchId') ? num(fd.get('branchId')) : null
     };
     if (s) await apiJson(`/api/classsections/${s.id}`, 'PUT', body);
     else await apiJson('/api/classsections', 'POST', body);
@@ -1131,6 +1325,148 @@ function renderTimetable() {
     : emptyState('fa-calendar-clock', `No classes on ${selected}`, 'Add a schedule from Class Sections to fill this day.')}`;
 }
 
+
+// ---------------------------------------------------------------- attendance
+let attendanceSeq = 0;
+function renderAttendance() {
+  if (!ui.attendanceDate) ui.attendanceDate = todayInput();
+  return pageHeader('Attendance', 'Diploma in ICT sections only — mark the whole class, then save') + `
+    <div class="flex flex-wrap items-end gap-3 mb-5">
+      <div>${field('Date', `<input type="date" value="${esc(ui.attendanceDate)}"
+        onchange="ui.attendanceDate=this.value;ui.attendanceSectionId='';loadAttendance()" class="${inputCls}">`)}</div>
+      <div class="flex-1 min-w-[220px]">${field('Class section',
+        `<span id="attendance-section-select"><select class="${inputCls}" disabled><option>Loading sections…</option></select></span>`)}</div>
+    </div>
+    <div id="attendance-sections" class="mb-5"><p class="text-sm text-slate-500">Loading Diploma in ICT sections…</p></div>
+    <div id="attendance-grid"></div>`;
+}
+async function loadAttendance() {
+  const seq = ++attendanceSeq;
+  const date = ui.attendanceDate || todayInput();
+  let sections;
+  try {
+    const data = await api(`/api/attendance/sections?date=${encodeURIComponent(date)}`);
+    sections = Array.isArray(data) ? data : (data?.sections || data?.items || []);
+  } catch (err) {
+    if (seq !== attendanceSeq || currentView() !== 'attendance') return;
+    const box = document.getElementById('attendance-sections');
+    if (box) box.innerHTML = `<p class="text-sm text-rose-700 font-semibold">Attendance sections could not be loaded: ${esc(err.message)}</p>`;
+    return;
+  }
+  if (seq !== attendanceSeq || currentView() !== 'attendance') return;
+  state.attendanceSections = sections;
+  if (!sections.some(sec => String(sec.sectionId) === String(ui.attendanceSectionId))) {
+    ui.attendanceSectionId = sections[0]?.sectionId ?? '';
+  }
+  const selectWrap = document.getElementById('attendance-section-select');
+  if (selectWrap) {
+    selectWrap.innerHTML = `<select class="${inputCls}" onchange="ui.attendanceSectionId=this.value;loadAttendanceGrid();renderAttendanceSections()">
+      ${sections.length ? sections.map(sec =>
+        `<option value="${esc(sec.sectionId)}" ${String(sec.sectionId) === String(ui.attendanceSectionId) ? 'selected' : ''}>${esc(sec.sectionName)} · ${esc(sec.courseName || '')}${sec.intakeName ? ' · ' + esc(sec.intakeName) : ''}</option>`).join('')
+        : '<option value="">No Diploma in ICT sections</option>'}
+    </select>`;
+  }
+  renderAttendanceSections();
+  await loadAttendanceGrid(seq);
+}
+function renderAttendanceSections() {
+  const box = document.getElementById('attendance-sections');
+  if (!box) return;
+  const sections = state.attendanceSections || [];
+  box.innerHTML = sections.length ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+    ${sections.map(sec => `<button type="button" onclick="ui.attendanceSectionId='${esc(sec.sectionId)}';loadAttendanceGrid();renderAttendanceSections();syncAttendanceSelect()"
+      class="text-left bg-white rounded-2xl border p-4 transition ${String(sec.sectionId) === String(ui.attendanceSectionId) ? 'border-emerald-500 ring-2 ring-emerald-100' : 'border-slate-200 hover:border-emerald-300'}">
+      <p class="font-black text-slate-900">${esc(sec.sectionName)}</p>
+      <p class="text-sm text-slate-500">${esc(sec.courseName || '')}${sec.moduleName ? ' · ' + esc(sec.moduleName) : ''}</p>
+      <p class="text-xs text-slate-400">${esc(sec.intakeName || '')}${sec.branchName ? ' · ' + esc(sec.branchName) : ''}</p>
+      ${(sec.schedules || []).map(sc => `<p class="text-xs text-slate-500 mt-1.5"><strong>${esc(sc.dayOfWeek || '')}</strong> ${esc(sc.timeSlot || '')}${sc.roomName ? ' · ' + esc(sc.roomName) : ''}${sc.instructorName ? ' · ' + esc(sc.instructorName) : ''}</p>`).join('')}
+      <p class="flex flex-wrap gap-1.5 mt-3">
+        ${badge(`${num(sec.studentCount)} students`, 'slate')}
+        ${badge(`${num(sec.presentCount)} present`, 'green')}
+        ${badge(`${num(sec.absentCount)} absent`, 'red')}
+        ${badge(`${num(sec.lateCount)} late`, 'amber')}
+        ${badge(`${num(sec.markedCount)} marked`, 'blue')}
+      </p>
+    </button>`).join('')}</div>`
+    : emptyState('fa-clipboard-check', 'No Diploma in ICT sections', 'Attendance is only for Diploma in ICT. Create an ICT class section to mark attendance.');
+}
+function syncAttendanceSelect() {
+  const select = document.querySelector('#attendance-section-select select');
+  if (select) select.value = String(ui.attendanceSectionId);
+}
+async function loadAttendanceGrid(parentSeq) {
+  const seq = parentSeq ?? ++attendanceSeq;
+  const box = document.getElementById('attendance-grid');
+  if (!box) return;
+  if (!ui.attendanceSectionId) { box.innerHTML = ''; return; }
+  box.innerHTML = '<p class="text-sm text-slate-500">Loading students…</p>';
+  let grid;
+  try {
+    grid = await api(`/api/attendance/grid?sectionId=${encodeURIComponent(ui.attendanceSectionId)}&date=${encodeURIComponent(ui.attendanceDate || todayInput())}`);
+  } catch (err) {
+    if (seq !== attendanceSeq || currentView() !== 'attendance') return;
+    box.innerHTML = `<p class="text-sm text-rose-700 font-semibold">Attendance grid could not be loaded: ${esc(err.message)}</p>`;
+    return;
+  }
+  if (seq !== attendanceSeq || currentView() !== 'attendance') return;
+  state.attendanceGrid = grid;
+  const students = grid?.students || [];
+  const section = grid?.section || {};
+  box.innerHTML = `
+    <section class="bg-white rounded-2xl border border-slate-200 p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h4 class="font-black text-slate-900">${esc(section.sectionName || 'Class')} · ${fmtDate(grid?.date || ui.attendanceDate)}</h4>
+          <p id="attendance-summary" class="text-sm text-slate-500 mt-1"></p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          ${btn('Mark all Present', 'markAllPresent()', 'slate', 'fa-check-double')}
+          ${btn('Save Attendance', 'saveAttendance()', 'green', 'fa-floppy-disk')}
+        </div>
+      </div>
+      ${students.length ? tableWrap(['Student Code', 'Student', 'Status'],
+        students.map(st => `<tr class="hover:bg-slate-50">
+          <td class="px-4 py-2.5 font-mono text-xs font-bold">${esc(st.studentCode || '—')}</td>
+          <td class="px-4 py-2.5 font-bold text-slate-900">${esc(st.studentName || '—')}</td>
+          <td class="px-4 py-2.5"><select class="attendance-status border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white"
+            data-student-id="${esc(st.studentId)}" data-enrollment-id="${esc(st.enrollmentId ?? '')}"
+            onchange="updateAttendanceSummary()">
+            ${['Present', 'Absent', 'Late', 'Excused'].map(status =>
+              `<option ${status === (st.status || 'Present') ? 'selected' : ''}>${status}</option>`).join('')}
+          </select></td></tr>`).join(''))
+      : '<p class="text-sm text-slate-500">No students enrolled in this section.</p>'}
+    </section>`;
+  updateAttendanceSummary();
+}
+function updateAttendanceSummary() {
+  const selects = [...document.querySelectorAll('.attendance-status')];
+  const counts = { Present: 0, Absent: 0, Late: 0, Excused: 0 };
+  selects.forEach(sel => { if (counts[sel.value] !== undefined) counts[sel.value]++; });
+  const el = document.getElementById('attendance-summary');
+  if (el) el.textContent = `${selects.length} students · ${counts.Present} present · ${counts.Absent} absent · ${counts.Late} late · ${counts.Excused} excused`;
+}
+function markAllPresent() {
+  document.querySelectorAll('.attendance-status').forEach(sel => { sel.value = 'Present'; });
+  updateAttendanceSummary();
+}
+async function saveAttendance() {
+  const marks = [...document.querySelectorAll('.attendance-status')].map(sel => ({
+    studentId: num(sel.dataset.studentId),
+    enrollmentId: sel.dataset.enrollmentId ? num(sel.dataset.enrollmentId) : null,
+    status: sel.value
+  }));
+  if (!ui.attendanceSectionId || !marks.length) { showToast('Nothing to save.', 'error'); return; }
+  try {
+    await apiJson('/api/attendance/mark', 'POST', {
+      classSectionId: num(ui.attendanceSectionId),
+      date: ui.attendanceDate || todayInput(),
+      marks
+    });
+    showToast('Attendance saved.', 'success');
+    await loadAttendance();
+  } catch (err) { showToast(err.message, 'error'); }
+}
+
 // ------------------------------------------------------------------- courses
 function renderCourses() {
   const term = ui.courseSearch.toLowerCase();
@@ -1163,19 +1499,17 @@ function renderCourses() {
         </div>
         <p class="text-sm text-slate-500 mt-3">${esc(c.description || '')}</p>
         <div class="flex flex-wrap gap-2 mt-3">
-          ${badge(`${num(c.durationMonths)} months`, 'slate')}${badge(money(c.defaultFee), 'green')}
+          ${badge(money(c.defaultFee), 'green')}
           ${badge(c.defaultScheduleType, 'slate')}${badge(c.hasExams ? 'Exams' : 'No exams', c.hasExams ? 'blue' : 'amber')}
-          ${badge(`${num(c.totalEnrollments)} enrollments`, 'slate')}
+          ${badge(`${num(c.totalEnrollments)} enrollments`, 'slate')}${branchBadge(c.branchName)}
         </div>
         <div class="mt-4 space-y-2">
           ${(c.modules || []).map(m => `<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-xl px-3 py-2 text-sm">
             <span><strong>${num(m.sequenceOrder)}.</strong> ${esc(m.name)}
-              <span class="text-xs text-slate-400">months ${num(m.startMonth)}–${num(m.endMonth)}${m.examRequired ? ' · exam' : ''}</span></span>
-            ${isAdmin() ? `<span class="flex gap-1.5">${btn('Edit', `openModuleForm(${c.id}, ${m.id})`)}${btn('Delete', `deleteModule(${m.id})`, 'red')}</span>` : ''}
+              ${m.examRequired ? badge('exam', 'blue') : ''}</span>
           </div>`).join('') || '<p class="text-sm text-slate-500">No modules yet.</p>'}
         </div>
         ${isAdmin() ? `<div class="flex flex-wrap gap-2 mt-4">
-          ${btn('Add Module', `openModuleForm(${c.id})`, 'dark', 'fa-plus')}
           ${btn('Edit Course', `openCourseForm(${c.id})`)}
           ${btn('Delete', `deleteCourse(${c.id})`, 'red')}
         </div>` : ''}
@@ -1235,6 +1569,7 @@ function openCourseForm(courseId = null) {
         String(c?.certificateRequired ?? true)))}
       ${field('Status', selectInput('isActive', [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }],
         String(c?.isActive ?? true)))}
+      ${field('Branch', selectInput('branchId', branchOptions('Shared / all branches'), c?.branchId ?? ''))}
       <div class="sm:col-span-2">${field('Description',
         `<textarea name="description" rows="3" class="${inputCls}" maxlength="2000">${esc(c?.description || '')}</textarea>`)}</div>
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(c ? 'Save Changes' : 'Add Course')}</div>
@@ -1245,7 +1580,8 @@ function openCourseForm(courseId = null) {
       durationMonths: num(fd.get('durationMonths')), defaultFee: num(fd.get('defaultFee')),
       defaultScheduleType: fd.get('defaultScheduleType'), hasExams: fd.get('hasExams') === 'true',
       certificateRequired: fd.get('certificateRequired') === 'true',
-      isActive: fd.get('isActive') === 'true', description: fd.get('description').trim()
+      isActive: fd.get('isActive') === 'true', description: fd.get('description').trim(),
+      branchId: fd.get('branchId') ? num(fd.get('branchId')) : null
     };
     if (c) await apiJson(`/api/courses/${c.id}`, 'PUT', body);
     else await apiJson('/api/courses', 'POST', body);
@@ -1263,44 +1599,6 @@ async function deleteCourse(courseId) {
   } catch (err) { showToast(err.message, 'error'); }
 }
 
-function openModuleForm(courseId, moduleId = null) {
-  const course = state.courses.find(c => c.id === courseId);
-  const m = moduleId ? (course?.modules || []).find(x => x.id === moduleId) : null;
-  openModal(modalShell(m ? 'Edit Module' : 'Add Module', `
-    <form id="module-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <p class="sm:col-span-2 text-sm text-slate-600">${esc(course?.name || '')}</p>
-      ${field('Module name *', textInput('name', m?.name || '', 'required maxlength="120"'))}
-      ${field('Sequence order *', numberInput('sequenceOrder', m?.sequenceOrder ?? ((course?.modules?.length || 0) + 1), 'required min="1"'))}
-      ${field('Duration (months)', numberInput('durationMonths', m?.durationMonths ?? 1, 'min="1" max="60"'))}
-      ${field('Exam required', selectInput('examRequired',
-        [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }], String(m?.examRequired ?? true)))}
-      ${field('Start month', numberInput('startMonth', m?.startMonth ?? 1, 'min="1" max="60"'))}
-      ${field('End month', numberInput('endMonth', m?.endMonth ?? 1, 'min="1" max="60"'))}
-      <div class="sm:col-span-2">${field('Description',
-        `<textarea name="description" rows="2" class="${inputCls}" maxlength="2000">${esc(m?.description || '')}</textarea>`)}</div>
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(m ? 'Save Changes' : 'Add Module')}</div>
-    </form>`));
-  document.getElementById('module-form').addEventListener('submit', event => submitForm(event, async fd => {
-    const body = {
-      name: fd.get('name').trim(), sequenceOrder: num(fd.get('sequenceOrder')),
-      durationMonths: num(fd.get('durationMonths')), examRequired: fd.get('examRequired') === 'true',
-      startMonth: num(fd.get('startMonth')), endMonth: num(fd.get('endMonth')),
-      description: fd.get('description').trim(), isActive: true
-    };
-    if (m) await apiJson(`/api/courses/modules/${m.id}`, 'PUT', body);
-    else await apiJson(`/api/courses/${courseId}/modules`, 'POST', body);
-    closeModal(); showToast('Module saved.', 'success');
-    await reload(['courses']); renderCurrentView();
-  }));
-}
-async function deleteModule(moduleId) {
-  if (!await confirmAction('Delete Module', 'Delete this module? It must not be used by sections or exams.', 'Delete')) return;
-  try {
-    await apiJson(`/api/courses/modules/${moduleId}`, 'DELETE');
-    showToast('Module deleted.', 'success');
-    await reload(['courses']); renderCurrentView();
-  } catch (err) { showToast(err.message, 'error'); }
-}
 
 // ------------------------------------------------------------------- intakes
 function renderIntakes() {
@@ -1317,7 +1615,8 @@ function renderIntakes() {
       ${rows.map(i => `<section class="bg-white rounded-2xl border border-slate-200 p-5">
         <div class="flex items-start justify-between gap-2">
           <div><h4 class="font-black text-slate-900">${esc(i.name)}</h4>
-          <p class="text-xs text-slate-400 font-mono">${esc(i.code)}</p></div>
+          <p class="text-xs text-slate-400 font-mono">${esc(i.code)}</p>
+          ${i.branchName ? `<p class="mt-1.5">${branchBadge(i.branchName)}</p>` : ''}</div>
           ${statusBadge(i.registrationOpen ? 'Open' : 'Closed')}
         </div>
         <p class="text-sm text-slate-500 mt-3">${fmtDate(i.startDate)} – ${fmtDate(i.endDate)}</p>
@@ -1350,6 +1649,7 @@ function openIntakeForm(intakeId = null) {
       ${field('End date *', dateInput('endDate', defaultEnd, 'required'))}
       ${field('Registration', selectInput('registrationOpen',
         [{ value: 'true', label: 'Open' }, { value: 'false', label: 'Closed' }], String(i?.registrationOpen ?? true)))}
+      ${field('Branch', selectInput('branchId', branchOptions('Shared / all branches'), i?.branchId ?? ''))}
       <div class="sm:col-span-2">${field('Notes',
         `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000">${esc(i?.notes || '')}</textarea>`)}</div>
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(i ? 'Save Changes' : 'Create Intake')}</div>
@@ -1358,7 +1658,8 @@ function openIntakeForm(intakeId = null) {
     const body = {
       name: fd.get('name').trim(), code: fd.get('code').trim(),
       startDate: fd.get('startDate'), endDate: fd.get('endDate'),
-      registrationOpen: fd.get('registrationOpen') === 'true', notes: fd.get('notes').trim()
+      registrationOpen: fd.get('registrationOpen') === 'true', notes: fd.get('notes').trim(),
+      branchId: fd.get('branchId') ? num(fd.get('branchId')) : null
     };
     if (i) await apiJson(`/api/intakes/${i.id}`, 'PUT', body);
     else await apiJson('/api/intakes', 'POST', body);
@@ -1378,27 +1679,125 @@ async function deleteIntake(intakeId) {
 }
 
 // ------------------------------------------------------------------ payments
+let monthlySeq = 0;
+async function loadMonthlyLedgers() {
+  const seq = ++monthlySeq;
+  const params = new URLSearchParams();
+  if (ui.monthlySearch) params.set('search', ui.monthlySearch);
+  if (ui.monthlyCourse) params.set('courseId', ui.monthlyCourse);
+  if (ui.monthlyIntake) params.set('intakeId', ui.monthlyIntake);
+  if (ui.monthlyMonth) params.set('month', ui.monthlyMonth);
+  if (ui.monthlyMissingOnly) params.set('missingOnly', 'true');
+  try {
+    const data = await api('/api/payments/monthly' + (params.toString() ? '?' + params.toString() : ''));
+    if (seq !== monthlySeq || currentView() !== 'payments') return;
+    state.monthlyLedgers = Array.isArray(data) ? data : (data?.ledgers || data?.items || []);
+  } catch (err) {
+    if (seq !== monthlySeq || currentView() !== 'payments') return;
+    state.monthlyLedgers = [];
+    const box = document.getElementById('monthly-results');
+    if (box) box.innerHTML = `<p class="text-sm text-rose-700 font-semibold">Monthly tracking could not be loaded: ${esc(err.message)}</p>`;
+    return;
+  }
+  renderMonthlyResults();
+}
+function filteredMonthlyLedgers() {
+  const term = ui.monthlySearch.toLowerCase();
+  return (state.monthlyLedgers || []).filter(l =>
+    (!term || [l.studentName, l.studentCode, l.studentPhone].join(' ').toLowerCase().includes(term)) &&
+    (!ui.monthlyCourse || num(l.courseId) === num(ui.monthlyCourse)) &&
+    (!ui.monthlyIntake || num(l.intakeId) === num(ui.monthlyIntake)) &&
+    (!ui.monthlyMissingOnly || (l.missingMonths || []).length > 0) &&
+    (!ui.monthlyMonth || (l.months || []).some(m => String(m.month || '').startsWith(ui.monthlyMonth)) ||
+      (l.missingMonths || []).some(m => String(m.month || '').startsWith(ui.monthlyMonth))));
+}
+function renderMonthlyResults() {
+  const box = document.getElementById('monthly-results');
+  if (!box) return;
+  const rows = filteredMonthlyLedgers();
+  box.innerHTML = rows.length ? tableWrap(
+    ['Student', 'Course / Batch', 'Branch', 'Expected / Paid / Balance', 'Payment Status', 'Missing Months', 'Current Month Outstanding', ''],
+    rows.map(l => `<tr class="hover:bg-slate-50">
+      <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(l.studentName || '—')}</span>
+        <span class="block text-xs text-slate-400 font-mono">${esc(l.studentCode || '')}${l.studentPhone ? ' · ' + esc(l.studentPhone) : ''}</span></td>
+      <td class="px-4 py-3">${esc(l.courseName || '—')}<span class="block text-xs text-slate-400">${esc(l.intakeName || '')}</span></td>
+      <td class="px-4 py-3">${esc(l.branchName || '—')}</td>
+      <td class="px-4 py-3 whitespace-nowrap">${money(l.totalExpected)} / <span class="text-emerald-700 font-bold">${money(l.totalPaid)}</span> /
+        <span class="font-black ${num(l.remainingBalance) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(l.remainingBalance)}</span></td>
+      <td class="px-4 py-3">${statusBadge(l.paymentStatus || '—')}</td>
+      <td class="px-4 py-3">${missingChips(l.missingMonths)}</td>
+      <td class="px-4 py-3 font-black ${num(l.currentMonthOutstanding) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(l.currentMonthOutstanding)}</td>
+      <td class="px-4 py-3 text-right">${num(l.remainingBalance) > 0 && l.enrollmentId ? btn('Pay', `openPaymentForm({enrollmentId:${num(l.enrollmentId)}})`, 'green') : ''}</td>
+    </tr>`).join(''))
+    : '<p class="text-sm text-slate-500">No monthly records match these filters.</p>';
+}
 function renderPayments() {
   const term = ui.paymentSearch.toLowerCase();
   const rows = state.payments.filter(p =>
     (!ui.paymentMethod || p.paymentMethod === ui.paymentMethod) &&
-    (!term || [p.receiptNumber, p.studentName, p.studentCode, p.courseName].join(' ').toLowerCase().includes(term)));
+    (!ui.paymentCourse || num(p.courseId) === num(ui.paymentCourse) ||
+      p.courseName === state.courses.find(c => c.id === num(ui.paymentCourse))?.name) &&
+    (!ui.paymentIntake || num(p.intakeId) === num(ui.paymentIntake) ||
+      p.intakeName === state.intakes.find(i => i.id === num(ui.paymentIntake))?.name) &&
+    (!ui.paymentMonth || String(p.feeMonth || '').startsWith(ui.paymentMonth) ||
+      String(p.paymentDate || '').startsWith(ui.paymentMonth)) &&
+    (!term || [p.receiptNumber, p.studentName, p.studentCode, p.studentPhone, p.courseName, p.branchName, p.feeMonth]
+      .join(' ').toLowerCase().includes(term)));
   const collected = state.payments.filter(p => !p.isVoided).reduce((sum, p) => sum + num(p.amount), 0);
+  const filterCls = 'border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white';
   return pageHeader('Payments Ledger', `${rows.length} payments · ${money(collected)} collected (excluding voided)`,
       btn('Record Payment', 'openPaymentForm()', 'green', 'fa-dollar-sign')) + `
+    <section class="bg-white rounded-2xl border border-slate-200 p-5 mb-6">
+      <h4 class="font-black text-slate-900 mb-1">Monthly Tracking</h4>
+      <p class="text-sm text-slate-500 mb-4">Missing months and current-month outstanding per student.</p>
+      <div class="flex flex-wrap gap-3 mb-4">
+        <div class="relative flex-1 min-w-[200px]">
+          <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+          <input value="${esc(ui.monthlySearch)}" oninput="ui.monthlySearch=this.value;loadMonthlyLedgers()"
+            placeholder="Search student ID, name or phone…"
+            class="w-full border border-slate-300 rounded-xl pl-10 pr-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </div>
+        <select onchange="ui.monthlyCourse=this.value;loadMonthlyLedgers()" class="${filterCls}">
+          <option value="">All courses</option>
+          ${state.courses.map(c => `<option value="${c.id}" ${String(ui.monthlyCourse) === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+        </select>
+        <select onchange="ui.monthlyIntake=this.value;loadMonthlyLedgers()" class="${filterCls}">
+          <option value="">All batches</option>
+          ${state.intakes.map(i => `<option value="${i.id}" ${String(ui.monthlyIntake) === String(i.id) ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}
+        </select>
+        <input type="month" value="${esc(ui.monthlyMonth)}" onchange="ui.monthlyMonth=this.value;loadMonthlyLedgers()" class="${filterCls}">
+        <label class="flex items-center gap-2 text-sm font-bold text-slate-700">
+          <input type="checkbox" ${ui.monthlyMissingOnly ? 'checked' : ''}
+            onchange="ui.monthlyMissingOnly=this.checked;loadMonthlyLedgers()" class="w-4 h-4 accent-emerald-600">
+          Missing only</label>
+      </div>
+      <div id="monthly-results"><p class="text-sm text-slate-500">Loading monthly tracking…</p></div>
+    </section>
+    <h4 class="font-black text-slate-900 mb-3">Payments Ledger</h4>
     <div class="flex flex-wrap gap-3 mb-4">
-      ${searchBox(ui.paymentSearch, "ui.paymentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search receipt, student or course…')}
-      <select onchange="ui.paymentMethod=this.value;renderCurrentView()" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+      ${searchBox(ui.paymentSearch, "ui.paymentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search receipt, student, phone or course…')}
+      <select onchange="ui.paymentCourse=this.value;renderCurrentView()" class="${filterCls}">
+        <option value="">All courses</option>
+        ${state.courses.map(c => `<option value="${c.id}" ${String(ui.paymentCourse) === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+      </select>
+      <select onchange="ui.paymentIntake=this.value;renderCurrentView()" class="${filterCls}">
+        <option value="">All batches</option>
+        ${state.intakes.map(i => `<option value="${i.id}" ${String(ui.paymentIntake) === String(i.id) ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}
+      </select>
+      <input type="month" value="${esc(ui.paymentMonth)}" onchange="ui.paymentMonth=this.value;renderCurrentView()" class="${filterCls}">
+      <select onchange="ui.paymentMethod=this.value;renderCurrentView()" class="${filterCls}">
         <option value="">All methods</option>
         ${PAYMENT_METHODS.map(m => `<option ${ui.paymentMethod === m ? 'selected' : ''}>${m}</option>`).join('')}
       </select>
     </div>
-    ${rows.length ? tableWrap(['Receipt', 'Student', 'Course / Intake', 'Date', 'Method', 'Amount', 'Balance After', 'Actions'],
+    ${rows.length ? tableWrap(['Receipt', 'Student', 'Course / Intake', 'Fee Month', 'Branch', 'Date', 'Method', 'Amount', 'Balance After', 'Actions'],
       rows.map(p => `<tr class="hover:bg-slate-50 ${p.isVoided ? 'opacity-50' : ''}">
         <td class="px-4 py-3 font-mono text-xs font-bold">${esc(p.receiptNumber)}${p.isVoided ? ' ' + statusBadge('Voided') : ''}</td>
         <td class="px-4 py-3"><span class="font-bold text-slate-900">${esc(p.studentName)}</span>
-          <span class="block text-xs text-slate-400 font-mono">${esc(p.studentCode)}</span></td>
+          <span class="block text-xs text-slate-400 font-mono">${esc(p.studentCode)}${p.studentPhone ? ' · ' + esc(p.studentPhone) : ''}</span></td>
         <td class="px-4 py-3">${esc(p.courseName)}<span class="block text-xs text-slate-400">${esc(p.intakeName)}</span></td>
+        <td class="px-4 py-3">${esc(formatFeeMonth(p.feeMonth))}</td>
+        <td class="px-4 py-3">${esc(p.branchName || '—')}</td>
         <td class="px-4 py-3">${fmtDate(p.paymentDate)}<span class="block text-xs text-slate-400">by ${esc(p.recordedBy || '')}</span></td>
         <td class="px-4 py-3">${esc(p.paymentMethod)}</td>
         <td class="px-4 py-3 font-black ${p.isVoided ? 'line-through' : 'text-emerald-700'}">${money(p.amount)}</td>
@@ -1417,6 +1816,10 @@ function payableEnrollments() {
 function openPaymentForm(preset = {}) {
   let options = payableEnrollments();
   if (preset.studentId) options = options.filter(e => e.studentId === preset.studentId);
+  if (preset.enrollmentId && !options.some(e => e.id === preset.enrollmentId)) {
+    const presetEnrollment = state.enrollments.find(e => e.id === preset.enrollmentId);
+    if (presetEnrollment) options = [presetEnrollment, ...options];
+  }
   const selected = options.find(e => e.id === preset.enrollmentId) || options[0];
   if (!options.length) {
     openModal(modalShell('Record Payment',
@@ -1462,9 +1865,12 @@ function refreshPaymentBalance(form) {
   const enrollment = state.enrollments.find(e => e.id === num(form.querySelector('[name="enrollmentId"]').value));
   const box = document.getElementById('payment-balance');
   if (!enrollment || !box) return;
+  const ledger = (state.monthlyLedgers || []).find(l => num(l.enrollmentId) === num(enrollment.id));
   box.innerHTML = `Expected <strong>${money(enrollment.totalExpectedAmount)}</strong> ·
     Paid <strong class="text-emerald-700">${money(enrollment.totalPaid)}</strong> ·
-    Remaining <strong class="text-rose-600">${money(enrollment.remainingBalance)}</strong>`;
+    Remaining <strong class="text-rose-600">${money(enrollment.remainingBalance)}</strong>
+    ${ledger ? `<span class="block mt-2">Current month outstanding <strong class="text-rose-600">${money(ledger.currentMonthOutstanding)}</strong></span>
+      ${(ledger.missingMonths || []).length ? `<span class="flex flex-wrap items-center gap-2 mt-1.5"><span class="text-xs font-bold text-rose-700">Missing:</span>${missingChips(ledger.missingMonths)}</span>` : ''}` : ''}`;
   const amount = form.querySelector('[name="amount"]');
   amount.max = enrollment.remainingBalance;
 }
@@ -2079,11 +2485,12 @@ async function loadReports(force) {
 function renderUsers() {
   return pageHeader('Users & Roles', `${state.users.length} accounts`,
       btn('Add User', 'openUserForm()', 'green', 'fa-user-plus')) +
-    (state.users.length ? tableWrap(['User', 'Email', 'Role', 'Status', 'Last Login', 'Actions'],
+    (state.users.length ? tableWrap(['User', 'Email', 'Role', 'Branch', 'Status', 'Last Login', 'Actions'],
       state.users.map(u => `<tr><td class="px-4 py-3"><span class="font-bold">${esc(u.fullName)}</span>
           <span class="block text-xs text-slate-400 font-mono">${esc(u.username)}</span></td>
         <td class="px-4 py-3">${esc(u.email)}</td>
-        <td class="px-4 py-3">${badge(u.role, u.role === 'Admin' ? 'amber' : 'slate')}</td>
+        <td class="px-4 py-3">${badge(roleLabel(u.role), u.role === 'Admin' ? 'amber' : 'slate')}</td>
+        <td class="px-4 py-3">${esc(u.branchName || branchNameById(u.branchId) || (u.role === 'Admin' ? 'All branches' : '—'))}</td>
         <td class="px-4 py-3">${statusBadge(u.isActive ? 'Active' : 'Inactive')}</td>
         <td class="px-4 py-3">${fmtDateTime(u.lastLoginAt)}</td>
         <td class="px-4 py-3"><div class="flex flex-wrap gap-1.5 justify-end">
@@ -2093,6 +2500,14 @@ function renderUsers() {
         </div></td></tr>`).join(''))
     : emptyState('fa-users', 'No users', 'Add the first user account.'));
 }
+function refreshUserBranch(form) {
+  if (!form) return;
+  const role = form.querySelector('[name="role"]')?.value;
+  const branch = form.querySelector('[name="branchId"]');
+  if (!branch) return;
+  branch.required = role !== 'Admin';
+  if (role === 'Admin') branch.value = '';
+}
 function openUserForm(userId = null) {
   const u = userId ? state.users.find(x => x.id === userId) : null;
   openModal(modalShell(u ? 'Edit User' : 'Add User', `
@@ -2100,24 +2515,33 @@ function openUserForm(userId = null) {
       ${u ? '' : field('Username *', textInput('username', '', 'required minlength="3" maxlength="50" autocomplete="off"'))}
       ${field('Full name *', textInput('fullName', u?.fullName || '', 'required maxlength="100"'))}
       ${field('Email *', `<input name="email" type="email" value="${esc(u?.email || '')}" required class="${inputCls}" maxlength="100">`)}
-      ${field('Role *', selectInput('role', ['Admin', 'Staff', 'Cashier', 'Teacher'], u?.role || 'Staff', 'required'))}
+      ${field('Role *', selectInput('role',
+        [{ value: 'Admin', label: 'Admin (Super Admin)' }, 'Staff', 'Cashier', 'Teacher'],
+        u?.role || 'Staff', 'required onchange="refreshUserBranch(this.form)"'))}
+      ${field('Branch', selectInput('branchId',
+        branchOptions('All branches (Super Admin)'), u?.branchId ?? ''),
+        'Required for Staff, Cashier and Teacher. Admin sees all branches.')}
       ${u ? '' : field('Password *', `<input name="password" type="password" required minlength="12" autocomplete="new-password" class="${inputCls}">`,
         'At least 12 characters.')}
       ${field('Status', selectInput('isActive',
         [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }], String(u?.isActive ?? true)))}
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(u ? 'Save Changes' : 'Add User')}</div>
     </form>`));
+  refreshUserBranch(document.getElementById('user-form'));
   document.getElementById('user-form').addEventListener('submit', event => submitForm(event, async fd => {
+    const role = fd.get('role');
+    const branchId = role === 'Admin' ? null : (fd.get('branchId') ? num(fd.get('branchId')) : null);
+    if (role !== 'Admin' && !branchId) throw new Error('Branch is required for non-Admin users.');
     if (u) {
       await apiJson(`/api/users/${u.id}`, 'PUT', {
         email: fd.get('email').trim(), fullName: fd.get('fullName').trim(),
-        role: fd.get('role'), isActive: fd.get('isActive') === 'true'
+        role, branchId, isActive: fd.get('isActive') === 'true'
       });
     } else {
       await apiJson('/api/users', 'POST', {
         username: fd.get('username').trim(), email: fd.get('email').trim(),
         fullName: fd.get('fullName').trim(), password: fd.get('password'),
-        role: fd.get('role'), isActive: fd.get('isActive') === 'true'
+        role, branchId, isActive: fd.get('isActive') === 'true'
       });
     }
     closeModal(); showToast('User saved.', 'success');
@@ -2157,7 +2581,7 @@ function renderSettings() {
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 mb-6">
       <section class="bg-white rounded-2xl border border-slate-200 p-5">
         <h4 class="font-black text-slate-900 mb-3">My Account</h4>
-        <p class="text-sm"><strong>${esc(user.fullName || '')}</strong> · ${esc(user.username || '')} · ${badge(user.role || '', 'amber')}</p>
+        <p class="text-sm"><strong>${esc(user.fullName || '')}</strong> · ${esc(user.username || '')} · ${badge(roleLabel(user.role), 'amber')}${user.branchName ? ' · ' + esc(user.branchName) : ''}</p>
         <form id="change-password-form" class="space-y-4 mt-5">
           ${field('Current password *', `<input name="currentPassword" type="password" required autocomplete="current-password" class="${inputCls}">`)}
           ${field('New password *', `<input name="newPassword" type="password" required minlength="12" autocomplete="new-password" class="${inputCls}">`,
@@ -2305,7 +2729,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const me = await api('/api/auth/me');
       const session = getSession();
-      saveSession({ ...session, userId: me.id, username: me.username, fullName: me.fullName, role: me.role });
+      saveSession({ ...session, userId: me.id, username: me.username, fullName: me.fullName, role: me.role,
+        branchId: me.branchId ?? null, branchName: me.branchName ?? null, isSuperAdmin: me.isSuperAdmin });
       await initApp();
     } catch {
       if (!document.getElementById('login-overlay')) showLoginPage();

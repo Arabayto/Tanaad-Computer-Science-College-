@@ -15,10 +15,12 @@ namespace TanaadCollege.Api.Controllers
     public class TimetableController : ControllerBase
     {
         private readonly TanaadDbContext _db;
+        private readonly IBranchScopeService _branchScope;
 
-        public TimetableController(TanaadDbContext db)
+        public TimetableController(TanaadDbContext db, IBranchScopeService branchScope)
         {
             _db = db;
+            _branchScope = branchScope;
         }
 
         [HttpGet]
@@ -77,6 +79,15 @@ namespace TanaadCollege.Api.Controllers
             if (intakeId.HasValue)
                 query = query.Where(s => s.ClassSection!.IntakeId == intakeId.Value);
 
+            var scope = await _branchScope.GetAsync(User);
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                query = query.Where(s => s.ClassSection == null ||
+                    s.ClassSection.BranchId == null || s.ClassSection.BranchId == ownBranchId);
+            }
+            var branchNames = await _branchScope.BranchNamesAsync();
+
             var schedules = await query.ToListAsync();
 
             // Sorted by teaching-week day order, then start time.
@@ -117,7 +128,12 @@ namespace TanaadCollege.Api.Controllers
                     RoomName = effectiveRoom?.Name ?? "Unassigned",
                     RoomCapacity = effectiveRoom?.Capacity ?? 0,
                     InstructorId = effectiveInstructor?.Id ?? 0,
-                    InstructorName = effectiveInstructor?.Name ?? "Unassigned"
+                    InstructorName = effectiveInstructor?.Name ?? "Unassigned",
+                    BranchId = s.ClassSection?.BranchId,
+                    BranchName = s.ClassSection?.BranchId != null &&
+                                 branchNames.TryGetValue(s.ClassSection.BranchId.Value, out var branchName)
+                        ? branchName
+                        : null
                 };
             }).ToList();
 

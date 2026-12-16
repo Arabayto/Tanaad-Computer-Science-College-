@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using TanaadCollege.Api.Data;
 using TanaadCollege.Api.DTOs;
 using TanaadCollege.Api.Models;
+using TanaadCollege.Api.Services;
 
 namespace TanaadCollege.Api.Controllers
 {
@@ -17,18 +18,26 @@ namespace TanaadCollege.Api.Controllers
     public class IntakesController : ControllerBase
     {
         private readonly TanaadDbContext _db;
+        private readonly IBranchScopeService _branchScope;
 
-        public IntakesController(TanaadDbContext db)
+        public IntakesController(TanaadDbContext db, IBranchScopeService branchScope)
         {
             _db = db;
+            _branchScope = branchScope;
         }
 
         [HttpGet]
         public async Task<IActionResult> GetIntakes()
         {
             // Read-only: listing intakes must never seed or mutate data.
-            var intakes = await _db.Intakes
-                .AsNoTracking()
+            var scope = await _branchScope.GetAsync(User);
+            var intakeQuery = _db.Intakes.AsNoTracking().AsQueryable();
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                intakeQuery = intakeQuery.Where(i => i.BranchId == null || i.BranchId == ownBranchId);
+            }
+            var intakes = await intakeQuery
                 .OrderByDescending(i => i.StartDate)
                 .ThenByDescending(i => i.Id)
                 .Select(i => new IntakeRow
@@ -40,7 +49,9 @@ namespace TanaadCollege.Api.Controllers
                     EndDate = i.EndDate,
                     RegistrationOpen = i.RegistrationOpen,
                     Notes = i.Notes,
-                    CreatedAt = i.CreatedAt
+                    CreatedAt = i.CreatedAt,
+                    BranchId = i.BranchId,
+                    BranchName = i.Branch != null ? i.Branch.Name : null
                 })
                 .ToListAsync();
 
@@ -48,8 +59,8 @@ namespace TanaadCollege.Api.Controllers
                 return Ok(new List<object>());
 
             var intakeIds = intakes.Select(i => i.Id).ToList();
-            var enrollments = await LoadEnrollmentSummariesAsync(intakeIds);
-            var sectionCounts = await LoadSectionCountsAsync(intakeIds);
+            var enrollments = await LoadEnrollmentSummariesAsync(intakeIds, scope);
+            var sectionCounts = await LoadSectionCountsAsync(intakeIds, scope);
 
             var result = intakes.Select(intake => MapIntake(
                 intake,
@@ -65,7 +76,8 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetIntakeById(int id)
         {
-            var intake = await BuildIntakeDtoAsync(id, includeStudents: true);
+            var scope = await _branchScope.GetAsync(User);
+            var intake = await BuildIntakeDtoAsync(id, includeStudents: true, scope);
             if (intake == null)
                 return NotFound(new { message = $"Intake #{id} not found." });
 
@@ -82,6 +94,9 @@ namespace TanaadCollege.Api.Controllers
             var (input, error) = ValidateIntake(request, existing: null);
             if (error != null || input == null)
                 return BadRequest(new { message = error ?? "Invalid intake details." });
+
+            if (request.BranchId.HasValue && !await _branchScope.BranchExistsAsync(request.BranchId.Value))
+                return BadRequest(new { message = "Branch does not exist." });
 
             var code = input.Code;
             if (code.Length == 0)
@@ -101,7 +116,8 @@ namespace TanaadCollege.Api.Controllers
                 EndDate = input.EndDate,
                 RegistrationOpen = input.RegistrationOpen,
                 Notes = input.Notes,
-                CreatedAt = DateTime.UtcNow
+                CreatedAt = DateTime.UtcNow,
+                BranchId = request.BranchId
             };
 
             _db.Intakes.Add(intake);
@@ -136,6 +152,9 @@ namespace TanaadCollege.Api.Controllers
             if (error != null || input == null)
                 return BadRequest(new { message = error ?? "Invalid intake details." });
 
+            if (request.BranchId.HasValue && !await _branchScope.BranchExistsAsync(request.BranchId.Value))
+                return BadRequest(new { message = "Branch does not exist." });
+
             var code = input.Code.Length == 0 ? intake.Code : input.Code;
             if (await IntakeCodeExistsAsync(code, id))
                 return Conflict(new { message = $"Intake code '{code}' already exists." });
@@ -146,6 +165,7 @@ namespace TanaadCollege.Api.Controllers
             intake.EndDate = input.EndDate;
             intake.RegistrationOpen = input.RegistrationOpen;
             intake.Notes = input.Notes;
+            intake.BranchId = request.BranchId;
 
             try
             {
@@ -207,7 +227,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(new { message = $"Intake '{intake.Name}' deleted successfully." });
         }
 
-        private async Task<object?> BuildIntakeDtoAsync(int id, bool includeStudents)
+        private async Task<object?> BuildIntakeDtoAsync(int id, bool includeStudents, BranchScope? scope = null)
         {
             var intake = await _db.Intakes
                 .AsNoTracking()
@@ -221,14 +241,17 @@ namespace TanaadCollege.Api.Controllers
                     EndDate = i.EndDate,
                     RegistrationOpen = i.RegistrationOpen,
                     Notes = i.Notes,
-                    CreatedAt = i.CreatedAt
+                    CreatedAt = i.CreatedAt,
+                    BranchId = i.BranchId,
+                    BranchName = i.Branch != null ? i.Branch.Name : null
                 })
                 .FirstOrDefaultAsync();
 
             if (intake == null) return null;
+            if (scope != null && !scope.CanAccess(intake.BranchId, allowShared: true)) return null;
 
-            var enrollmentsByIntake = await LoadEnrollmentSummariesAsync(new List<int> { id });
-            var sectionCounts = await LoadSectionCountsAsync(new List<int> { id });
+            var enrollmentsByIntake = await LoadEnrollmentSummariesAsync(new List<int> { id }, scope);
+            var sectionCounts = await LoadSectionCountsAsync(new List<int> { id }, scope);
             var enrollments = enrollmentsByIntake.TryGetValue(id, out var rows)
                 ? rows
                 : new List<EnrollmentSummaryRow>();
@@ -236,9 +259,19 @@ namespace TanaadCollege.Api.Controllers
             List<object>? students = null;
             if (includeStudents)
             {
-                var studentRows = await _db.Enrollments
+                var studentQuery = _db.Enrollments
                     .AsNoTracking()
-                    .Where(e => e.IntakeId == id)
+                    .Where(e => e.IntakeId == id);
+                if (scope != null && !scope.IsSuperAdmin)
+                {
+                    var ownBranchId = scope.BranchId;
+                    var includeLegacy = scope.IncludesLegacyNullBranch;
+                    studentQuery = studentQuery.Where(e =>
+                        (e.BranchId ?? (e.Student != null ? e.Student.BranchId : null)) == ownBranchId
+                        || (includeLegacy && e.BranchId == null
+                            && (e.Student == null || e.Student.BranchId == null)));
+                }
+                var studentRows = await studentQuery
                     .OrderBy(e => e.Student != null ? e.Student.FullName : "")
                     .ThenBy(e => e.Id)
                     .Select(e => new IntakeStudentRow
@@ -290,11 +323,21 @@ namespace TanaadCollege.Api.Controllers
         }
 
         private async Task<Dictionary<int, List<EnrollmentSummaryRow>>>
-            LoadEnrollmentSummariesAsync(List<int> intakeIds)
+            LoadEnrollmentSummariesAsync(List<int> intakeIds, BranchScope? scope = null)
         {
-            var rows = await _db.Enrollments
+            var query = _db.Enrollments
                 .AsNoTracking()
-                .Where(e => intakeIds.Contains(e.IntakeId))
+                .Where(e => intakeIds.Contains(e.IntakeId));
+            if (scope != null && !scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                var includeLegacy = scope.IncludesLegacyNullBranch;
+                query = query.Where(e =>
+                    (e.BranchId ?? (e.Student != null ? e.Student.BranchId : null)) == ownBranchId
+                    || (includeLegacy && e.BranchId == null
+                        && (e.Student == null || e.Student.BranchId == null)));
+            }
+            var rows = await query
                 .Select(e => new EnrollmentSummaryRow
                 {
                     IntakeId = e.IntakeId,
@@ -312,11 +355,17 @@ namespace TanaadCollege.Api.Controllers
                 .ToDictionary(g => g.Key, g => g.ToList());
         }
 
-        private async Task<Dictionary<int, int>> LoadSectionCountsAsync(List<int> intakeIds)
+        private async Task<Dictionary<int, int>> LoadSectionCountsAsync(List<int> intakeIds, BranchScope? scope = null)
         {
-            var rows = await _db.ClassSections
+            var query = _db.ClassSections
                 .AsNoTracking()
-                .Where(cs => intakeIds.Contains(cs.IntakeId))
+                .Where(cs => intakeIds.Contains(cs.IntakeId));
+            if (scope != null && !scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                query = query.Where(cs => cs.BranchId == null || cs.BranchId == ownBranchId);
+            }
+            var rows = await query
                 .GroupBy(cs => cs.IntakeId)
                 .Select(g => new { IntakeId = g.Key, Count = g.Count() })
                 .ToListAsync();
@@ -432,6 +481,8 @@ namespace TanaadCollege.Api.Controllers
                     intake.RegistrationOpen,
                     intake.Notes,
                     intake.CreatedAt,
+                    intake.BranchId,
+                    intake.BranchName,
                     TotalStudentsEnrolled = totalStudentsEnrolled,
                     ActiveStudents = activeStudents,
                     TotalSectionsCount = totalSectionsCount,
@@ -453,6 +504,8 @@ namespace TanaadCollege.Api.Controllers
                 intake.RegistrationOpen,
                 intake.Notes,
                 intake.CreatedAt,
+                intake.BranchId,
+                intake.BranchName,
                 TotalStudentsEnrolled = totalStudentsEnrolled,
                 ActiveStudents = activeStudents,
                 TotalSectionsCount = totalSectionsCount,
@@ -486,6 +539,8 @@ namespace TanaadCollege.Api.Controllers
             public bool RegistrationOpen { get; set; }
             public string Notes { get; set; } = "";
             public DateTime CreatedAt { get; set; }
+            public int? BranchId { get; set; }
+            public string? BranchName { get; set; }
         }
 
         private sealed class EnrollmentSummaryRow

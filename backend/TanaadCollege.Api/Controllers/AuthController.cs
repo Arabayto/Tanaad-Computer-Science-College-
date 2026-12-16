@@ -28,11 +28,13 @@ namespace TanaadCollege.Api.Controllers
 
         private readonly TanaadDbContext _db;
         private readonly IConfiguration _config;
+        private readonly IBranchScopeService _branchScope;
 
-        public AuthController(TanaadDbContext db, IConfiguration config)
+        public AuthController(TanaadDbContext db, IConfiguration config, IBranchScopeService branchScope)
         {
             _db = db;
             _config = config;
+            _branchScope = branchScope;
         }
 
         [HttpPost("login")]
@@ -72,13 +74,21 @@ namespace TanaadCollege.Api.Controllers
 
             var token = GenerateJwtToken(user, roleName);
 
+            bool isSuperAdmin = string.Equals(roleName, "Admin", StringComparison.OrdinalIgnoreCase);
+            int? effectiveBranchId = isSuperAdmin
+                ? user.BranchId
+                : user.BranchId ?? await _branchScope.FirstBranchIdAsync();
+
             return Ok(new LoginResponse
             {
                 UserId = user.Id,
                 Username = user.Username,
                 FullName = user.FullName,
                 Role = roleName,
-                Token = token
+                Token = token,
+                BranchId = effectiveBranchId,
+                BranchName = await _branchScope.BranchNameAsync(effectiveBranchId),
+                IsSuperAdmin = isSuperAdmin
             });
         }
 
@@ -90,6 +100,7 @@ namespace TanaadCollege.Api.Controllers
             if (user == null || !user.IsActive)
                 return Unauthorized(new { message = "Session is no longer valid." });
 
+            var scope = await _branchScope.GetAsync(User);
             return Ok(new
             {
                 id = user.Id,
@@ -98,7 +109,10 @@ namespace TanaadCollege.Api.Controllers
                 email = user.Email,
                 role = user.Role?.Name,
                 isActive = user.IsActive,
-                lastLoginAt = user.LastLoginAt
+                lastLoginAt = user.LastLoginAt,
+                branchId = scope.BranchId,
+                branchName = scope.BranchName,
+                isSuperAdmin = scope.IsSuperAdmin
             });
         }
 

@@ -18,11 +18,27 @@ namespace TanaadCollege.Api.Controllers
     {
         private readonly TanaadDbContext _db;
         private readonly IExamGradingService _examService;
+        private readonly IBranchScopeService _branchScope;
 
-        public ExamsController(TanaadDbContext db, IExamGradingService examService)
+        public ExamsController(TanaadDbContext db, IExamGradingService examService,
+            IBranchScopeService branchScope)
         {
             _db = db;
             _examService = examService;
+            _branchScope = branchScope;
+        }
+
+        private async Task<bool> StudentsInScopeAsync(IEnumerable<int> studentIds)
+        {
+            var scope = await _branchScope.GetAsync(User);
+            if (scope.IsSuperAdmin) return true;
+            var ids = studentIds.Distinct().ToList();
+            var branches = await _db.Students.AsNoTracking()
+                .Where(st => ids.Contains(st.Id))
+                .Select(st => st.BranchId)
+                .ToListAsync();
+            return branches.Count == ids.Count &&
+                   branches.All(branchId => scope.CanAccess(branchId));
         }
 
         [HttpGet]
@@ -48,10 +64,32 @@ namespace TanaadCollege.Api.Controllers
                 query = query.Where(e => e.Title.ToLower().Contains(term));
             }
 
+            var scope = await _branchScope.GetAsync(User);
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                query = query.Where(e =>
+                    (e.Course == null || e.Course.BranchId == null || e.Course.BranchId == ownBranchId) &&
+                    (e.Intake == null || e.Intake.BranchId == null || e.Intake.BranchId == ownBranchId));
+            }
+
             var list = await query
                 .OrderByDescending(e => e.ExamDate)
                 .ThenByDescending(e => e.Id)
                 .ToListAsync();
+
+            if (!scope.IsSuperAdmin)
+            {
+                var studentBranches = await _db.Students.AsNoTracking()
+                    .ToDictionaryAsync(st => st.Id, st => st.BranchId);
+                foreach (var exam in list)
+                {
+                    exam.Results = exam.Results
+                        .Where(r => scope.CanAccess(
+                            studentBranches.TryGetValue(r.StudentId, out var branchId) ? branchId : null))
+                        .ToList();
+                }
+            }
 
             return Ok(list.Select(ExamDto));
         }
@@ -65,8 +103,20 @@ namespace TanaadCollege.Api.Controllers
                 .Include(e => e.Intake)
                 .Include(e => e.Results)
                 .FirstOrDefaultAsync(e => e.Id == id);
-            if (exam == null)
+            var scope = await _branchScope.GetAsync(User);
+            if (exam == null ||
+                !scope.CanAccess(exam.Course?.BranchId, allowShared: true) ||
+                !scope.CanAccess(exam.Intake?.BranchId, allowShared: true))
                 return NotFound(new { message = $"Exam #{id} not found." });
+            if (!scope.IsSuperAdmin)
+            {
+                var studentBranches = await _db.Students.AsNoTracking()
+                    .ToDictionaryAsync(st => st.Id, st => st.BranchId);
+                exam.Results = exam.Results
+                    .Where(r => scope.CanAccess(
+                        studentBranches.TryGetValue(r.StudentId, out var branchId) ? branchId : null))
+                    .ToList();
+            }
             return Ok(ExamDto(exam));
         }
 
@@ -170,6 +220,16 @@ namespace TanaadCollege.Api.Controllers
             try
             {
                 var results = await _examService.GetExamResultsSheetAsync(id);
+                var scope = await _branchScope.GetAsync(User);
+                if (!scope.IsSuperAdmin)
+                {
+                    var studentBranches = await _db.Students.AsNoTracking()
+                        .ToDictionaryAsync(st => st.Id, st => st.BranchId);
+                    results = results
+                        .Where(r => scope.CanAccess(
+                            studentBranches.TryGetValue(r.StudentId, out var branchId) ? branchId : null))
+                        .ToList();
+                }
                 return Ok(results);
             }
             catch (KeyNotFoundException ex)
@@ -185,6 +245,8 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("student/{studentId:int}/history")]
         public async Task<IActionResult> GetStudentHistory(int studentId)
         {
+            if (!await StudentsInScopeAsync(new[] { studentId }))
+                return NotFound(new { message = $"Student #{studentId} not found." });
             try
             {
                 var history = await _examService.GetStudentExamHistoryAsync(studentId);
@@ -204,6 +266,8 @@ namespace TanaadCollege.Api.Controllers
         [HttpPost("{id:int}/record-marks")]
         public async Task<IActionResult> RecordMarks(int id, [FromBody] RecordMarksRequest request)
         {
+            if (!await StudentsInScopeAsync(new[] { request.StudentId }))
+                return NotFound(new { message = $"Student #{request.StudentId} not found." });
             try
             {
                 var result = await _examService.RecordStudentResultAsync(
@@ -239,6 +303,8 @@ namespace TanaadCollege.Api.Controllers
         {
             if (request.Results == null || request.Results.Count == 0)
                 return BadRequest(new { message = "No results were supplied to record." });
+            if (!await StudentsInScopeAsync(request.Results.Select(r => r.StudentId)))
+                return NotFound(new { message = "One or more students were not found." });
 
             try
             {
@@ -333,10 +399,12 @@ namespace TanaadCollege.Api.Controllers
     public class CertificatesController : ControllerBase
     {
         private readonly TanaadDbContext _db;
+        private readonly IBranchScopeService _branchScope;
 
-        public CertificatesController(TanaadDbContext db)
+        public CertificatesController(TanaadDbContext db, IBranchScopeService branchScope)
         {
             _db = db;
+            _branchScope = branchScope;
         }
 
         [HttpGet]
@@ -348,11 +416,21 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] string? search,
             [FromQuery] bool includeRevoked = true)
         {
+            var scope = await _branchScope.GetAsync(User);
             var query = _db.Certificates
                 .Include(c => c.Student)
                 .Include(c => c.Course)
                 .Include(c => c.Intake)
                 .AsQueryable();
+
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                var includeLegacy = scope.IncludesLegacyNullBranch;
+                query = query.Where(c => c.Student != null &&
+                    (c.Student.BranchId == ownBranchId
+                     || (includeLegacy && c.Student.BranchId == null)));
+            }
 
             if (!includeRevoked) query = query.Where(c => !c.IsRevoked);
             if (studentId.HasValue) query = query.Where(c => c.StudentId == studentId.Value);
@@ -380,7 +458,8 @@ namespace TanaadCollege.Api.Controllers
         public async Task<IActionResult> GetCertificate(int id)
         {
             var certificate = await LoadCertificateAsync(id);
-            if (certificate == null)
+            var scope = await _branchScope.GetAsync(User);
+            if (certificate == null || !scope.CanAccess(certificate.Student?.BranchId))
                 return NotFound(new { message = $"Certificate #{id} not found." });
             return Ok(CertificateDto(certificate));
         }
@@ -394,7 +473,8 @@ namespace TanaadCollege.Api.Controllers
                 .Include(c => c.Intake)
                 .FirstOrDefaultAsync(c => c.CertificateNumber == certificateNumber.Trim());
 
-            if (certificate == null)
+            var scope = await _branchScope.GetAsync(User);
+            if (certificate == null || !scope.CanAccess(certificate.Student?.BranchId))
             {
                 return Ok(new
                 {
@@ -595,6 +675,7 @@ namespace TanaadCollege.Api.Controllers
             c.StudentId,
             StudentCode = c.Student?.StudentId ?? string.Empty,
             StudentName = c.Student?.FullName ?? string.Empty,
+            BranchId = c.Student?.BranchId,
             c.EnrollmentId,
             c.CourseId,
             CourseName = c.Course?.Name ?? string.Empty,

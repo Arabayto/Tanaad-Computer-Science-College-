@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using TanaadCollege.Api.Data;
 using TanaadCollege.Api.DTOs;
 using TanaadCollege.Api.Models;
+using TanaadCollege.Api.Services;
 
 namespace TanaadCollege.Api.Controllers
 {
@@ -19,10 +20,12 @@ namespace TanaadCollege.Api.Controllers
         private static readonly string[] AllowedScheduleTypes = { "Normal", "Weekend", "Both" };
 
         private readonly TanaadDbContext _db;
+        private readonly IBranchScopeService _branchScope;
 
-        public CoursesController(TanaadDbContext db)
+        public CoursesController(TanaadDbContext db, IBranchScopeService branchScope)
         {
             _db = db;
+            _branchScope = branchScope;
         }
 
         [HttpGet]
@@ -31,7 +34,14 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] string? search,
             [FromQuery] bool includeInactive = false)
         {
+            var scope = await _branchScope.GetAsync(User);
             var query = _db.Courses.AsNoTracking().AsQueryable();
+
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                query = query.Where(c => c.BranchId == null || c.BranchId == ownBranchId);
+            }
 
             if (!includeInactive)
                 query = query.Where(c => c.IsActive);
@@ -67,9 +77,17 @@ namespace TanaadCollege.Api.Controllers
                     Description = c.Description,
                     IsActive = c.IsActive,
                     CreatedAt = c.CreatedAt,
+                    BranchId = c.BranchId,
+                    BranchName = c.Branch != null ? c.Branch.Name : null,
                     ModuleCount = c.Modules.Count,
-                    TotalEnrollments = c.Enrollments.Count,
-                    ActiveSectionsCount = c.ClassSections.Count(cs => cs.Status == "Active")
+                    TotalEnrollments = scope.IsSuperAdmin
+                        ? c.Enrollments.Count
+                        : c.Enrollments.Count(e =>
+                            (e.BranchId ?? (e.Student != null ? e.Student.BranchId : null)) == scope.BranchId),
+                    ActiveSectionsCount = scope.IsSuperAdmin
+                        ? c.ClassSections.Count(cs => cs.Status == "Active")
+                        : c.ClassSections.Count(cs => cs.Status == "Active" &&
+                            (cs.BranchId == null || cs.BranchId == scope.BranchId))
                 })
                 .ToListAsync();
 
@@ -241,7 +259,8 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetCourseById(int id)
         {
-            var course = await BuildCourseDtoAsync(id);
+            var scope = await _branchScope.GetAsync(User);
+            var course = await BuildCourseDtoAsync(id, scope);
             if (course == null)
                 return NotFound(new { message = $"Course #{id} not found." });
 
@@ -264,6 +283,8 @@ namespace TanaadCollege.Api.Controllers
                 .FirstOrDefaultAsync(c => c.Id == input.CategoryId);
             if (category == null)
                 return BadRequest(new { message = "Invalid category specified." });
+            if (request.BranchId.HasValue && !await _branchScope.BranchExistsAsync(request.BranchId.Value))
+                return BadRequest(new { message = "Branch does not exist." });
 
             var code = input.Code;
             if (code.Length == 0)
@@ -287,7 +308,8 @@ namespace TanaadCollege.Api.Controllers
                 DefaultScheduleType = input.DefaultScheduleType,
                 Description = input.Description,
                 IsActive = input.IsActive,
-                CreatedAt = DateTime.UtcNow
+                CreatedAt = DateTime.UtcNow,
+                BranchId = request.BranchId
             };
 
             _db.Courses.Add(course);
@@ -327,6 +349,8 @@ namespace TanaadCollege.Api.Controllers
                 .FirstOrDefaultAsync(c => c.Id == input.CategoryId);
             if (category == null)
                 return BadRequest(new { message = "Invalid category specified." });
+            if (request.BranchId.HasValue && !await _branchScope.BranchExistsAsync(request.BranchId.Value))
+                return BadRequest(new { message = "Branch does not exist." });
 
             var code = input.Code.Length == 0 ? course.Code : input.Code;
             if (await CourseCodeExistsAsync(code, id))
@@ -342,6 +366,7 @@ namespace TanaadCollege.Api.Controllers
             course.DefaultScheduleType = input.DefaultScheduleType;
             course.Description = input.Description;
             course.IsActive = input.IsActive;
+            course.BranchId = request.BranchId;
 
             try
             {
@@ -441,6 +466,14 @@ namespace TanaadCollege.Api.Controllers
                 .FirstOrDefaultAsync();
 
             if (module == null)
+                return NotFound(new { message = $"Module #{moduleId} not found." });
+
+            var scope = await _branchScope.GetAsync(User);
+            var courseBranchId = await _db.Courses.AsNoTracking()
+                .Where(c => c.Id == module.CourseId)
+                .Select(c => c.BranchId)
+                .FirstOrDefaultAsync();
+            if (!scope.CanAccess(courseBranchId, allowShared: true))
                 return NotFound(new { message = $"Module #{moduleId} not found." });
 
             return Ok(MapModule(module));
@@ -571,7 +604,7 @@ namespace TanaadCollege.Api.Controllers
             return Ok(new { message = $"Module '{module.Name}' deleted successfully." });
         }
 
-        private async Task<object?> BuildCourseDtoAsync(int id)
+        private async Task<object?> BuildCourseDtoAsync(int id, BranchScope? scope = null)
         {
             var row = await _db.Courses
                 .AsNoTracking()
@@ -591,6 +624,8 @@ namespace TanaadCollege.Api.Controllers
                     Description = c.Description,
                     IsActive = c.IsActive,
                     CreatedAt = c.CreatedAt,
+                    BranchId = c.BranchId,
+                    BranchName = c.Branch != null ? c.Branch.Name : null,
                     ModuleCount = c.Modules.Count,
                     TotalEnrollments = c.Enrollments.Count,
                     ActiveSectionsCount = c.ClassSections.Count(cs => cs.Status == "Active")
@@ -598,6 +633,7 @@ namespace TanaadCollege.Api.Controllers
                 .FirstOrDefaultAsync();
 
             if (row == null) return null;
+            if (scope != null && !scope.CanAccess(row.BranchId, allowShared: true)) return null;
 
             var modulesByCourse = await LoadModulesByCourseAsync(new List<int> { id });
             return MapCourse(
@@ -833,6 +869,8 @@ namespace TanaadCollege.Api.Controllers
                 row.DefaultScheduleType,
                 row.Description,
                 row.IsActive,
+                row.BranchId,
+                row.BranchName,
                 ModuleCount = modules.Count,
                 Modules = modules.Select(MapModule).ToList(),
                 row.TotalEnrollments,
@@ -933,6 +971,8 @@ namespace TanaadCollege.Api.Controllers
             public string Description { get; set; } = "";
             public bool IsActive { get; set; }
             public DateTime CreatedAt { get; set; }
+            public int? BranchId { get; set; }
+            public string? BranchName { get; set; }
             public int ModuleCount { get; set; }
             public int TotalEnrollments { get; set; }
             public int ActiveSectionsCount { get; set; }

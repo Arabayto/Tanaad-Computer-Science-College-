@@ -19,12 +19,20 @@ namespace TanaadCollege.Api.Controllers
     {
         private readonly TanaadDbContext _db;
         private readonly ISchedulingConflictService _conflictService;
+        private readonly IBranchScopeService _branchScope;
+        private readonly IMonthlyLedgerService _monthlyLedger;
 
-        public EnrollmentsController(TanaadDbContext db, ISchedulingConflictService conflictService)
+        public EnrollmentsController(TanaadDbContext db, ISchedulingConflictService conflictService,
+            IBranchScopeService branchScope, IMonthlyLedgerService monthlyLedger)
         {
             _db = db;
             _conflictService = conflictService;
+            _branchScope = branchScope;
+            _monthlyLedger = monthlyLedger;
         }
+
+        private static int? EffectiveBranchId(Enrollment e) =>
+            e.BranchId ?? e.Student?.BranchId;
 
         // ------------------------------------------------------------------
         // Helpers
@@ -152,11 +160,25 @@ namespace TanaadCollege.Api.Controllers
         }
 
         private async Task<IActionResult?> ValidateSectionForEnrollmentAsync(
-            int studentId, int courseId, int intakeId, int sectionId, int? excludeEnrollmentId)
+            int studentId, int courseId, int intakeId, int sectionId, int? excludeEnrollmentId,
+            BranchScope? scope = null)
         {
             var section = await _db.ClassSections.FirstOrDefaultAsync(s => s.Id == sectionId);
             if (section == null)
                 return BadRequest(new { message = "Class section does not exist." });
+
+            if (scope != null && !scope.CanAccess(section.BranchId, allowShared: true))
+                return NotFound(new { message = "Class section not found." });
+
+            if (section.BranchId.HasValue)
+            {
+                var studentBranchId = await _db.Students.AsNoTracking()
+                    .Where(st => st.Id == studentId)
+                    .Select(st => st.BranchId)
+                    .FirstOrDefaultAsync();
+                if (studentBranchId.HasValue && studentBranchId.Value != section.BranchId.Value)
+                    return BadRequest(new { message = $"Section '{section.SectionName}' belongs to a different branch than this student." });
+            }
 
             if (section.CourseId != courseId || section.IntakeId != intakeId)
             {
@@ -198,7 +220,10 @@ namespace TanaadCollege.Api.Controllers
         private IQueryable<Enrollment> EnrollmentQuery()
         {
             return _db.Enrollments
+                .Include(e => e.Branch)
                 .Include(e => e.Student)
+                .Include(e => e.Student)
+                    .ThenInclude(st => st!.Branch)
                 .Include(e => e.Course)
                     .ThenInclude(c => c!.Category)
                 .Include(e => e.Intake)
@@ -231,6 +256,8 @@ namespace TanaadCollege.Api.Controllers
                 StudentCode = e.Student?.StudentId ?? "",
                 StudentName = e.Student?.FullName ?? "",
                 StudentPhone = e.Student?.Phone ?? "",
+                BranchId = EffectiveBranchId(e),
+                BranchName = e.Branch?.Name ?? e.Student?.Branch?.Name,
                 e.CourseId,
                 CourseName = e.Course?.Name ?? "",
                 CategoryName = e.Course?.Category?.Name ?? "",
@@ -256,10 +283,12 @@ namespace TanaadCollege.Api.Controllers
             };
         }
 
-        private async Task<object?> LoadEnrollmentDtoAsync(int id)
+        private async Task<object?> LoadEnrollmentDtoAsync(int id, BranchScope? scope = null)
         {
             var enrollment = await EnrollmentQuery().FirstOrDefaultAsync(e => e.Id == id);
-            return enrollment == null ? null : BuildEnrollmentDto(enrollment);
+            if (enrollment == null) return null;
+            if (scope != null && !scope.CanAccess(EffectiveBranchId(enrollment))) return null;
+            return BuildEnrollmentDto(enrollment);
         }
 
         // ------------------------------------------------------------------
@@ -274,7 +303,18 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] string? status,
             [FromQuery] string? search)
         {
+            var scope = await _branchScope.GetAsync(User);
             var query = EnrollmentQuery();
+
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                var includeLegacy = scope.IncludesLegacyNullBranch;
+                query = query.Where(e =>
+                    (e.BranchId ?? (e.Student != null ? e.Student.BranchId : null)) == ownBranchId
+                    || (includeLegacy && e.BranchId == null
+                        && (e.Student == null || e.Student.BranchId == null)));
+            }
 
             if (studentId.HasValue) query = query.Where(e => e.StudentId == studentId.Value);
             if (courseId.HasValue) query = query.Where(e => e.CourseId == courseId.Value);
@@ -307,7 +347,8 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("{id:int}")]
         public async Task<IActionResult> GetEnrollmentById(int id)
         {
-            var dto = await LoadEnrollmentDtoAsync(id);
+            var scope = await _branchScope.GetAsync(User);
+            var dto = await LoadEnrollmentDtoAsync(id, scope);
             if (dto == null) return NotFound(new { message = $"Enrollment #{id} not found." });
             return Ok(dto);
         }
@@ -326,9 +367,12 @@ namespace TanaadCollege.Api.Controllers
             if (request.StudentId <= 0 || request.CourseId <= 0 || request.IntakeId <= 0)
                 return BadRequest(new { message = "Student, course, and intake are required." });
 
+            var scope = await _branchScope.GetAsync(User);
             var student = await _db.Students.FirstOrDefaultAsync(s => s.Id == request.StudentId);
             if (student == null)
                 return BadRequest(new { message = "Student does not exist." });
+            if (!scope.CanAccess(student.BranchId))
+                return NotFound(new { message = "Student not found." });
 
             if (!StatusIs(student.Status, "Active"))
             {
@@ -343,6 +387,8 @@ namespace TanaadCollege.Api.Controllers
                 .FirstOrDefaultAsync(c => c.Id == request.CourseId);
             if (course == null)
                 return BadRequest(new { message = "Course does not exist." });
+            if (!scope.CanAccess(course.BranchId, allowShared: true))
+                return NotFound(new { message = "Course not found." });
 
             if (!course.IsActive)
                 return BadRequest(new { message = $"Course '{course.Name}' is inactive and cannot take enrollments." });
@@ -350,6 +396,14 @@ namespace TanaadCollege.Api.Controllers
             var intake = await _db.Intakes.FirstOrDefaultAsync(i => i.Id == request.IntakeId);
             if (intake == null)
                 return BadRequest(new { message = "Intake does not exist." });
+            if (!scope.CanAccess(intake.BranchId, allowShared: true))
+                return NotFound(new { message = "Intake not found." });
+            if (course.BranchId.HasValue && student.BranchId.HasValue &&
+                course.BranchId.Value != student.BranchId.Value)
+                return BadRequest(new { message = $"Course '{course.Name}' belongs to a different branch than this student." });
+            if (intake.BranchId.HasValue && student.BranchId.HasValue &&
+                intake.BranchId.Value != student.BranchId.Value)
+                return BadRequest(new { message = $"Intake '{intake.Name}' belongs to a different branch than this student." });
 
             if (!intake.RegistrationOpen)
             {
@@ -380,7 +434,7 @@ namespace TanaadCollege.Api.Controllers
 
                 var sectionError = await ValidateSectionForEnrollmentAsync(
                     request.StudentId, request.CourseId, request.IntakeId,
-                    request.PrimarySectionId.Value, excludeEnrollmentId: null);
+                    request.PrimarySectionId.Value, excludeEnrollmentId: null, scope);
                 if (sectionError != null) return sectionError;
             }
 
@@ -422,7 +476,9 @@ namespace TanaadCollege.Api.Controllers
                 TotalExpectedAmount = fees.TotalExpected,
                 Status = "Active",
                 CompletedAt = null,
-                CreatedAt = DateTime.UtcNow
+                CreatedAt = DateTime.UtcNow,
+                BranchId = student.BranchId ?? scope.BranchId
+                                   ?? await _branchScope.FirstBranchIdAsync()
             };
 
             // Enrollment and its section link are created atomically.
@@ -461,10 +517,13 @@ namespace TanaadCollege.Api.Controllers
         [HttpPut("{id:int}")]
         public async Task<IActionResult> UpdateEnrollment(int id, [FromBody] CreateEnrollmentRequest? request)
         {
+            var scope = await _branchScope.GetAsync(User);
             var enrollment = await _db.Enrollments
                 .Include(e => e.Course)
+                .Include(e => e.Student)
                 .FirstOrDefaultAsync(e => e.Id == id);
-            if (enrollment == null) return NotFound(new { message = $"Enrollment #{id} not found." });
+            if (enrollment == null || !scope.CanAccess(EffectiveBranchId(enrollment)))
+                return NotFound(new { message = $"Enrollment #{id} not found." });
 
             if (request == null)
                 return BadRequest(new { message = "Enrollment details are required." });
@@ -551,7 +610,7 @@ namespace TanaadCollege.Api.Controllers
             {
                 var sectionError = await ValidateSectionForEnrollmentAsync(
                     enrollment.StudentId, enrollment.CourseId, enrollment.IntakeId,
-                    enrollment.PrimarySectionId.Value, excludeEnrollmentId: id);
+                    enrollment.PrimarySectionId.Value, excludeEnrollmentId: id, scope);
                 if (sectionError != null) return sectionError;
             }
 
@@ -593,8 +652,12 @@ namespace TanaadCollege.Api.Controllers
         [HttpPost("{id:int}/assign-section")]
         public async Task<IActionResult> AssignSection(int id, [FromBody] AssignSectionRequest? request)
         {
-            var enrollment = await _db.Enrollments.FirstOrDefaultAsync(e => e.Id == id);
-            if (enrollment == null) return NotFound(new { message = $"Enrollment #{id} not found." });
+            var scope = await _branchScope.GetAsync(User);
+            var enrollment = await _db.Enrollments
+                .Include(e => e.Student)
+                .FirstOrDefaultAsync(e => e.Id == id);
+            if (enrollment == null || !scope.CanAccess(EffectiveBranchId(enrollment)))
+                return NotFound(new { message = $"Enrollment #{id} not found." });
 
             var targetSectionId = request?.ClassSectionId;
 
@@ -617,7 +680,7 @@ namespace TanaadCollege.Api.Controllers
 
                 var sectionError = await ValidateSectionForEnrollmentAsync(
                     enrollment.StudentId, enrollment.CourseId, enrollment.IntakeId,
-                    targetSectionId.Value, excludeEnrollmentId: id);
+                    targetSectionId.Value, excludeEnrollmentId: id, scope);
                 if (sectionError != null) return sectionError;
             }
 
@@ -654,6 +717,149 @@ namespace TanaadCollege.Api.Controllers
                 enrollmentId = id,
                 primarySectionId = targetSectionId,
                 enrollment = dto
+            });
+        }
+
+
+        // ------------------------------------------------------------------
+        // Bulk move between batches (intakes)
+        // ------------------------------------------------------------------
+
+        [Authorize(Roles = "Admin,Staff")]
+        [HttpPost("bulk-move-batch")]
+        public async Task<IActionResult> BulkMoveBatch([FromBody] BulkMoveBatchRequest request)
+        {
+            if (request == null || request.EnrollmentIds == null || request.EnrollmentIds.Count == 0)
+                return BadRequest(new { message = "Select at least one enrollment to move." });
+            if (request.TargetIntakeId <= 0)
+                return BadRequest(new { message = "A target batch (intake) is required." });
+
+            var scope = await _branchScope.GetAsync(User);
+            var enrollmentIds = request.EnrollmentIds.Distinct().ToList();
+
+            var targetIntake = await _db.Intakes.FirstOrDefaultAsync(i => i.Id == request.TargetIntakeId);
+            if (targetIntake == null)
+                return BadRequest(new { message = "Target intake does not exist." });
+            if (!scope.CanAccess(targetIntake.BranchId, allowShared: true))
+                return NotFound(new { message = "Target intake not found." });
+
+            var enrollments = await _db.Enrollments
+                .Include(e => e.Student)
+                .Include(e => e.PrimarySection)
+                .Include(e => e.EnrollmentSections)
+                    .ThenInclude(es => es.ClassSection)
+                .Where(e => enrollmentIds.Contains(e.Id))
+                .ToListAsync();
+            if (enrollments.Count != enrollmentIds.Count)
+                return NotFound(new { message = "One or more enrollments were not found." });
+            if (enrollments.Any(e => !scope.CanAccess(EffectiveBranchId(e))))
+                return NotFound(new { message = "One or more enrollments were not found." });
+
+            // A student must not end up with two active/suspended
+            // enrollments in the same course and target batch.
+            var movingIds = enrollments.Select(e => e.Id).ToHashSet();
+            foreach (var enrollment in enrollments)
+            {
+                var duplicate = await _db.Enrollments.AnyAsync(e =>
+                    e.Id != enrollment.Id
+                    && !movingIds.Contains(e.Id)
+                    && e.StudentId == enrollment.StudentId
+                    && e.CourseId == enrollment.CourseId
+                    && e.IntakeId == request.TargetIntakeId
+                    && (e.Status == "Active" || e.Status == "Suspended"));
+                if (duplicate)
+                {
+                    return Conflict(new
+                    {
+                        message = $"{enrollment.Student?.FullName ?? "A student"} already has an enrollment in this course for batch '{targetIntake.Name}'."
+                    });
+                }
+            }
+
+            ClassSection? targetSection = null;
+            if (request.TargetSectionId.HasValue)
+            {
+                if (request.TargetSectionId.Value <= 0)
+                    return BadRequest(new { message = "Target class section does not exist." });
+                targetSection = await _db.ClassSections
+                    .FirstOrDefaultAsync(cs => cs.Id == request.TargetSectionId.Value);
+                if (targetSection == null)
+                    return BadRequest(new { message = "Target class section does not exist." });
+                if (!scope.CanAccess(targetSection.BranchId, allowShared: true))
+                    return NotFound(new { message = "Target class section not found." });
+                if (targetSection.IntakeId != request.TargetIntakeId)
+                    return BadRequest(new { message = $"Section '{targetSection.SectionName}' does not belong to batch '{targetIntake.Name}'." });
+                if (enrollments.Any(e => e.CourseId != targetSection.CourseId))
+                    return BadRequest(new { message = $"Section '{targetSection.SectionName}' belongs to a different course than one or more selected enrollments." });
+                if (targetSection.BranchId.HasValue &&
+                    enrollments.Any(e => EffectiveBranchId(e).HasValue &&
+                                         EffectiveBranchId(e)!.Value != targetSection.BranchId.Value))
+                    return BadRequest(new { message = $"Section '{targetSection.SectionName}' belongs to a different branch than one or more selected students." });
+                if (!StatusIs(targetSection.Status, "Active"))
+                    return BadRequest(new { message = $"Section '{targetSection.SectionName}' is not active (status: {targetSection.Status}) and cannot take students." });
+
+                var currentCount = await ActiveSectionCountAsync(targetSection.Id);
+                var alreadyThere = enrollments.Count(e =>
+                    StatusIs(e.Status, "Active") &&
+                    (e.PrimarySectionId == targetSection.Id ||
+                     e.EnrollmentSections.Any(es => es.ClassSectionId == targetSection.Id)));
+                var incomingActive = enrollments.Count(e => StatusIs(e.Status, "Active")) - alreadyThere;
+                if (currentCount + incomingActive > targetSection.MaxCapacity)
+                {
+                    return Conflict(new
+                    {
+                        message = $"Section '{targetSection.SectionName}' does not have room for {incomingActive} more active student(s) ({currentCount}/{targetSection.MaxCapacity} already enrolled)."
+                    });
+                }
+            }
+
+            await using var transaction = await _db.Database.BeginTransactionAsync();
+            foreach (var enrollment in enrollments)
+            {
+                enrollment.IntakeId = request.TargetIntakeId;
+
+                // Clear seats from the old batch; payment history,
+                // balances and unpaid months are preserved untouched.
+                var staleLinks = enrollment.EnrollmentSections
+                    .Where(es => es.ClassSection == null ||
+                                 es.ClassSection.IntakeId != request.TargetIntakeId ||
+                                 (targetSection != null && es.ClassSectionId != targetSection.Id))
+                    .ToList();
+                foreach (var link in staleLinks)
+                {
+                    enrollment.EnrollmentSections.Remove(link);
+                    _db.EnrollmentSections.Remove(link);
+                }
+                if (enrollment.PrimarySection != null &&
+                    enrollment.PrimarySection.IntakeId != request.TargetIntakeId)
+                {
+                    enrollment.PrimarySectionId = null;
+                }
+
+                if (targetSection != null)
+                {
+                    enrollment.PrimarySectionId = targetSection.Id;
+                    if (!enrollment.EnrollmentSections.Any(es => es.ClassSectionId == targetSection.Id))
+                    {
+                        var link = new EnrollmentSection
+                        {
+                            EnrollmentId = enrollment.Id,
+                            ClassSectionId = targetSection.Id,
+                            EnrolledAt = DateTime.UtcNow
+                        };
+                        enrollment.EnrollmentSections.Add(link);
+                        _db.EnrollmentSections.Add(link);
+                    }
+                }
+            }
+            await _db.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            var moved = await _monthlyLedger.BuildManyAsync(enrollmentIds);
+            return Ok(new
+            {
+                moved,
+                message = $"{moved.Count} enrollment(s) moved to batch '{targetIntake.Name}'. Payment history and balances were preserved."
             });
         }
 

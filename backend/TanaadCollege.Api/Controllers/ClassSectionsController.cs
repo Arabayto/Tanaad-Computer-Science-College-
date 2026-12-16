@@ -19,11 +19,14 @@ namespace TanaadCollege.Api.Controllers
     {
         private readonly TanaadDbContext _db;
         private readonly ISchedulingConflictService _conflictService;
+        private readonly IBranchScopeService _branchScope;
 
-        public ClassSectionsController(TanaadDbContext db, ISchedulingConflictService conflictService)
+        public ClassSectionsController(TanaadDbContext db, ISchedulingConflictService conflictService,
+            IBranchScopeService branchScope)
         {
             _db = db;
             _conflictService = conflictService;
+            _branchScope = branchScope;
         }
 
         // ------------------------------------------------------------------
@@ -33,7 +36,7 @@ namespace TanaadCollege.Api.Controllers
         private static string? CanonicalSectionStatus(string? status)
         {
             if (string.IsNullOrWhiteSpace(status)) return "Active";
-            foreach (var candidate in new[] { "Active", "Inactive", "Completed" })
+            foreach (var candidate in new[] { "Active", "Inactive", "Completed", "Cancelled" })
             {
                 if (string.Equals(candidate, status.Trim(), StringComparison.OrdinalIgnoreCase))
                     return candidate;
@@ -48,6 +51,7 @@ namespace TanaadCollege.Api.Controllers
         {
             public IActionResult? Error { get; set; }
             public string Status { get; set; } = "Active";
+            public int? BranchId { get; set; }
         }
 
         private async Task<SectionValidation> ValidateSectionRequestAsync(
@@ -96,6 +100,43 @@ namespace TanaadCollege.Api.Controllers
             if (intake == null)
             {
                 result.Error = BadRequest(new { message = "Intake does not exist." });
+                return result;
+            }
+
+            // Branch: supplied branch wins; on update a missing branch
+            // keeps the section's current branch; on create it defaults
+            // to the first branch.
+            if (request.BranchId.HasValue)
+            {
+                if (!await _branchScope.BranchExistsAsync(request.BranchId.Value))
+                {
+                    result.Error = BadRequest(new { message = "Branch does not exist." });
+                    return result;
+                }
+                result.BranchId = request.BranchId;
+            }
+            else if (excludeSectionId.HasValue)
+            {
+                result.BranchId = await _db.ClassSections
+                    .Where(cs => cs.Id == excludeSectionId.Value)
+                    .Select(cs => cs.BranchId)
+                    .FirstOrDefaultAsync();
+            }
+            else
+            {
+                result.BranchId = await _branchScope.FirstBranchIdAsync();
+            }
+
+            if (course.BranchId.HasValue && result.BranchId.HasValue &&
+                course.BranchId.Value != result.BranchId.Value)
+            {
+                result.Error = BadRequest(new { message = $"Course '{course.Name}' belongs to a different branch than this section." });
+                return result;
+            }
+            if (intake.BranchId.HasValue && result.BranchId.HasValue &&
+                intake.BranchId.Value != result.BranchId.Value)
+            {
+                result.Error = BadRequest(new { message = $"Intake '{intake.Name}' belongs to a different branch than this section." });
                 return result;
             }
 
@@ -190,7 +231,7 @@ namespace TanaadCollege.Api.Controllers
             var status = CanonicalSectionStatus(request.Status);
             if (status == null)
             {
-                result.Error = BadRequest(new { message = "Section status must be Active, Inactive, or Completed." });
+                result.Error = BadRequest(new { message = "Section status must be Active, Inactive, Completed, or Cancelled." });
                 return result;
             }
             result.Status = status;
@@ -205,6 +246,7 @@ namespace TanaadCollege.Api.Controllers
             duplicateQuery = request.ModuleId == null
                 ? duplicateQuery.Where(cs => cs.ModuleId == null)
                 : duplicateQuery.Where(cs => cs.ModuleId == request.ModuleId.Value);
+            duplicateQuery = duplicateQuery.Where(cs => cs.BranchId == result.BranchId);
 
             var duplicate = await duplicateQuery.AnyAsync();
 
@@ -305,6 +347,8 @@ namespace TanaadCollege.Api.Controllers
                 EnrolledCount = enrolledCount,
                 AvailableSeats = Math.Max(0, cs.MaxCapacity - enrolledCount),
                 cs.Status,
+                cs.BranchId,
+                BranchName = cs.Branch?.Name,
                 Schedules = BuildScheduleDtos(cs)
             };
         }
@@ -312,6 +356,7 @@ namespace TanaadCollege.Api.Controllers
         private IQueryable<ClassSection> SectionQuery()
         {
             return _db.ClassSections
+                .Include(cs => cs.Branch)
                 .Include(cs => cs.Course)
                 .Include(cs => cs.Module)
                 .Include(cs => cs.Intake)
@@ -368,7 +413,13 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet]
         public async Task<IActionResult> GetSections([FromQuery] int? courseId, [FromQuery] int? intakeId)
         {
+            var scope = await _branchScope.GetAsync(User);
             var query = SectionQuery();
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                query = query.Where(cs => cs.BranchId == null || cs.BranchId == ownBranchId);
+            }
 
             if (courseId.HasValue) query = query.Where(cs => cs.CourseId == courseId.Value);
             if (intakeId.HasValue) query = query.Where(cs => cs.IntakeId == intakeId.Value);
@@ -399,7 +450,9 @@ namespace TanaadCollege.Api.Controllers
                         .ThenInclude(e => e!.Student)
                 .FirstOrDefaultAsync(s => s.Id == id);
 
-            if (cs == null) return NotFound(new { message = $"Section #{id} not found." });
+            var scope = await _branchScope.GetAsync(User);
+            if (cs == null || !scope.CanAccess(cs.BranchId, allowShared: true))
+                return NotFound(new { message = $"Section #{id} not found." });
 
             // Students from links, plus any legacy primary-section-only rows.
             var studentsByEnrollment = new Dictionary<int, (string FullName, object Dto)>();
@@ -445,6 +498,21 @@ namespace TanaadCollege.Api.Controllers
                 });
             }
 
+            if (!scope.IsSuperAdmin)
+            {
+                var visibleEnrollmentIds = await _db.Enrollments
+                    .AsNoTracking()
+                    .Where(e => studentsByEnrollment.Keys.Contains(e.Id) &&
+                        ((e.BranchId ?? (e.Student != null ? e.Student.BranchId : null)) == scope.BranchId
+                         || (scope.IncludesLegacyNullBranch && e.BranchId == null
+                             && (e.Student == null || e.Student.BranchId == null))))
+                    .Select(e => e.Id)
+                    .ToListAsync();
+                var visible = visibleEnrollmentIds.ToHashSet();
+                foreach (var key in studentsByEnrollment.Keys.Where(k => !visible.Contains(k)).ToList())
+                    studentsByEnrollment.Remove(key);
+            }
+
             var students = studentsByEnrollment
                 .OrderBy(kv => kv.Value.FullName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(kv => kv.Key)
@@ -471,6 +539,8 @@ namespace TanaadCollege.Api.Controllers
                 EnrolledCount = enrolledCount,
                 AvailableSeats = Math.Max(0, cs.MaxCapacity - enrolledCount),
                 cs.Status,
+                cs.BranchId,
+                BranchName = cs.Branch?.Name,
                 Schedules = BuildScheduleDtos(cs),
                 Students = students
             });
@@ -493,7 +563,8 @@ namespace TanaadCollege.Api.Controllers
                 RoomId = request.RoomId,
                 MaxCapacity = request.MaxCapacity,
                 Status = validation.Status,
-                CreatedAt = DateTime.UtcNow
+                CreatedAt = DateTime.UtcNow,
+                BranchId = validation.BranchId
             };
 
             _db.ClassSections.Add(section);
@@ -531,6 +602,7 @@ namespace TanaadCollege.Api.Controllers
             section.RoomId = request.RoomId;
             section.MaxCapacity = request.MaxCapacity;
             section.Status = validation.Status;
+            section.BranchId = validation.BranchId;
 
             await _db.SaveChangesAsync();
 
@@ -575,6 +647,15 @@ namespace TanaadCollege.Api.Controllers
         [HttpGet("schedule/{scheduleId:int}")]
         public async Task<IActionResult> GetSchedule(int scheduleId)
         {
+            var scope = await _branchScope.GetAsync(User);
+            var sectionBranchId = await _db.ClassSchedules.AsNoTracking()
+                .Where(sch => sch.Id == scheduleId)
+                .Select(sch => sch.ClassSection != null ? sch.ClassSection.BranchId : null)
+                .FirstOrDefaultAsync();
+            var scheduleExists = await _db.ClassSchedules.AnyAsync(sch => sch.Id == scheduleId);
+            if (!scheduleExists || !scope.CanAccess(sectionBranchId, allowShared: true))
+                return NotFound(new { message = $"Schedule #{scheduleId} not found." });
+
             var dto = await LoadScheduleDtoAsync(scheduleId);
             if (dto == null) return NotFound(new { message = $"Schedule #{scheduleId} not found." });
             return Ok(dto);

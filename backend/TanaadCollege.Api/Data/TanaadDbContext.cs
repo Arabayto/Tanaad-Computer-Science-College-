@@ -34,6 +34,8 @@ namespace TanaadCollege.Api.Data
         public DbSet<ExamResult> ExamResults => Set<ExamResult>();
         public DbSet<GradeScale> GradeScales => Set<GradeScale>();
         public DbSet<Certificate> Certificates => Set<Certificate>();
+        public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
+        public DbSet<BranchTransfer> BranchTransfers => Set<BranchTransfer>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -82,6 +84,31 @@ namespace TanaadCollege.Api.Data
             modelBuilder.Entity<Payment>()
                 .HasIndex(p => p.IdempotencyKey).IsUnique()
                 .HasFilter("\"IdempotencyKey\" IS NOT NULL");
+            modelBuilder.Entity<AttendanceRecord>()
+                .HasIndex(a => new { a.ClassSectionId, a.StudentId, a.Date }).IsUnique();
+            modelBuilder.Entity<User>().HasIndex(u => u.BranchId);
+            modelBuilder.Entity<Student>().HasIndex(s => s.BranchId);
+            modelBuilder.Entity<Course>().HasIndex(c => c.BranchId);
+            modelBuilder.Entity<Intake>().HasIndex(i => i.BranchId);
+            modelBuilder.Entity<ClassSection>().HasIndex(cs => cs.BranchId);
+            modelBuilder.Entity<Enrollment>().HasIndex(e => e.BranchId);
+            modelBuilder.Entity<Payment>().HasIndex(p => p.BranchId);
+            modelBuilder.Entity<BranchTransfer>().HasIndex(t => t.StudentId);
+
+            // Branch relationships (a student has both a current and an
+            // original branch; a transfer has a from and a to branch).
+            modelBuilder.Entity<Student>()
+                .HasOne(s => s.Branch).WithMany()
+                .HasForeignKey(s => s.BranchId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<Student>()
+                .HasOne(s => s.OriginalBranch).WithMany()
+                .HasForeignKey(s => s.OriginalBranchId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<BranchTransfer>()
+                .HasOne(t => t.FromBranch).WithMany()
+                .HasForeignKey(t => t.FromBranchId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<BranchTransfer>()
+                .HasOne(t => t.ToBranch).WithMany()
+                .HasForeignKey(t => t.ToBranchId).OnDelete(DeleteBehavior.Restrict);
 
             // All timestamps are stored in UTC. Date-only values from the
             // browser arrive with DateTimeKind.Unspecified; treat those as UTC

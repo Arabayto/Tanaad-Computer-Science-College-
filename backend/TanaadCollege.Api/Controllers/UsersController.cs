@@ -20,10 +20,12 @@ namespace TanaadCollege.Api.Controllers
     public class UsersController : ControllerBase
     {
         private readonly TanaadDbContext _db;
+        private readonly IBranchScopeService _branchScope;
 
-        public UsersController(TanaadDbContext db)
+        public UsersController(TanaadDbContext db, IBranchScopeService branchScope)
         {
             _db = db;
+            _branchScope = branchScope;
         }
 
         [HttpGet]
@@ -31,6 +33,7 @@ namespace TanaadCollege.Api.Controllers
         {
             var users = await _db.Users
                 .Include(u => u.Role)
+                .Include(u => u.Branch)
                 .OrderBy(u => u.Username)
                 .ToListAsync();
             return Ok(users.Select(ToDto).ToList());
@@ -41,6 +44,7 @@ namespace TanaadCollege.Api.Controllers
         {
             var user = await _db.Users
                 .Include(u => u.Role)
+                .Include(u => u.Branch)
                 .FirstOrDefaultAsync(u => u.Id == id);
             if (user == null)
                 return NotFound(new { message = "User not found." });
@@ -64,6 +68,10 @@ namespace TanaadCollege.Api.Controllers
             if (role == null)
                 return BadRequest(new { message = "Role must be Admin, Staff, Cashier, or Teacher." });
 
+            var (branchId, branchError) = await ResolveBranchAsync(request.BranchId, role.Name, null);
+            if (branchError != null)
+                return BadRequest(new { message = branchError });
+
             var loweredUsername = username.ToLower();
             var loweredEmail = email.ToLower();
             if (await _db.Users.AnyAsync(u => u.Username.ToLower() == loweredUsername))
@@ -78,6 +86,7 @@ namespace TanaadCollege.Api.Controllers
                 FullName = fullName,
                 PasswordHash = PasswordHasher.Hash(request.Password),
                 RoleId = role.Id,
+                BranchId = branchId,
                 IsActive = request.IsActive,
                 TokenVersion = 1,
                 CreatedAt = DateTime.UtcNow
@@ -85,6 +94,9 @@ namespace TanaadCollege.Api.Controllers
             _db.Users.Add(user);
             await _db.SaveChangesAsync();
             user.Role = role;
+            user.Branch = branchId.HasValue
+                ? await _db.Branches.FirstOrDefaultAsync(b => b.Id == branchId.Value)
+                : null;
 
             return CreatedAtAction(nameof(GetUser), new { id = user.Id },
                 new { message = "User created successfully.", user = ToDto(user) });
@@ -95,6 +107,7 @@ namespace TanaadCollege.Api.Controllers
         {
             var user = await _db.Users
                 .Include(u => u.Role)
+                .Include(u => u.Branch)
                 .FirstOrDefaultAsync(u => u.Id == id);
             if (user == null)
                 return NotFound(new { message = "User not found." });
@@ -125,16 +138,25 @@ namespace TanaadCollege.Api.Controllers
             if (await _db.Users.AnyAsync(u => u.Id != id && u.Email.ToLower() == loweredEmail))
                 return Conflict(new { message = "A user with this email already exists." });
 
+            var (branchId, branchError) = await ResolveBranchAsync(request.BranchId, role.Name, user.BranchId);
+            if (branchError != null)
+                return BadRequest(new { message = branchError });
+            var branchChanges = user.BranchId != branchId;
+
             user.Email = email;
             user.FullName = fullName;
             user.RoleId = role.Id;
+            user.BranchId = branchId;
             user.IsActive = request.IsActive;
             // Role/active changes take effect immediately: outstanding
             // tokens for this user stop validating.
-            if (roleChanges || activeChanges)
+            if (roleChanges || activeChanges || branchChanges)
                 user.TokenVersion++;
             await _db.SaveChangesAsync();
             user.Role = role;
+            user.Branch = branchId.HasValue
+                ? await _db.Branches.FirstOrDefaultAsync(b => b.Id == branchId.Value)
+                : null;
 
             return Ok(new { message = "User updated successfully.", user = ToDto(user) });
         }
@@ -199,6 +221,23 @@ namespace TanaadCollege.Api.Controllers
             return int.TryParse(sub, out var id) ? id : null;
         }
 
+        // Admin may stay branchless (Super Admin). Every other role is
+        // assigned to a branch: the supplied one, else the existing
+        // assignment, else the first branch.
+        private async Task<(int? BranchId, string? Error)> ResolveBranchAsync(
+            int? requestedBranchId, string roleName, int? existingBranchId)
+        {
+            if (requestedBranchId.HasValue)
+            {
+                if (!await _branchScope.BranchExistsAsync(requestedBranchId.Value))
+                    return (null, "Branch does not exist.");
+                return (requestedBranchId, null);
+            }
+            if (string.Equals(roleName, "Admin", StringComparison.OrdinalIgnoreCase))
+                return (null, null);
+            return (existingBranchId ?? await _branchScope.FirstBranchIdAsync(), null);
+        }
+
         private static object ToDto(User user) => new
         {
             id = user.Id,
@@ -208,7 +247,10 @@ namespace TanaadCollege.Api.Controllers
             role = user.Role?.Name,
             isActive = user.IsActive,
             lastLoginAt = user.LastLoginAt,
-            createdAt = user.CreatedAt
+            createdAt = user.CreatedAt,
+            branchId = user.BranchId,
+            branchName = user.Branch?.Name,
+            isSuperAdmin = string.Equals(user.Role?.Name, "Admin", StringComparison.OrdinalIgnoreCase)
         };
     }
 }

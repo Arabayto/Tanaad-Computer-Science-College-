@@ -34,22 +34,17 @@ namespace TanaadCollege.Api.Data
                 "Short professional courses (2 months) for working specialists. Runs on Thursday and Friday. No exams.",
                 false, "Thursday and Friday");
             var catDiploma = EnsureCategory(context, "Diploma in ICT", "DIP",
-                "9-month comprehensive technical diploma with modular exams. Available in Normal (Sat-Wed) and Weekend (Thu-Fri) tracks.",
+                "8-month comprehensive technical diploma with modular exams. Available in Normal (Sat-Wed) and Weekend (Thu-Fri) tracks.",
                 true, "Saturday to Wednesday");
             var catBasic = EnsureCategory(context, "Basic Computer Application", "BCA",
                 "3-month foundational IT office skills program with monthly fee progression ($10, $7, $25). Includes exams.",
                 true, "Saturday to Wednesday");
             context.SaveChanges();
 
-            var courseDiploma = EnsureCourse(context, "Diploma in ICT", "DIP-ICT", catDiploma.Id, 9, 180.00m,
-                true, "Normal", "9-Month Professional Information and Communications Technology Diploma");
+            var courseDiploma = EnsureCourse(context, "Diploma in ICT", "DIP-ICT", catDiploma.Id, 8, 180.00m,
+                true, "Normal", "8-Month Professional Information and Communications Technology Diploma");
             context.SaveChanges();
-            EnsureModule(context, courseDiploma.Id, "Hardware (A+)", "Computer architecture, assembly, repair & troubleshooting", 2, 1, 1, 2);
-            EnsureModule(context, courseDiploma.Id, "Multimedia", "Digital audio, video, graphics & content production", 1, 2, 3, 3);
-            EnsureModule(context, courseDiploma.Id, "Web Design", "HTML5, CSS3, JavaScript, and responsive UI design", 2, 3, 4, 5);
-            EnsureModule(context, courseDiploma.Id, "Networking", "TCP/IP, routing, switching, LAN configuration & network security", 1, 4, 6, 6);
-            EnsureModule(context, courseDiploma.Id, "Database", "Relational database design, SQL querying, and administration", 1, 5, 7, 7);
-            EnsureModule(context, courseDiploma.Id, "Programming", "Foundations of modern programming, algorithms & logic", 1, 6, 8, 8);
+            ReconcileDiplomaModules(context, courseDiploma);
 
             var courseBasic = EnsureCourse(context, "Basic Computer Application", "BCA-01", catBasic.Id, 3, 42.00m,
                 true, "Normal", "3-Month Comprehensive Foundations of Computing & Office Applications");
@@ -83,6 +78,152 @@ namespace TanaadCollege.Api.Data
             EnsureIntakes(context);
             EnsureGradeScales(context);
             EnsureFeeStructure(context, courseBasic.Id);
+            context.SaveChanges();
+            BackfillBranches(context);
+        }
+
+
+        // Diploma in ICT is exactly these 8 one-month components, in order.
+        // Existing modules are renamed/repurposed in place so exam and
+        // section links survive (Hardware (A+) becomes A+ Month 1, the
+        // old two-month Web Design becomes month 4 and Web Development
+        // (JavaScript) is added as month 5, and so on). Missing components
+        // are created; Basic Computer Application is untouched.
+        private static void ReconcileDiplomaModules(TanaadDbContext context, Course course)
+        {
+            var desired = new[]
+            {
+                ("A+ Month 1", "Computer architecture, assembly, repair & troubleshooting", 1),
+                ("A+ Month 2", "Operating systems, diagnostics, maintenance & support", 2),
+                ("Multimedia", "Digital audio, video, graphics & content production", 3),
+                ("Web Design", "HTML5, CSS3 and responsive UI design", 4),
+                ("Web Development (JavaScript)", "JavaScript programming for interactive web applications", 5),
+                ("Networking", "TCP/IP, routing, switching, LAN configuration & network security", 6),
+                ("Database", "Relational database design, SQL querying, and administration", 7),
+                ("Programming", "Foundations of modern programming, algorithms & logic", 8)
+            };
+            var aliases = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["A+ Month 1"] = new[] { "Hardware (A+)", "Hardware", "A+" },
+                ["A+ Month 2"] = new[] { "Hardware (A+) Month 2", "A+ 2" },
+                ["Web Development (JavaScript)"] = new[] { "Web Development", "JavaScript" }
+            };
+
+            var modules = context.CurriculumModules
+                .Where(m => m.CourseId == course.Id)
+                .OrderBy(m => m.SequenceOrder).ThenBy(m => m.Id)
+                .ToList();
+            var claimed = new HashSet<int>();
+            var missing = new List<(string Name, string Description, int Month)>();
+
+            foreach (var (name, description, month) in desired)
+            {
+                var module = modules.FirstOrDefault(m =>
+                    !claimed.Contains(m.Id) &&
+                    (string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase) ||
+                     (aliases.TryGetValue(name, out var names) &&
+                      names.Any(a => string.Equals(m.Name, a, StringComparison.OrdinalIgnoreCase)))));
+                if (module == null)
+                {
+                    missing.Add((name, description, month));
+                    continue;
+                }
+                claimed.Add(module.Id);
+                module.Name = name;
+                module.Description = description;
+                module.DurationMonths = 1;
+                module.SequenceOrder = month;
+                module.StartMonth = month;
+                module.EndMonth = month;
+                module.ExamRequired = true;
+                module.IsActive = true;
+            }
+
+            // Repurpose leftover modules for missing components before
+            // creating new rows, so a module carrying exams is renamed
+            // rather than deleted.
+            var leftovers = modules.Where(m => !claimed.Contains(m.Id)).ToList();
+            foreach (var (name, description, month) in missing)
+            {
+                var reuse = leftovers.FirstOrDefault();
+                if (reuse != null)
+                {
+                    leftovers.Remove(reuse);
+                    claimed.Add(reuse.Id);
+                    reuse.Name = name;
+                    reuse.Description = description;
+                    reuse.DurationMonths = 1;
+                    reuse.SequenceOrder = month;
+                    reuse.StartMonth = month;
+                    reuse.EndMonth = month;
+                    reuse.ExamRequired = true;
+                    reuse.IsActive = true;
+                }
+                else
+                {
+                    EnsureModule(context, course.Id, name, description, 1, month, month, month);
+                }
+            }
+
+            // Anything still left over is not part of the 8 components.
+            // Move its exam/section links to the component in the same
+            // month (or the last component) and remove the extra row;
+            // exam history itself is never deleted.
+            if (leftovers.Count > 0)
+            {
+                context.SaveChanges();
+                var components = context.CurriculumModules
+                    .Where(m => m.CourseId == course.Id && claimed.Contains(m.Id))
+                    .ToList();
+                foreach (var extra in leftovers)
+                {
+                    var target = components
+                        .OrderBy(m => Math.Abs(m.StartMonth - extra.StartMonth))
+                        .ThenBy(m => m.SequenceOrder)
+                        .FirstOrDefault();
+                    if (target != null)
+                    {
+                        foreach (var exam in context.Exams.Where(e => e.ModuleId == extra.Id))
+                            exam.ModuleId = target.Id;
+                        foreach (var section in context.ClassSections.Where(cs => cs.ModuleId == extra.Id))
+                            section.ModuleId = target.Id;
+                    }
+                    context.CurriculumModules.Remove(extra);
+                }
+            }
+
+            course.DurationMonths = 8;
+            context.SaveChanges();
+        }
+
+        // Backfill branch assignments for rows that predate branches.
+        // Runs on every start; each statement only touches null rows, so
+        // it is idempotent and never overwrites a real assignment. This
+        // EF version covers fresh/non-Npgsql databases; the Npgsql DDL
+        // in EnsureSchemaUpgrades does the same for the live database
+        // before seeding.
+        private static void BackfillBranches(TanaadDbContext context)
+        {
+            var firstBranchId = context.Branches.OrderBy(b => b.Id)
+                .Select(b => (int?)b.Id).FirstOrDefault();
+            if (!firstBranchId.HasValue) return;
+
+            foreach (var student in context.Students.Where(s => s.BranchId == null))
+                student.BranchId = firstBranchId;
+            context.SaveChanges();
+            foreach (var student in context.Students.Where(s => s.OriginalBranchId == null))
+                student.OriginalBranchId = student.BranchId;
+            foreach (var enrollment in context.Enrollments.Where(e => e.BranchId == null))
+                enrollment.BranchId = firstBranchId;
+            foreach (var payment in context.Payments.Where(p => p.BranchId == null))
+                payment.BranchId = firstBranchId;
+            foreach (var section in context.ClassSections.Where(cs => cs.BranchId == null))
+                section.BranchId = firstBranchId;
+            foreach (var user in context.Users
+                         .Include(u => u.Role)
+                         .Where(u => u.BranchId == null &&
+                                     (u.Role == null || u.Role.Name.ToLower() != "admin")))
+                user.BranchId = firstBranchId;
             context.SaveChanges();
         }
 
@@ -242,6 +383,10 @@ namespace TanaadCollege.Api.Data
             }
             if (needStaff)
             {
+                // Branch users belong to a branch; Admin stays null
+                // (Super Admin sees all branches).
+                var firstBranchId = context.Branches.OrderBy(b => b.Id)
+                    .Select(b => (int?)b.Id).FirstOrDefault();
                 context.Users.Add(new User
                 {
                     Username = "staff",
@@ -249,6 +394,7 @@ namespace TanaadCollege.Api.Data
                     FullName = "Admissions Staff",
                     PasswordHash = PasswordHasher.Hash(staffPassword!),
                     RoleId = staffRole.Id,
+                    BranchId = firstBranchId,
                     IsActive = true
                 });
             }
@@ -505,7 +651,38 @@ namespace TanaadCollege.Api.Data
                 // Branches table added after first release: EnsureCreated will
                 // not create it on the existing live database, so create it here.
                 "CREATE TABLE IF NOT EXISTS \"Branches\" (\"Id\" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \"Name\" character varying(100) NOT NULL, \"Code\" character varying(20) NOT NULL DEFAULT '', \"Address\" text NOT NULL DEFAULT '', \"Phone\" text NOT NULL DEFAULT '', \"IsActive\" boolean NOT NULL DEFAULT true, \"CreatedAt\" timestamp with time zone NOT NULL DEFAULT now())",
-                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_Branches_Name\" ON \"Branches\" (\"Name\")"
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_Branches_Name\" ON \"Branches\" (\"Name\")",
+                // Branch scoping columns (additive only; existing rows are
+                // backfilled to the first branch below, never deleted).
+                "ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
+                "ALTER TABLE \"Students\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
+                "ALTER TABLE \"Students\" ADD COLUMN IF NOT EXISTS \"OriginalBranchId\" integer NULL",
+                "ALTER TABLE \"Courses\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
+                "ALTER TABLE \"Intakes\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
+                "ALTER TABLE \"ClassSections\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
+                "ALTER TABLE \"Enrollments\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"FeeMonth\" character varying(7) NOT NULL DEFAULT ''",
+                "CREATE TABLE IF NOT EXISTS \"AttendanceRecords\" (\"Id\" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \"ClassSectionId\" integer NOT NULL, \"StudentId\" integer NOT NULL, \"EnrollmentId\" integer NOT NULL, \"Date\" timestamp with time zone NOT NULL, \"Status\" character varying(20) NOT NULL DEFAULT 'Present', \"MarkedBy\" character varying(100) NOT NULL DEFAULT '', \"CreatedAt\" timestamp with time zone NOT NULL DEFAULT now(), \"UpdatedAt\" timestamp with time zone NOT NULL DEFAULT now())",
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_AttendanceRecords_ClassSectionId_StudentId_Date\" ON \"AttendanceRecords\" (\"ClassSectionId\", \"StudentId\", \"Date\")",
+                "CREATE TABLE IF NOT EXISTS \"BranchTransfers\" (\"Id\" integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \"StudentId\" integer NOT NULL, \"FromBranchId\" integer NULL, \"ToBranchId\" integer NOT NULL, \"TransferredBy\" character varying(100) NOT NULL DEFAULT '', \"Notes\" text NOT NULL DEFAULT '', \"CreatedAt\" timestamp with time zone NOT NULL DEFAULT now())",
+                "CREATE INDEX IF NOT EXISTS \"IX_Users_BranchId\" ON \"Users\" (\"BranchId\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Students_BranchId\" ON \"Students\" (\"BranchId\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Courses_BranchId\" ON \"Courses\" (\"BranchId\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Intakes_BranchId\" ON \"Intakes\" (\"BranchId\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_ClassSections_BranchId\" ON \"ClassSections\" (\"BranchId\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Enrollments_BranchId\" ON \"Enrollments\" (\"BranchId\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Payments_BranchId\" ON \"Payments\" (\"BranchId\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_BranchTransfers_StudentId\" ON \"BranchTransfers\" (\"StudentId\")",
+                // Backfill: everything that predates branches belongs to
+                // the first branch. Courses/intakes stay null = shared.
+                // Admin users stay null = Super Admin.
+                "UPDATE \"Students\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL",
+                "UPDATE \"Students\" SET \"OriginalBranchId\" = \"BranchId\" WHERE \"OriginalBranchId\" IS NULL",
+                "UPDATE \"Enrollments\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL",
+                "UPDATE \"Payments\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL",
+                "UPDATE \"ClassSections\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL",
+                "UPDATE \"Users\" SET \"BranchId\" = (SELECT MIN(\"Id\") FROM \"Branches\") WHERE \"BranchId\" IS NULL AND \"RoleId\" IN (SELECT \"Id\" FROM \"Roles\" WHERE lower(\"Name\") <> 'admin')"
             };
 
             foreach (var sql in statements)

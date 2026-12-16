@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using TanaadCollege.Api.Data;
 using TanaadCollege.Api.DTOs;
 using TanaadCollege.Api.Models;
+using TanaadCollege.Api.Services;
 
 namespace TanaadCollege.Api.Controllers
 {
@@ -16,10 +17,12 @@ namespace TanaadCollege.Api.Controllers
     public class SettingsController : ControllerBase
     {
         private readonly TanaadDbContext _db;
+        private readonly IBranchScopeService _branchScope;
 
-        public SettingsController(TanaadDbContext db)
+        public SettingsController(TanaadDbContext db, IBranchScopeService branchScope)
         {
             _db = db;
+            _branchScope = branchScope;
         }
 
         // ------------------------------------------------------------------
@@ -168,6 +171,14 @@ namespace TanaadCollege.Api.Controllers
                 .Include(f => f.Items)
                 .AsQueryable();
 
+            var scope = await _branchScope.GetAsync(User);
+            if (!scope.IsSuperAdmin)
+            {
+                var ownBranchId = scope.BranchId;
+                query = query.Where(f =>
+                    (f.Course == null || f.Course.BranchId == null || f.Course.BranchId == ownBranchId) &&
+                    (f.Intake == null || f.Intake.BranchId == null || f.Intake.BranchId == ownBranchId));
+            }
             if (courseId.HasValue) query = query.Where(f => f.CourseId == courseId.Value);
             if (intakeId.HasValue) query = query.Where(f => f.IntakeId == intakeId.Value);
 
@@ -179,7 +190,10 @@ namespace TanaadCollege.Api.Controllers
         public async Task<IActionResult> GetFeeStructure(int id)
         {
             var structure = await LoadFeeStructureAsync(id);
-            if (structure == null)
+            var scope = await _branchScope.GetAsync(User);
+            if (structure == null ||
+                !scope.CanAccess(structure.Course?.BranchId, allowShared: true) ||
+                !scope.CanAccess(structure.Intake?.BranchId, allowShared: true))
                 return NotFound(new { message = $"Fee structure #{id} not found." });
             return Ok(FeeStructureDto(structure));
         }

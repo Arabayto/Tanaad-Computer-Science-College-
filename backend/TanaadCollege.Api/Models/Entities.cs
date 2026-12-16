@@ -18,6 +18,9 @@ namespace TanaadCollege.Api.Models
         public string FullName { get; set; } = string.Empty;
         public int RoleId { get; set; }
         public Role? Role { get; set; }
+        // Null for Admin (Super Admin sees all branches); set for branch users.
+        public int? BranchId { get; set; }
+        public Branch? Branch { get; set; }
         public bool IsActive { get; set; } = true;
         public int TokenVersion { get; set; } = 1;
         public DateTime? LastLoginAt { get; set; }
@@ -65,6 +68,10 @@ namespace TanaadCollege.Api.Models
         [MaxLength(30)]
         public string Status { get; set; } = "Active"; // Active, Inactive, Completed, Suspended
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public int? BranchId { get; set; }
+        public Branch? Branch { get; set; }
+        public int? OriginalBranchId { get; set; }
+        public Branch? OriginalBranch { get; set; }
 
         // Navigation
         public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
@@ -109,6 +116,9 @@ namespace TanaadCollege.Api.Models
         public string DefaultScheduleType { get; set; } = "Normal"; // Normal, Weekend, Both
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        // Null = shared across all branches.
+        public int? BranchId { get; set; }
+        public Branch? Branch { get; set; }
 
         public ICollection<CurriculumModule> Modules { get; set; } = new List<CurriculumModule>();
         public ICollection<ClassSection> ClassSections { get; set; } = new List<ClassSection>();
@@ -144,6 +154,9 @@ namespace TanaadCollege.Api.Models
         public bool RegistrationOpen { get; set; } = true;
         public string Notes { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        // Null = shared across all branches.
+        public int? BranchId { get; set; }
+        public Branch? Branch { get; set; }
 
         public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
         public ICollection<ClassSection> ClassSections { get; set; } = new List<ClassSection>();
@@ -213,6 +226,8 @@ namespace TanaadCollege.Api.Models
         [MaxLength(30)]
         public string Status { get; set; } = "Active";
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public int? BranchId { get; set; }
+        public Branch? Branch { get; set; }
 
         public ICollection<ClassSchedule> Schedules { get; set; } = new List<ClassSchedule>();
         public ICollection<EnrollmentSection> EnrollmentSections { get; set; } = new List<EnrollmentSection>();
@@ -260,6 +275,8 @@ namespace TanaadCollege.Api.Models
         public string Status { get; set; } = "Active"; // Active, Completed, Dropped, Suspended
         public DateTime? CompletedAt { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public int? BranchId { get; set; }
+        public Branch? Branch { get; set; }
 
         public ICollection<EnrollmentSection> EnrollmentSections { get; set; } = new List<EnrollmentSection>();
         public ICollection<Payment> Payments { get; set; } = new List<Payment>();
@@ -307,6 +324,11 @@ namespace TanaadCollege.Api.Models
         [MaxLength(100)]
         public string VoidedBy { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public int? BranchId { get; set; }
+        public Branch? Branch { get; set; }
+        // Fee month this payment covers, yyyy-MM; "" for legacy rows.
+        [MaxLength(7)]
+        public string FeeMonth { get; set; } = string.Empty;
     }
 
     public class FeeStructure
@@ -414,6 +436,39 @@ namespace TanaadCollege.Api.Models
         public DateTime? RevokedAt { get; set; }
         [MaxLength(255)]
         public string RevokeReason { get; set; } = string.Empty;
+        public string Notes { get; set; } = string.Empty;
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    public class AttendanceRecord
+    {
+        public int Id { get; set; }
+        public int ClassSectionId { get; set; }
+        public ClassSection? ClassSection { get; set; }
+        public int StudentId { get; set; }
+        public Student? Student { get; set; }
+        public int EnrollmentId { get; set; }
+        public Enrollment? Enrollment { get; set; }
+        public DateTime Date { get; set; }
+        [MaxLength(20)]
+        public string Status { get; set; } = "Present"; // Present, Absent, Late, Excused
+        [MaxLength(100)]
+        public string MarkedBy { get; set; } = string.Empty;
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    public class BranchTransfer
+    {
+        public int Id { get; set; }
+        public int StudentId { get; set; }
+        public Student? Student { get; set; }
+        public int? FromBranchId { get; set; }
+        public Branch? FromBranch { get; set; }
+        public int ToBranchId { get; set; }
+        public Branch? ToBranch { get; set; }
+        [MaxLength(100)]
+        public string TransferredBy { get; set; } = string.Empty;
         public string Notes { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
