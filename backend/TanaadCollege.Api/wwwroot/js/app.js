@@ -612,12 +612,10 @@ function openStudentForm(studentId = null) {
     <form id="student-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       ${field('Full name *', textInput('fullName', s?.fullName || '', 'required maxlength="120"'))}
       ${field('Student ID (optional)', textInput('studentId', s?.studentId || '', 'maxlength="30" placeholder="Auto-generated if blank"'))}
-      ${field('Gender', selectInput('gender', ['Male', 'Female', 'Other'], s?.gender || 'Male'))}
-      ${field('Status', selectInput('status', ['Active', 'Inactive', 'Suspended', 'Completed'], s?.status || 'Active'))}
+      ${field('Gender', selectInput('gender', ['Male', 'Female'], s?.gender || 'Male'))}
       ${field('Phone', textInput('phone', s?.phone || '', 'maxlength="30" inputmode="tel"'))}
       ${field('Email', `<input name="email" type="email" value="${esc(s?.email || '')}" class="${inputCls}" maxlength="120">`)}
       ${field('Date of birth', dateInput('dateOfBirth', s?.dateOfBirth || '', `max="${todayInput()}"`))}
-      ${field('City', textInput('city', s?.city || 'Mogadishu', 'maxlength="100"'))}
       <div class="sm:col-span-2">${field('Address', textInput('address', s?.address || '', 'maxlength="255"'))}</div>
       <div class="sm:col-span-2">${field('Notes', `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000">${esc(s?.notes || '')}</textarea>`)}</div>
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Register Student')}</div>
@@ -625,9 +623,9 @@ function openStudentForm(studentId = null) {
   document.getElementById('student-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
       fullName: fd.get('fullName').trim(), studentId: fd.get('studentId').trim() || null,
-      gender: fd.get('gender'), status: fd.get('status'), phone: fd.get('phone').trim(),
+      gender: fd.get('gender'), status: s?.status || 'Active', phone: fd.get('phone').trim(),
       email: fd.get('email').trim(), dateOfBirth: fd.get('dateOfBirth') || null,
-      city: fd.get('city').trim(), address: fd.get('address').trim(),
+      city: 'Hargeisa', address: fd.get('address').trim(),
       photoUrl: s?.photoUrl || '', notes: fd.get('notes').trim()
     };
     if (s) await apiJson(`/api/students/${s.id}`, 'PUT', body);
@@ -792,7 +790,6 @@ function openEnrollmentForm(preset = {}) {
       ${field('Class section', `<span id="enrollment-section-wrap">${sectionOptions(courseId, intakeId, existing?.primarySectionId || '')}</span>`)}
       ${field('Schedule type', selectInput('scheduleType', ['Normal', 'Weekend'],
         existing?.scheduleType || (course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal')))}
-      ${field('Status', selectInput('status', ['Active', 'Suspended', 'Completed', 'Dropped'], existing?.status || 'Active'))}
       ${field('Start date', dateInput('startDate', existing?.startDate || todayInput()))}
       ${field('Expected end date', dateInput('expectedEndDate', existing?.expectedEndDate || ''), 'Leave blank to calculate from course duration.')}
       ${field('Tuition fee ($)', numberInput('tuitionFee', existing?.tuitionFee ?? course?.defaultFee ?? '', 'min="0" step="0.01"'))}
@@ -903,7 +900,6 @@ function openSectionForm(sectionId = null) {
   openModal(modalShell(s ? 'Edit Class Section' : 'Add Class Section', `
     <form id="section-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       ${field('Section name *', textInput('sectionName', s?.sectionName || '', 'required maxlength="80" placeholder="Section A"'))}
-      ${field('Status', selectInput('status', ['Active', 'Inactive', 'Completed'], s?.status || 'Active'))}
       ${field('Course *', selectInput('courseId',
         state.courses.filter(c => c.isActive || c.id === num(courseId)).map(c => ({ value: c.id, label: c.name })),
         courseId, 'required onchange="refreshSectionModules(this.form)"'))}
@@ -1320,8 +1316,7 @@ function renderPayments() {
           ${btn('Receipt', `showReceiptModal('${esc(p.receiptNumber)}')`)}
           ${isAdmin() && !p.isVoided ? btn('Void', `voidPayment(${p.id})`, 'red') : ''}
         </div></td></tr>`).join(''))
-    : emptyState('fa-wallet', 'No payments found', 'Record a payment or clear the search.',
-        `<div class="mt-4">${btn('Record Payment', 'openPaymentForm()', 'green', 'fa-dollar-sign')}</div>`)}`;
+    : emptyState('fa-wallet', 'No payments found', 'Record a payment or clear the search.')}`;
 }
 
 function payableEnrollments() {
@@ -1814,7 +1809,6 @@ function openRoomForm(roomId = null) {
     <form id="room-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       ${field('Room name *', textInput('name', r?.name || '', 'required maxlength="60"'))}
       ${field('Capacity *', numberInput('capacity', r?.capacity ?? 30, 'required min="1" max="10000"'))}
-      ${field('Status', selectInput('status', ['Available', 'Maintenance', 'Unavailable'], r?.status || 'Available'))}
       <div class="sm:col-span-2">${field('Notes',
         `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000">${esc(r?.notes || '')}</textarea>`)}</div>
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(r ? 'Save Changes' : 'Add Room')}</div>
@@ -1844,7 +1838,6 @@ function openInstructorForm(instructorId = null) {
       ${field('Specialization', textInput('specialization', i?.specialization || '', 'maxlength="120"'))}
       ${field('Phone', textInput('phone', i?.phone || '', 'maxlength="30" inputmode="tel"'))}
       ${field('Email', `<input name="email" type="email" value="${esc(i?.email || '')}" class="${inputCls}" maxlength="120">`)}
-      ${field('Status', selectInput('status', ['Active', 'Inactive'], i?.status || 'Active'))}
       <div class="sm:col-span-2">${field('Notes',
         `<textarea name="notes" rows="2" class="${inputCls}" maxlength="2000">${esc(i?.notes || '')}</textarea>`)}</div>
       <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(i ? 'Save Changes' : 'Add Instructor')}</div>
