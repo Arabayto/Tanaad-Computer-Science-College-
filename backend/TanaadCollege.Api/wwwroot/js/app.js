@@ -608,13 +608,29 @@ function renderCurrentViewKeepFocus(input) {
 
 function openStudentForm(studentId = null) {
   const s = studentId ? state.students.find(x => x.id === studentId) : null;
+  const courseId = state.courses.find(c => c.isActive)?.id || '';
+  const sortedIntakes = [...state.intakes].sort((a, b) =>
+    (b.registrationOpen ? 1 : 0) - (a.registrationOpen ? 1 : 0));
+  const intakeId = sortedIntakes.find(i => i.registrationOpen)?.id || sortedIntakes[0]?.id || '';
   openModal(modalShell(s ? 'Edit Student' : 'Register Student', `
     <form id="student-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       ${field('Full name *', textInput('fullName', s?.fullName || '', 'required maxlength="120"'))}
       ${field('Student ID (optional)', textInput('studentId', s?.studentId || '', 'maxlength="30" placeholder="Auto-generated if blank"'))}
       ${field('Gender', selectInput('gender', ['Male', 'Female'], s?.gender || 'Male'))}
       ${field('Phone', textInput('phone', s?.phone || '', 'maxlength="30" inputmode="tel"'))}
-      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Register Student')}</div>
+      ${s ? '' : `
+      ${field('Course *', selectInput('courseId',
+        [{ value: '', label: 'Select course…' },
+         ...state.courses.filter(c => c.isActive)
+          .map(c => ({ value: c.id, label: `${c.name} — ${money(c.defaultFee)}` }))], courseId,
+        'required onchange="refreshStudentSections(this.form)"'))}
+      ${field('Intake *', selectInput('intakeId',
+        [{ value: '', label: 'Select intake…' },
+         ...sortedIntakes.map(i => ({ value: i.id, label: i.name + (i.registrationOpen ? ' (open)' : ' (closed)') }))],
+        intakeId, 'required onchange="refreshStudentSections(this.form)"'))}
+      <div class="sm:col-span-2">${field('Class section (optional)',
+        `<span id="student-section-wrap">${sectionOptions(courseId, intakeId, '')}</span>`)}</div>`}
+      <div class="sm:col-span-2 flex gap-3 justify-end">${formButtons(s ? 'Save Changes' : 'Register & Enroll')}</div>
     </form>`));
   document.getElementById('student-form').addEventListener('submit', event => submitForm(event, async fd => {
     const body = {
@@ -622,13 +638,41 @@ function openStudentForm(studentId = null) {
       gender: fd.get('gender'), status: s?.status || 'Active', phone: fd.get('phone').trim(),
       city: 'Hargeisa', photoUrl: s?.photoUrl || ''
     };
-    if (s) await apiJson(`/api/students/${s.id}`, 'PUT', body);
-    else await apiJson('/api/students', 'POST', body);
-    closeModal();
-    showToast(s ? 'Student updated.' : 'Student registered.', 'success');
-    await reload(['students', 'dashboard']);
+    if (s) {
+      await apiJson(`/api/students/${s.id}`, 'PUT', body);
+      closeModal();
+      showToast('Student updated.', 'success');
+      await reload(['students', 'dashboard']);
+      renderCurrentView();
+      return;
+    }
+    const created = await apiJson('/api/students', 'POST', body);
+    const newStudentId = created?.id ?? created?.student?.id;
+    const course = state.courses.find(c => c.id === num(fd.get('courseId')));
+    try {
+      if (!newStudentId) throw new Error('Student was created but no student ID was returned.');
+      await apiJson('/api/enrollments', 'POST', {
+        studentId: num(newStudentId), courseId: num(fd.get('courseId')),
+        intakeId: num(fd.get('intakeId')),
+        primarySectionId: fd.get('primarySectionId') ? num(fd.get('primarySectionId')) : null,
+        scheduleType: course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal',
+        startDate: todayInput(), expectedEndDate: todayInput(),
+        tuitionFee: null, certificateFee: 0, discount: 0
+      });
+      closeModal();
+      showToast('Student registered and enrolled.', 'success');
+    } catch (err) {
+      closeModal();
+      showToast(`Student registered, but enrollment failed: ${err.message}`, 'error');
+    }
+    await reload(['students', 'enrollments', 'sections', 'dashboard']);
     renderCurrentView();
   }));
+}
+function refreshStudentSections(form) {
+  const courseId = form.querySelector('[name="courseId"]').value;
+  const intakeId = form.querySelector('[name="intakeId"]').value;
+  document.getElementById('student-section-wrap').innerHTML = sectionOptions(courseId, intakeId);
 }
 
 async function deleteStudent(studentId) {
