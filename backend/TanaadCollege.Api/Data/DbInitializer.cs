@@ -39,6 +39,13 @@ namespace TanaadCollege.Api.Data
                 context, managerRole, cashierRole);
             if (!productionClean)
                 EnsureUsers(context, managerRole, cashierRole);
+
+            // One-time Manager/Cashier password rotation, gated by
+            // the TANAAD_PASSWORD_ROTATION env token (see
+            // Services/PasswordRotation.cs). No token = no change.
+            // Only the two password hashes + token versions change;
+            // college data is never touched.
+            PasswordRotation.ApplyIfRequested(context);
             EnsureTimeSlots(context);
             EnsureRooms(context);
             EnsureInstructors(context);
