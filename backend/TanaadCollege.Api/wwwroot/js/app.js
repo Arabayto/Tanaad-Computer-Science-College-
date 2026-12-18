@@ -4990,7 +4990,7 @@ function transcriptHtml(enrollment, course) {
         <span class="transcript-exam"><span class="font-semibold">${esc(group.label)}</span>
           ${group.sub ? `<span class="block text-xs" style="color:var(--text-3)">${esc(group.sub)}</span>` : ''}
           ${result && exam ? `<span class="block text-xs" style="color:var(--text-3)">${fmtDate(exam.examDate)}</span>` : ''}</span>
-        <span>${status}</span>
+        <span class="transcript-status">${status}</span>
         ${enter ? `<span class="transcript-entry">
           <span class="marks-input">${numberInput(`mark-${enrollment.id}-${group.key}`,
             draft ? draft.marks : marksValue,
@@ -5067,15 +5067,15 @@ function renderExams() {
           <button type="button" class="exam-student-head" aria-expanded="${open}"
               onclick="toggleExamStudent(${en.id})">
             <span class="avatar" aria-hidden="true">${esc(initials(name))}</span>
-            <span class="exam-student-who"><span class="font-semibold">${esc(titleCase(name))}</span>
-              <span class="block text-xs mono" style="color:var(--text-3)">${esc(meta)}</span></span>
-            <span class="exam-progress"><span class="font-semibold nowrap">${t.doneCount}/${t.total} done</span>
+            <span class="exam-student-who"><span class="exam-student-name-line"><span class="font-semibold exam-student-name">${esc(titleCase(name))}</span><span class="exam-done-badge">${t.doneCount}/${t.total} done</span></span>
+              <span class="exam-student-meta text-xs" style="color:var(--text-3)">${esc(meta)}</span></span>
+            <span class="exam-progress" aria-label="${t.doneCount} of ${t.total} exams done">
               ${t.absentCount ? `<span class="block text-xs" style="color:var(--danger)">${t.absentCount} absent</span>` : ''}
-              <span class="progress block mt-1"><span style="display:block;height:100%;width:${pct}%;background:var(--brand)"></span></span></span>
+              <span class="progress block"><span style="display:block;height:100%;width:${pct}%;background:var(--brand)"></span></span></span>
             <span class="exam-average nowrap">${t.average === null
               ? '<span style="color:var(--text-3)">No marks yet</span>'
               : `<strong>${t.average.toFixed(0)}%</strong> <span class="text-xs" style="color:var(--text-3)">average</span>`}</span>
-            <i class="fa-solid fa-chevron-${open ? 'up' : 'down'}" aria-hidden="true"></i>
+            <i class="exam-chevron fa-solid fa-chevron-${open ? 'up' : 'down'}" aria-hidden="true"></i>
           </button>
           ${open ? transcriptHtml(en, course) : ''}
         </section>`;

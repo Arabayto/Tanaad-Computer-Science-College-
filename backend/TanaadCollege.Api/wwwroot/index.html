@@ -597,9 +597,10 @@
 
     /* Exams & Grading student-first: two course tabs, student cards with
        expandable transcript. Desktop table rows; stacked on phones. */
-    .exam-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
-    .exam-tab{min-height:48px;padding:0 20px;border-radius:12px;border:1px solid var(--border);
-      background:#fff;font-weight:700;font-size:15px;color:var(--text-2);cursor:pointer}
+    .exam-tabs{display:flex;gap:8px;flex-wrap:nowrap;margin-bottom:16px;max-width:680px}
+    .exam-tab{flex:1 1 0;min-width:0;min-height:48px;padding:10px 14px;border-radius:12px;
+      border:1px solid var(--border);background:#fff;font-weight:700;font-size:15px;
+      line-height:1.25;white-space:normal;text-align:center;color:var(--text-2);cursor:pointer}
     .exam-tab.is-active{background:var(--brand);border-color:var(--brand);color:#fff}
     .exam-students{display:grid;gap:12px}
     .exam-student{padding:0;overflow:hidden}
@@ -608,6 +609,13 @@
       padding:16px 20px;background:none;border:0;cursor:pointer;min-height:72px}
     .exam-student-head:hover{background:#f8fafc}
     .exam-student-who{min-width:0;overflow-wrap:break-word}
+    .exam-student-name-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0}
+    .exam-student-name{min-width:0;overflow-wrap:break-word}
+    .exam-done-badge{flex:none;padding:2px 9px;border-radius:999px;background:var(--brand-50);
+      color:var(--brand-700);font-size:12px;font-weight:700;white-space:nowrap}
+    .exam-student-meta{display:block;margin-top:2px;white-space:normal;overflow-wrap:break-word;line-height:1.45}
+    .exam-progress{min-width:0}
+    .exam-chevron{justify-self:center}
     .transcript{border-top:1px solid var(--border);padding:6px 20px 14px}
     .transcript-head,.transcript-row{display:grid;align-items:center;gap:16px;
       grid-template-columns:minmax(220px,1fr) 96px 300px 150px auto;
@@ -618,14 +626,32 @@
     .transcript-row.is-absent .marks-input{opacity:.45}
     .transcript-actions{display:flex;align-items:center;gap:6px;justify-content:flex-end}
     @media(max-width:900px){
-      .exam-student-head{grid-template-columns:44px minmax(0,1fr) auto 24px;padding:14px 16px}
       .exam-average{display:none}
       .transcript{padding:6px 16px 12px}
       .transcript-head{display:none}
-      .transcript-row{display:flex;flex-wrap:wrap;gap:10px;padding:14px 0}
-      .transcript-exam{flex:1 1 calc(100% - 110px);min-width:0}
-      .transcript-entry{flex:1 1 100%}
-      .transcript-actions{margin-left:auto}
+      .transcript-row{display:grid;gap:10px 12px;padding:14px 0;align-items:center;
+        grid-template-columns:minmax(0,1fr) auto;
+        grid-template-areas:"exam status" "entry entry" "grade actions"}
+      .transcript-exam{grid-area:exam;min-width:0;overflow-wrap:break-word}
+      .transcript-status{grid-area:status;justify-self:end}
+      .transcript-entry{grid-area:entry;display:flex;align-items:center;gap:10px;min-width:0}
+      .transcript-entry .marks-input{flex:1 1 auto;min-width:0;width:auto}
+      .transcript-entry .absent-toggle{flex:none;min-height:44px}
+      .marks-grade{grid-area:grade;min-width:0;overflow-wrap:break-word}
+      .transcript-actions{grid-area:actions;justify-self:end}
+      .transcript-actions .btn{min-height:44px}
+    }
+    @media(max-width:640px){
+      .exam-tabs{gap:6px}
+      .exam-tab{min-height:46px;padding:8px 8px;font-size:13.5px;border-radius:11px}
+      .exam-student-head{grid-template-columns:40px minmax(0,1fr) 24px;
+        grid-template-areas:"avatar who chevron" "progress progress progress";
+        gap:10px 12px;padding:14px 16px;min-height:0}
+      .exam-student-head .avatar{grid-area:avatar;width:40px;height:40px}
+      .exam-student-who{grid-area:who}
+      .exam-chevron{grid-area:chevron}
+      .exam-progress{grid-area:progress;width:100%}
+      .exam-progress .progress{width:100%;min-width:0}
     }
     @media print{.bottom-nav{display:none!important}}
 
