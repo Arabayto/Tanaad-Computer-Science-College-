@@ -3751,24 +3751,24 @@ function renderAttendanceToolbar() {
   const date = ui.attendanceDate || todayInput();
   const scopeName = scopedIntakeName();
   box.innerHTML = `
-    <div class="toolbar" style="margin-bottom:8px">
-      <div class="seg" role="group" aria-label="Attendance view">
+    <div class="toolbar att-toolbar" style="margin-bottom:8px">
+      <div class="seg att-view-seg" role="group" aria-label="Attendance view">
         ${[['roster', 'Roster'], ['sheet', 'Sheet']].map(([view, label]) =>
           `<button type="button" aria-pressed="${ui.attendanceView === view}" class="seg-p"
             onclick="attendanceSetView('${view}')">${label}</button>`).join('')}
       </div>
-      ${ui.attendanceView === 'sheet' ? `<div class="seg" role="group" aria-label="Sheet range">
+      ${ui.attendanceView === 'sheet' ? `<div class="seg att-view-seg" role="group" aria-label="Sheet range">
         ${['week', 'month'].map(mode => `<button type="button" aria-pressed="${ui.attendanceMode === mode}" class="seg-p"
           onclick="attendanceSetMode('${mode}')">${mode === 'week' ? 'Week' : 'Month'}</button>`).join('')}
       </div>` : ''}
-      <button type="button" class="btn btn-secondary" aria-label="Previous" onclick="attendanceShift(-1)"><i class="fa-solid fa-chevron-left"></i></button>
+      <span class="att-date-nav"><button type="button" class="btn btn-secondary" aria-label="Previous" onclick="attendanceShift(-1)"><i class="fa-solid fa-chevron-left"></i></button>
       <button type="button" class="btn btn-secondary" onclick="attendanceGoToday()">Today</button>
-      <button type="button" class="btn btn-secondary" aria-label="Next" onclick="attendanceShift(1)"><i class="fa-solid fa-chevron-right"></i></button>
-      <strong>${esc(ui.attendanceView === 'roster' ? friendlyDate(date) : range.label)}</strong>
-      <span class="fk-toolbar-control">${dateInput('attendanceJump', date, '',
+      <button type="button" class="btn btn-secondary" aria-label="Next" onclick="attendanceShift(1)"><i class="fa-solid fa-chevron-right"></i></button></span>
+      <strong class="att-date-label">${esc(ui.attendanceView === 'roster' ? friendlyDate(date) : range.label)}</strong>
+      <span class="fk-toolbar-control att-date-picker">${dateInput('attendanceJump', date, '',
         { ariaLabel: 'Jump to date', onchange: 'attendanceJumpToDate(this.value)' })}</span>
     </div>
-    <div class="chip-row" role="group" aria-label="Class section">
+    <div class="chip-row att-chip-row" role="group" aria-label="Class section">
       ${sections.length ? sections.map(sec => {
         const id = sec.sectionId ?? sec.id;
         const p = sectionDisplayParts(sec);
@@ -3969,13 +3969,13 @@ function renderAttendanceSheet() {
   const today = todayInput();
   if (ui.attendanceView === 'roster') { renderAttendanceRoster(section, students); return; }
   const header = `
-    <section class="bg-white rounded-2xl border border-slate-200 p-4 md:p-5">
+    <section class="bg-white rounded-2xl border border-slate-200 p-4 md:p-5 att-sheet-card">
       <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
         <div class="min-w-0">
           <h4 class="font-semibold text-slate-900">${esc(sectionDisplayLabel(section, true) || section.sectionName || 'Class')}</h4>
           <p id="attendance-summary" class="text-sm text-slate-500 mt-1"></p>
         </div>
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap gap-2 att-sheet-actions">
           ${btn('Mark all present (today)', 'markAllPresentToday()', 'slate', 'fa-check-double')}
           <button type="button" id="attendance-save" onclick="saveAttendance()"
             class="btn btn-primary">
@@ -4049,26 +4049,26 @@ function renderAttendanceRoster(section, students) {
       `<div class="mt-4">${primaryBtn('Go to Students', "navigate('students')", 'fa-graduation-cap')}</div>`);
     return;
   }
-  box.innerHTML = `<section class="card" style="padding:0;overflow:hidden">
-    <div style="padding:16px 16px 8px" class="flex flex-wrap items-center gap-3">
+  box.innerHTML = `<section class="card att-roster-card" style="padding:0;overflow:hidden">
+    <div style="padding:16px 16px 8px" class="flex flex-wrap items-center gap-3 att-roster-head">
       <div class="min-w-0"><h2 class="font-semibold" style="font-size:16px;line-height:24px">${esc(sectionDisplayLabel(section, true) || 'Class')}</h2>
       <p class="text-sm" style="color:var(--text-2)">${plural(students.length, 'student')} · ${esc(friendlyDate(date))} · everyone starts Present, tap only exceptions</p></div>
       <span class="spacer" style="flex:1"></span>
       ${btn('Mark all present', 'markAllPresentRoster()', 'secondary', 'fa-check-double')}
     </div>
-    <div>${students.map(student => {
+    <div class="att-roster-list">${students.map(student => {
       const status = rosterStatus(student.studentId, date);
-      return `<div class="flex flex-wrap items-center gap-3" style="padding:10px 16px;border-top:1px solid #f1f5f9">
+      return `<div class="flex flex-wrap items-center gap-3 att-student-row" style="padding:10px 16px;border-top:1px solid #f1f5f9">
         <span class="avatar" aria-hidden="true">${esc(initials(student.studentName))}</span>
         <span class="min-w-0" style="flex:1;min-width:160px"><span class="block font-semibold truncate">${esc(titleCase(student.studentName || '—'))}</span>
         <span class="block text-xs mono" style="color:var(--text-3)">${esc(student.studentCode || '')}</span></span>
-        <span class="seg" role="group" aria-label="Attendance for ${esc(student.studentName)}">
+        <span class="seg att-status-seg" role="group" aria-label="Attendance for ${esc(student.studentName)}">
           ${[['Present', 'seg-p'], ['Late', 'seg-l'], ['Absent', 'seg-a'], ['Excused', 'seg-e']].map(([label, cls]) =>
             `<button type="button" class="${cls}" aria-pressed="${status === label}"
               onclick="rosterSetStatus(${num(student.studentId)}, '${label}')">${label}</button>`).join('')}
         </span></div>`;
     }).join('')}</div>
-    <div class="sticky-save"><span id="attendance-summary" class="text-sm font-semibold"></span>
+    <div class="sticky-save att-save-bar"><span id="attendance-summary" class="text-sm font-semibold"></span>
       <span style="flex:1"></span><span id="attendance-unsaved" class="text-sm" style="color:var(--warning)"></span>
       <button type="button" id="attendance-save" class="btn btn-primary" onclick="saveAttendance()">
         <i class="fa-solid fa-floppy-disk"></i><span id="attendance-save-label">Save attendance</span></button></div>

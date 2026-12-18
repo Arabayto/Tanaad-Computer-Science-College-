@@ -752,6 +752,54 @@
     #auth-boot img{width:72px;height:72px;border-radius:50%;object-fit:cover;
       border:2px solid #bbf7d0;box-shadow:0 0 0 5px #f0fdf4}
     #auth-boot p{margin:16px 0 0;font-size:14px;font-weight:600;color:var(--text-2)}
+
+    /* Attendance phone fix (2026-12-19): no squeeze, no cut chips,
+       save bar never covers a student. Desktop unchanged. */
+    .att-date-nav{display:inline-flex;gap:8px;align-items:center}
+    @media(max-width:1023px){
+      /* Intake gets its own full row; +/avatar stay unsqueezed by title.
+         display:contents lets intake join the topbar wrap as order 3. */
+      .topbar-actions{display:contents}
+      .topbar-actions>*{flex-shrink:0}
+    }
+    @media(max-width:639px){
+      .att-toolbar{display:grid;grid-template-columns:1fr;gap:10px}
+      .att-view-seg{display:flex;width:100%}
+      .att-view-seg button{flex:1 1 0;justify-content:center;min-height:46px}
+      .att-date-nav{display:grid;grid-template-columns:52px 1fr 52px;gap:8px;width:100%}
+      .att-date-nav .btn{min-height:46px;justify-content:center}
+      .att-date-label{display:none} /* picker already shows the date */
+      .att-date-picker{display:block;width:100%;min-width:0}
+      .att-date-picker .fk-date,.att-date-picker .fk-control{width:100%}
+      .att-chip-row{flex-wrap:wrap;overflow-x:visible;padding-bottom:4px}
+      .att-chip-row .section-chip{flex:1 1 calc(50% - 4px);white-space:normal;
+        text-align:center;line-height:19px;padding:10px 8px}
+      .att-roster-head .btn{width:100%;min-height:46px;justify-content:center}
+      .att-roster-head .spacer{display:none}
+      .att-student-row{display:grid!important;grid-template-columns:44px minmax(0,1fr);
+        grid-template-areas:"avatar who" "seg seg";column-gap:12px;row-gap:10px}
+      .att-student-row>.avatar{grid-area:avatar}
+      .att-student-row>.min-w-0{grid-area:who;min-width:0!important}
+      .att-status-seg{grid-area:seg;display:flex;width:100%;flex-wrap:nowrap}
+      .att-status-seg button{flex:1 1 0;min-width:0;justify-content:center;
+        padding:6px 2px;font-size:13px;min-height:46px}
+      /* Fixed above bottom nav (sticky left a white gap + floated over
+         the student); list padding lets last student scroll clear. */
+      .att-roster-list{padding-bottom:96px}
+      .att-save-bar{position:fixed;left:16px;right:16px;z-index:35;
+        bottom:calc(var(--bottom-nav-h) + var(--safe-b) + 8px);
+        flex-wrap:nowrap;gap:10px;padding:10px 12px;border:1px solid var(--border);
+        border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.14)}
+      .att-save-bar #attendance-summary{flex:1;min-width:0;font-size:13px;line-height:17px}
+      .att-save-bar #attendance-unsaved{display:none}
+      .att-save-bar .btn{min-height:46px;flex-shrink:0}
+      .att-sheet-card{padding:14px!important}
+      .att-sheet-actions{width:100%}
+      .att-sheet-actions .btn{flex:1 1 calc(50% - 4px);min-height:46px;justify-content:center}
+      .att-wrap{max-height:60dvh;-webkit-overflow-scrolling:touch}
+      .att-sheet .att-student{min-width:132px;max-width:150px;padding:7px 8px}
+      .att-date{min-width:52px}.att-cell{min-width:52px;height:46px}
+    }
   </style>
 </head>
 <body class="h-full font-sans antialiased flex flex-col auth-pending">
