@@ -35,6 +35,10 @@ namespace TanaadCollege.Api.Services
         public string StudentPhone { get; set; } = string.Empty;
         public int CourseId { get; set; }
         public string CourseName { get; set; } = string.Empty;
+        // Current component (from the primary section), for
+        // course + component filtering.
+        public int? ModuleId { get; set; }
+        public string ModuleName { get; set; } = string.Empty;
         public int IntakeId { get; set; }
         public string IntakeName { get; set; } = string.Empty;
         public int? BranchId { get; set; }
@@ -111,6 +115,8 @@ namespace TanaadCollege.Api.Services
                 .Include(e => e.Student)
                 .Include(e => e.Course)
                 .Include(e => e.Intake)
+                .Include(e => e.PrimarySection)
+                    .ThenInclude(cs => cs!.Module)
                 .Include(e => e.Payments)
                 .Where(e => enrollmentIds.Contains(e.Id))
                 .ToListAsync();
@@ -207,6 +213,8 @@ namespace TanaadCollege.Api.Services
                 StudentPhone = enrollment.Student?.Phone ?? string.Empty,
                 CourseId = enrollment.CourseId,
                 CourseName = enrollment.Course?.Name ?? string.Empty,
+                ModuleId = enrollment.PrimarySection?.ModuleId,
+                ModuleName = enrollment.PrimarySection?.Module?.Name ?? string.Empty,
                 IntakeId = enrollment.IntakeId,
                 IntakeName = enrollment.Intake?.Name ?? string.Empty,
                 BranchId = branchId,

@@ -45,6 +45,7 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] int? enrollmentId,
             [FromQuery] int? intakeId,
             [FromQuery] int? courseId,
+            [FromQuery] int? moduleId,
             [FromQuery] string? search,
             [FromQuery] string? method,
             [FromQuery] DateTime? from,
@@ -62,6 +63,9 @@ namespace TanaadCollege.Api.Controllers
                     .ThenInclude(e => e!.Course)
                 .Include(p => p.Enrollment)
                     .ThenInclude(e => e!.Intake)
+                .Include(p => p.Enrollment)
+                    .ThenInclude(e => e!.PrimarySection)
+                        .ThenInclude(cs => cs!.Module)
                 .AsQueryable();
 
             if (!scope.IsManager)
@@ -94,6 +98,9 @@ namespace TanaadCollege.Api.Controllers
             if (enrollmentId.HasValue) query = query.Where(p => p.EnrollmentId == enrollmentId.Value);
             if (intakeId.HasValue) query = query.Where(p => p.Enrollment!.IntakeId == intakeId.Value);
             if (courseId.HasValue) query = query.Where(p => p.Enrollment!.CourseId == courseId.Value);
+            if (moduleId.HasValue) query = query.Where(p =>
+                p.Enrollment!.PrimarySection != null &&
+                p.Enrollment.PrimarySection.ModuleId == moduleId.Value);
 
             if (!string.IsNullOrWhiteSpace(method))
             {
@@ -140,6 +147,7 @@ namespace TanaadCollege.Api.Controllers
         public async Task<IActionResult> GetMonthlyLedgers(
             [FromQuery] string? search,
             [FromQuery] int? courseId,
+            [FromQuery] int? moduleId,
             [FromQuery] int? intakeId,
             [FromQuery] string? month,
             [FromQuery] bool missingOnly = false)
@@ -160,6 +168,8 @@ namespace TanaadCollege.Api.Controllers
                         && (e.Student == null || e.Student.BranchId == null)));
             }
             if (courseId.HasValue) query = query.Where(e => e.CourseId == courseId.Value);
+            if (moduleId.HasValue) query = query.Where(e =>
+                e.PrimarySection != null && e.PrimarySection.ModuleId == moduleId.Value);
             if (intakeId.HasValue) query = query.Where(e => e.IntakeId == intakeId.Value);
             if (!string.IsNullOrWhiteSpace(search))
             {
@@ -371,6 +381,8 @@ namespace TanaadCollege.Api.Controllers
             p.EnrollmentId,
             CourseId = p.Enrollment?.CourseId ?? 0,
             CourseName = p.Enrollment?.Course?.Name ?? string.Empty,
+            ModuleId = p.Enrollment?.PrimarySection?.ModuleId,
+            ModuleName = p.Enrollment?.PrimarySection?.Module?.Name ?? string.Empty,
             IntakeId = p.Enrollment?.IntakeId ?? 0,
             IntakeName = p.Enrollment?.Intake?.Name ?? string.Empty,
             p.Amount,

@@ -270,7 +270,7 @@ const ui = {
   enrollmentChecked: {}, bulkTargetIntake: '', bulkTargetSection: '', visibleEnrollmentIds: [],
   bulkAssignTimeSlotId: '', profileAssignTime: {}, visibleNoTimeEnrollmentIds: [],
   classSearch: '', intakeScope: '', studentCourse: '', studentIntake: '',
-  studentPayment: '', studentBranch: '', paymentTab: 'ledger', paymentFrom: '', paymentTo: '',
+  studentPayment: '', studentBranch: '', studentMonth: '', studentMonthStatus: '', paymentTab: 'ledger', paymentFrom: '', paymentTo: '',
   attendanceView: 'roster'
 };
 function resetState() {
@@ -473,7 +473,7 @@ function openModal(html, size = false) {
   const backdrop = document.getElementById('modal-backdrop');
   const container = document.getElementById('modal-container');
   modalReturnFocus = document.activeElement;
-  const width = size === true || size === 'lg' ? 'lg' : size === 'sm' ? 'sm' : 'md';
+  const width = size === 'xl' ? 'xl' : size === true || size === 'lg' ? 'lg' : size === 'sm' ? 'sm' : 'md';
   container.className = `fk-modal-${width}`;
   container.innerHTML = html;
   container.querySelectorAll('form').forEach(form => { form.noValidate = true; });
@@ -622,14 +622,22 @@ function checkboxInput(attrs = '', checked = false) {
 }
 function selectInput(name, options, selected = '', attrs = '', opts = {}) {
   const normalized = (options || []).map(o => typeof o === 'object'
-    ? { value: o.value, label: o.label, disabled: !!o.disabled }
-    : { value: o, label: o, disabled: false });
+    ? { value: o.value, label: o.label, disabled: !!o.disabled, group: o.group || '' }
+    : { value: o, label: o, disabled: false, group: '' });
   const hasEmpty = normalized.some(o => String(o.value) === '');
   const all = opts.placeholder && !hasEmpty
     ? [{ value: '', label: opts.placeholder, disabled: !!opts.required }, ...normalized]
     : normalized;
-  const optsHtml = all.map(o =>
-    `<option value="${esc(o.value)}" ${String(o.value) === String(selected ?? '') ? 'selected' : ''}${o.disabled ? ' disabled' : ''}>${esc(o.label)}</option>`).join('');
+  let optsHtml = '', openGroup = null;
+  for (const o of all) {
+    if ((o.group || '') !== openGroup) {
+      if (openGroup) optsHtml += '</optgroup>';
+      openGroup = o.group || '';
+      if (openGroup) optsHtml += `<optgroup label="${esc(openGroup)}">`;
+    }
+    optsHtml += `<option value="${esc(o.value)}" ${String(o.value) === String(selected ?? '') ? 'selected' : ''}${o.disabled ? ' disabled' : ''}>${esc(o.label)}</option>`;
+  }
+  if (openGroup) optsHtml += '</optgroup>';
   const hasValue = String(selected ?? '') !== '';
   return `<span class="fk-select-wrap" style="display:block">
     <select name="${esc(name)}" class="${inputCls}"${opts.ariaLabel ? ` aria-label="${esc(opts.ariaLabel)}"` : ''} ${attrs}>${optsHtml}</select>
@@ -1045,9 +1053,11 @@ function dedupeComboOptions(options) {
     const label = String(o?.label ?? '');
     if (!label) continue;
     const valueKey = String(value), labelKey = label.toLowerCase();
-    if (seenValues.has(valueKey) || seenLabels.has(labelKey)) continue;
+    if (seenValues.has(valueKey)) continue;
+    if (seenLabels.has(labelKey) && !o.allowDuplicateLabel) continue;
     seenValues.add(valueKey); seenLabels.add(labelKey);
-    out.push({ value, label, sub: o.sub || '', search: o.search || '', avatar: o.avatar || '' });
+    out.push({ value, label, sub: o.sub || '', search: o.search || '',
+      avatar: o.avatar || '', group: o.group || '' });
   }
   return out;
 }
@@ -1097,13 +1107,19 @@ function renderComboList(root, term) {
   let active = entry.filtered.findIndex(o => String(o.value) === String(selectedValue));
   if (active < 0) active = entry.filtered.length ? 0 : -1;
   root.dataset.activeIndex = String(active);
-  list.innerHTML = entry.filtered.length ? entry.filtered.map((o, i) => `
+  let lastGroup = null;
+  list.innerHTML = entry.filtered.length ? entry.filtered.map((o, i) => {
+    const head = o.group && o.group !== lastGroup
+      ? `<div class="combo-group">${esc(o.group)}</div>` : '';
+    lastGroup = o.group || lastGroup;
+    return head + `
     <div class="combo-option ${i === active ? 'combo-active' : ''}" role="option"
       aria-selected="${String(o.value) === String(selectedValue)}" data-index="${i}">
       ${o.avatar ? `<span class="avatar" aria-hidden="true">${esc(o.avatar)}</span>` : ''}
       <span class="min-w-0"><span class="block font-semibold" style="color:var(--text)">${esc(o.label)}</span>
       ${o.sub ? `<span class="block text-xs" style="color:var(--text-3)">${esc(o.sub)}</span>` : ''}</span>
-    </div>`).join('')
+    </div>`;
+  }).join('')
     : '<div class="px-3 py-2.5 text-sm" style="color:var(--text-3)">No matches</div>';
 }
 function openCombo(root, termOverride) {
@@ -1321,6 +1337,71 @@ function moduleComboOptions(course) {
     sub: [m.sequenceOrder ? `Component ${num(m.sequenceOrder)}` : '',
       m.examRequired ? 'Has exam' : ''].filter(Boolean).join(' · ')
   }));
+}
+// Course + component filter: big course sections with their components
+// grouped underneath. Value is "course:<id>" (whole course) or
+// "module:<id>" (one component, e.g. Diploma in ICT -> Multimedia).
+function courseComponentFilterOptions(allLabel = 'All courses') {
+  const options = [{ value: '', label: allLabel }];
+  for (const c of state.courses || []) {
+    const modules = [...(c.modules || [])]
+      .filter(m => m.isActive !== false)
+      .sort((a, b) => num(a.sequenceOrder) - num(b.sequenceOrder));
+    options.push({ value: `course:${c.id}`, label: c.name, group: c.name,
+      sub: modules.length ? 'Whole course — all components' : (c.categoryName || ''),
+      search: `${c.code || ''} ${c.categoryName || ''}` });
+    for (const m of modules) {
+      options.push({ value: `module:${m.id}`, label: `↳ ${m.name}`, group: c.name,
+        sub: c.name, search: `${c.name} ${m.name}`, allowDuplicateLabel: true });
+    }
+  }
+  return options;
+}
+function parseCourseComponentFilter(value) {
+  const [kind, id] = String(value || '').split(':');
+  return { courseId: kind === 'course' ? num(id) : 0,
+    moduleId: kind === 'module' ? num(id) : 0 };
+}
+function courseComponentFilterLabel(value) {
+  const { courseId, moduleId } = parseCourseComponentFilter(value);
+  if (moduleId) {
+    for (const c of state.courses || []) {
+      const m = (c.modules || []).find(x => num(x.id) === moduleId);
+      if (m) return `${c.name} · ${m.name}`;
+    }
+  }
+  if (courseId) return (state.courses || []).find(c => num(c.id) === courseId)?.name || '';
+  return '';
+}
+function matchesCourseComponentFilter(value, courseId, moduleId) {
+  const f = parseCourseComponentFilter(value);
+  if (f.moduleId) return num(moduleId) === f.moduleId;
+  if (f.courseId) return num(courseId) === f.courseId;
+  return true;
+}
+// Month filter options: months present in payments/intakes plus a
+// rolling window, newest useful first (current month on top area).
+function monthFilterOptions(allLabel = 'All months') {
+  const months = new Set();
+  const now = new Date();
+  for (let i = -6; i <= 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+    months.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  }
+  for (const p of state.payments || []) {
+    if (/^\d{4}-\d{2}/.test(p.feeMonth || '')) months.add(String(p.feeMonth).slice(0, 7));
+    if (/^\d{4}-\d{2}/.test(p.paymentDate || '')) months.add(String(p.paymentDate).slice(0, 7));
+  }
+  for (const i of state.intakes || []) {
+    if (/^\d{4}-\d{2}/.test(i.startDate || '')) months.add(String(i.startDate).slice(0, 7));
+  }
+  return [{ value: '', label: allLabel },
+    ...[...months].sort().map(m => ({ value: m, label: formatFeeMonth(m) }))];
+}
+function paymentInMonth(p, month) {
+  if (!month) return true;
+  return String(p.feeMonth || '').slice(0, 7) === month ||
+    (!p.feeMonth && String(p.paymentDate || '').slice(0, 7) === month);
 }
 function roomComboOptions(rooms) {
   return (rooms || []).map(r => ({
@@ -1872,10 +1953,25 @@ function primaryEnrollmentForStudent(student) {
   const list = (state.enrollments || []).filter(e => e.studentId === student.id);
   return list.find(e => e.status === 'Active') || list[0] || null;
 }
+function setStudentMonthStatus(value) {
+  ui.studentMonthStatus = value;
+  if (value && !ui.studentMonth) ui.studentMonth = todayInput().slice(0, 7);
+  renderCurrentView();
+}
 function renderStudents() {
   const term = ui.studentSearch.toLowerCase();
   const intakeName = (state.intakes || []).find(i => String(i.id) === String(ui.studentIntake))?.name || '';
-  const courseNameFilter = (state.courses || []).find(c => String(c.id) === String(ui.studentCourse))?.name || '';
+  const courseNameFilter = courseComponentFilterLabel(ui.studentCourse);
+  const studentMonthState = (s, e) => {
+    if (!ui.studentMonth) return '';
+    const paid = (state.payments || []).some(p => !p.isVoided &&
+      (num(p.enrollmentId) === num(e?.id) || num(p.studentId) === num(s.id)) &&
+      paymentInMonth(p, ui.studentMonth));
+    if (paid) return 'paid';
+    const missing = [...(e?.missingMonths || []), ...(s.missingMonths || [])]
+      .some(m => String(m.month || '').slice(0, 7) === ui.studentMonth);
+    return missing ? 'missing' : '';
+  };
   const rows = state.students.filter(s => {
     const e = primaryEnrollmentForStudent(s);
     return (!ui.studentStatus || s.status === ui.studentStatus) &&
@@ -1884,8 +1980,10 @@ function renderStudents() {
         (s.branchName || '') === branchNameById(ui.studentBranch)) &&
       (!ui.studentIntake || String(e?.intakeId ?? '') === String(ui.studentIntake) ||
         (s.latestIntake || e?.intakeName || '') === intakeName) &&
-      (!ui.studentCourse || String(e?.courseId ?? '') === String(ui.studentCourse) ||
-        (s.latestCourse || e?.courseName || '') === courseNameFilter) &&
+      matchesCourseComponentFilter(ui.studentCourse,
+        e?.courseId ?? s.courseId, e?.moduleId ?? s.moduleId) &&
+      (!ui.studentMonth || studentMonthState(s, e) !== '') &&
+      (!ui.studentMonthStatus || studentMonthState(s, e) === ui.studentMonthStatus) &&
       (!term || [s.fullName, s.studentId, s.phone, s.branchName, s.latestCourse,
         s.latestIntake, s.moduleName, s.classTimeLabel, s.primarySectionLabel,
         e?.courseName, e?.intakeName, e?.moduleName, enrollmentSectionLabel(e),
@@ -1902,8 +2000,16 @@ function renderStudents() {
       ${searchBox(ui.studentSearch, "ui.studentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search name, ID or phone…')}
       ${filterSelect('Status', ui.studentStatus, [['', 'Status'], ...['Active', 'Inactive', 'Suspended', 'Completed'].map(x => [x, x])],
         'ui.studentStatus=this.value;renderCurrentView()')}
-      ${filterSelect('Course', ui.studentCourse, [['', 'Course'], ...state.courses.map(c => [c.id, titleCase(c.name)])],
-        'ui.studentCourse=this.value;renderCurrentView()')}
+      <div class="fk-toolbar-control" style="min-width:220px">${comboInput('studentCourseFilter',
+        courseComponentFilterOptions('All courses & components'), ui.studentCourse,
+        { placeholder: 'Course / component', forceCombo: true,
+          onchange: 'ui.studentCourse=this.value;renderCurrentView()' })}</div>
+      <div class="fk-toolbar-control">${comboInput('studentMonthFilter',
+        monthFilterOptions('All months'), ui.studentMonth,
+        { placeholder: 'Month', onchange: 'ui.studentMonth=this.value;renderCurrentView()' })}</div>
+      ${filterSelect('Month status', ui.studentMonthStatus,
+        [['', 'Paid / missing'], ['paid', 'Paid that month'], ['missing', 'Missing that month']],
+        'setStudentMonthStatus(this.value)')}
       ${filterSelect('Intake', ui.studentIntake, [['', 'Intake'], ...state.intakes.map(i => [i.id, titleCase(i.name)])],
         'ui.studentIntake=this.value;ui.intakeScope=this.value;renderCurrentView()')}
       ${filterSelect('Payment status', ui.studentPayment, [['', 'Payment'], ...['Paid', 'Partial', 'Unpaid', 'Overdue'].map(x => [x, x])],
@@ -1918,6 +2024,9 @@ function renderStudents() {
     ${filterChips([
       { label: 'Status', value: ui.studentStatus, clear: "ui.studentStatus='';renderCurrentView()" },
       { label: 'Course', value: courseNameFilter, clear: "ui.studentCourse='';renderCurrentView()" },
+      { label: 'Month', value: ui.studentMonth ? formatFeeMonth(ui.studentMonth) +
+          (ui.studentMonthStatus ? ' · ' + ui.studentMonthStatus : '') : '',
+        clear: "ui.studentMonth='';ui.studentMonthStatus='';renderCurrentView()" },
       { label: 'Intake', value: intakeName, clear: "ui.studentIntake='';ui.intakeScope='';renderCurrentView()" },
       { label: 'Payment', value: ui.studentPayment, clear: "ui.studentPayment='';renderCurrentView()" },
       { label: 'Branch', value: branchNameById(ui.studentBranch), clear: "ui.studentBranch='';renderCurrentView()" }
@@ -4346,7 +4455,9 @@ async function loadMonthlyLedgers() {
   const seq = ++monthlySeq;
   const params = new URLSearchParams();
   if (ui.monthlySearch) params.set('search', ui.monthlySearch);
-  if (ui.monthlyCourse) params.set('courseId', ui.monthlyCourse);
+  const monthlyFilter = parseCourseComponentFilter(ui.monthlyCourse);
+  if (monthlyFilter.courseId) params.set('courseId', monthlyFilter.courseId);
+  if (monthlyFilter.moduleId) params.set('moduleId', monthlyFilter.moduleId);
   if (ui.monthlyIntake) params.set('intakeId', ui.monthlyIntake);
   if (ui.monthlyMonth) params.set('month', ui.monthlyMonth);
   if (ui.monthlyMissingOnly) params.set('missingOnly', 'true');
@@ -4367,9 +4478,12 @@ function filteredMonthlyLedgers() {
   const term = ui.monthlySearch.toLowerCase();
   return (state.monthlyLedgers || []).filter(l =>
     (!term || [l.studentName, l.studentCode, l.studentPhone].join(' ').toLowerCase().includes(term)) &&
-    (!ui.monthlyCourse || num(l.courseId) === num(ui.monthlyCourse)) &&
+    matchesCourseComponentFilter(ui.monthlyCourse, l.courseId,
+      l.moduleId ?? (state.enrollments || []).find(e => num(e.id) === num(l.enrollmentId))?.moduleId) &&
     (!ui.monthlyIntake || num(l.intakeId) === num(ui.monthlyIntake)) &&
-    (!ui.monthlyMissingOnly || (l.missingMonths || []).length > 0) &&
+    (!ui.monthlyMissingOnly || (ui.monthlyMonth
+      ? (l.missingMonths || []).some(m => String(m.month || '').slice(0, 7) === ui.monthlyMonth)
+      : (l.missingMonths || []).length > 0)) &&
     (!ui.monthlyMonth || (l.months || []).some(m => String(m.month || '').startsWith(ui.monthlyMonth)) ||
       (l.missingMonths || []).some(m => String(m.month || '').startsWith(ui.monthlyMonth))));
 }
@@ -4377,8 +4491,30 @@ function renderMonthlyResults() {
   const box = document.getElementById('monthly-results');
   if (!box) return;
   const rows = filteredMonthlyLedgers();
+  const monthLabel = ui.monthlyMonth ? formatFeeMonth(ui.monthlyMonth) : '';
+  const monthEntry = l => (l.months || []).find(m => String(m.month || '').slice(0, 7) === ui.monthlyMonth);
+  const summaryBox = document.getElementById('monthly-summary');
+  if (summaryBox && ui.monthlyMonth) {
+    const paidCount = rows.filter(l => monthEntry(l)?.status === 'Paid').length;
+    const missingRows = rows.filter(l => ['Missing', 'Partial'].includes(monthEntry(l)?.status));
+    const dueMonth = missingRows.reduce((sum, l) => sum + num(monthEntry(l)?.balance), 0);
+    const paidMonth = rows.reduce((sum, l) => sum + num(monthEntry(l)?.paid), 0);
+    const cashMonth = (state.payments || [])
+      .filter(p => !p.isVoided && paymentInMonth(p, ui.monthlyMonth) &&
+        matchesCourseComponentFilter(ui.monthlyCourse, p.courseId,
+          p.moduleId ?? (state.enrollments || []).find(e => num(e.id) === num(p.enrollmentId))?.moduleId) &&
+        (!ui.monthlyIntake || num(p.intakeId) === num(ui.monthlyIntake)))
+      .reduce((sum, p) => sum + num(p.amount), 0);
+    summaryBox.innerHTML = [
+      [`Collected in ${monthLabel}`, money(cashMonth)],
+      [`Paid for ${monthLabel}`, `${paidCount} students · ${money(paidMonth)}`],
+      [`Missing ${monthLabel}`, `${missingRows.length} students`],
+      [`Due for ${monthLabel}`, money(dueMonth)]
+    ].map(([label, value]) => `<span><span class="block text-xs font-semibold uppercase" style="color:var(--text-3)">${esc(label)}</span>
+      <span class="block font-semibold" style="font-size:16px">${esc(value)}</span></span>`).join('');
+  }
   box.innerHTML = rows.length ? tableWrap(
-    ['Student', 'Course / Batch', 'Branch', 'Current Stage', 'Current Stage Due', 'Stages Paid', 'Paid so far', 'Payment Status', 'Missing Stages', ''],
+    ['Student', 'Course / Batch', 'Branch', monthLabel || 'Month', 'Current Stage', 'Current Stage Due', 'Stages Paid', 'Paid so far', 'Payment Status', 'Missing Stages', ''],
     rows.map(l => {
       const diploma = isDiplomaCourse(l.courseName);
       const info = stageInfo(l, l.courseId, l.totalPaid);
@@ -4389,6 +4525,13 @@ function renderMonthlyResults() {
         <span class="block text-xs text-slate-400 font-mono">${esc(l.studentCode || '')}${l.studentPhone ? ' · ' + esc(l.studentPhone) : ''}</span></td>
       <td class="px-4 py-3">${esc(l.courseName || '—')}<span class="block text-xs text-slate-400">${esc([l.moduleName, l.intakeName, l.primarySectionLabel || l.classTimeLabel].filter(Boolean).join(' · '))}</span></td>
       <td class="px-4 py-3">${esc(l.branchName || '—')}</td>
+      <td class="px-4 py-3">${(() => { const m = monthEntry(l);
+        if (!m) return '<span style="color:var(--text-3)">—</span>';
+        const tone = m.status === 'Paid' ? 'success' : m.status === 'Upcoming' ? 'neutral' : 'danger';
+        return badge(m.status, tone) +
+          `<span class="block text-xs mt-1" style="color:var(--text-2)">${esc(m.label || '')}` +
+          `${num(m.paid) > 0 ? ' · paid ' + money(m.paid) : ''}` +
+          `${num(m.balance) > 0 ? ' · due ' + money(m.balance) : ''}</span>`; })()}</td>
       <td class="px-4 py-3 font-semibold">${esc(stageLabel)}${/certificate/i.test(stageLabel) ? ' ' + badge('Certificate', 'amber') : ''}</td>
       <td class="px-4 py-3 font-semibold ${num(stageDue) > 0 ? 'text-rose-600' : 'text-emerald-700'}">${money(stageDue)}</td>
       <td class="px-4 py-3">${info?.totalStages ? `${num(info.paidStages)} / ${num(info.totalStages)}` : '—'}</td>
@@ -4406,8 +4549,9 @@ function renderPayments() {
   const term = ui.paymentSearch.toLowerCase();
   const rows = state.payments.filter(p =>
     (!ui.paymentMethod || p.paymentMethod === ui.paymentMethod) &&
-    (!ui.paymentCourse || num(p.courseId) === num(ui.paymentCourse) ||
-      p.courseName === state.courses.find(c => c.id === num(ui.paymentCourse))?.name) &&
+    matchesCourseComponentFilter(ui.paymentCourse, p.courseId,
+      p.moduleId ?? (state.enrollments || []).find(e => num(e.id) === num(p.enrollmentId))?.moduleId) &&
+    paymentInMonth(p, ui.paymentMonth) &&
     (!ui.paymentIntake || num(p.intakeId) === num(ui.paymentIntake) ||
       p.intakeName === state.intakes.find(i => i.id === num(ui.paymentIntake))?.name) &&
     (!ui.paymentFrom || String(p.paymentDate || '').slice(0, 10) >= ui.paymentFrom) &&
@@ -4429,20 +4573,23 @@ function renderPayments() {
       `<button type="button" role="tab" aria-selected="${ui.paymentTab === tab}" class="tab"
         onclick="ui.paymentTab='${tab}';renderCurrentView()">${label}</button>`).join('')}</span>
     <span style="flex:1"></span>${primaryBtn('Record payment', 'openPaymentForm()', 'fa-dollar-sign')}</div>`;
-  const summaryStrip = `<div class="card flex flex-wrap gap-6 summary-strip" style="margin-bottom:16px;padding:12px 16px">
+  const summaryStrip = `<div id="monthly-summary" class="card flex flex-wrap gap-6 summary-strip" style="margin-bottom:16px;padding:12px 16px">
     ${summary.map(([label, value]) => `<span><span class="block text-xs font-semibold uppercase" style="color:var(--text-3)">${label}</span>
       <span class="block font-semibold" style="font-size:16px">${esc(value)}</span></span>`).join('')}</div>`;
   if (ui.paymentTab === 'monthly') {
     return tabs + summaryStrip + `
     <div class="toolbar">
       ${searchBox(ui.monthlySearch, "ui.monthlySearch=this.value;loadMonthlyLedgers()", 'Search ID, name or phone…')}
-      <div style="min-width:200px">${comboInput('monthlyCourse',
-        [{ value: '', label: 'All courses' }, ...courseComboOptions(state.courses)], ui.monthlyCourse,
-        { placeholder: 'Select course', onchange: 'ui.monthlyCourse=this.value;loadMonthlyLedgers()' })}</div>
+      <div style="min-width:230px">${comboInput('monthlyCourse',
+        courseComponentFilterOptions('All courses & components'), ui.monthlyCourse,
+        { placeholder: 'Course / component', forceCombo: true,
+          onchange: 'ui.monthlyCourse=this.value;loadMonthlyLedgers()' })}</div>
       <div style="min-width:200px">${comboInput('monthlyIntake',
         [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], ui.monthlyIntake,
         { placeholder: 'Select batch', onchange: 'ui.monthlyIntake=this.value;ui.intakeScope=this.value;loadMonthlyLedgers()' })}</div>
-      ${monthInput(ui.monthlyMonth, 'ui.monthlyMonth=this.value;loadMonthlyLedgers()', 'Month')}
+      <div style="min-width:170px">${comboInput('monthlyMonthFilter',
+        monthFilterOptions('All months'), ui.monthlyMonth,
+        { placeholder: 'Month', onchange: 'ui.monthlyMonth=this.value;renderCurrentView()' })}</div>
       ${switchInput('monthlyMissingOnly', ui.monthlyMissingOnly,
         { label: 'Missing only', onchange: 'ui.monthlyMissingOnly=this.value===\'true\';loadMonthlyLedgers()' })}
     </div>
@@ -4451,9 +4598,13 @@ function renderPayments() {
   return tabs + summaryStrip + `
     <div class="toolbar">
       ${searchBox(ui.paymentSearch, "ui.paymentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search receipt or student…')}
-      <div style="min-width:180px">${comboInput('paymentCourse',
-        [{ value: '', label: 'All courses' }, ...courseComboOptions(state.courses)], ui.paymentCourse,
-        { placeholder: 'Select course', onchange: 'ui.paymentCourse=this.value;renderCurrentView()' })}</div>
+      <div style="min-width:230px">${comboInput('paymentCourse',
+        courseComponentFilterOptions('All courses & components'), ui.paymentCourse,
+        { placeholder: 'Course / component', forceCombo: true,
+          onchange: 'ui.paymentCourse=this.value;renderCurrentView()' })}</div>
+      <div style="min-width:170px">${comboInput('paymentMonthFilter',
+        monthFilterOptions('All months'), ui.paymentMonth,
+        { placeholder: 'Month', onchange: 'ui.paymentMonth=this.value;renderCurrentView()' })}</div>
       <div style="min-width:180px">${comboInput('paymentIntake',
         [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], ui.paymentIntake,
         { placeholder: 'Select batch', onchange: 'ui.paymentIntake=this.value;ui.intakeScope=this.value;renderCurrentView()' })}</div>
@@ -4467,6 +4618,10 @@ function renderPayments() {
       <span class="text-sm" style="color:var(--text-2)">${plural(rows.length, 'payment')}</span>
     </div>
     ${filterChips([
+      { label: 'Course', value: courseComponentFilterLabel(ui.paymentCourse),
+        clear: "ui.paymentCourse='';renderCurrentView()" },
+      { label: 'Month', value: ui.paymentMonth ? formatFeeMonth(ui.paymentMonth) : '',
+        clear: "ui.paymentMonth='';renderCurrentView()" },
       { label: 'Method', value: ui.paymentMethod, clear: "ui.paymentMethod='';renderCurrentView()" },
       { label: 'From', value: ui.paymentFrom ? fmtDate(ui.paymentFrom) : '', clear: "ui.paymentFrom='';renderCurrentView()" },
       { label: 'To', value: ui.paymentTo ? fmtDate(ui.paymentTo) : '', clear: "ui.paymentTo='';renderCurrentView()" }
@@ -4476,7 +4631,8 @@ function renderPayments() {
         <td class="mono nowrap font-semibold">${esc(p.receiptNumber)}${p.isVoided ? ' ' + statusBadge('Voided') : ''}</td>
         <td class="nowrap"><span class="font-semibold">${esc(titleCase(p.studentName))}</span>
           <span class="block text-xs mono" style="color:var(--text-3)">${esc(p.studentCode)}${p.studentPhone ? ' · ' + esc(p.studentPhone) : ''}</span></td>
-        <td>${esc(titleCase(p.courseName))}<span class="block text-xs" style="color:var(--text-3)">${esc(titleCase(p.intakeName))}</span></td>
+        <td>${esc(titleCase(p.courseName))}${p.moduleName ? ` · ${esc(p.moduleName)}` : ''}
+          <span class="block text-xs" style="color:var(--text-3)">${esc(titleCase(p.intakeName))}</span></td>
         <td class="nowrap">${esc(formatFeeMonth(p.feeMonth))}</td>
         <td class="nowrap">${esc(titleCase(p.branchName || '—'))}</td>
         <td class="nowrap">${fmtDate(p.paymentDate)}<span class="block text-xs" style="color:var(--text-3)">by ${esc(p.recordedBy || '')}</span></td>
@@ -4719,7 +4875,7 @@ function renderExams() {
           <p class="text-xs text-slate-400">${esc(e.intakeName)} · ${fmtDate(e.examDate)}</p></div>
           ${badge(`Pass ${num(e.passMarks)} / ${num(e.maxMarks)}`, 'blue')}
         </div>
-        <div class="grid grid-cols-4 gap-2 mt-4 text-center">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4 text-center">
           ${[[num(e.totalCandidatesGraded ?? e.candidateCount), 'Graded'], [num(e.passedCount), 'Passed'],
              [num(e.failedCount), 'Failed'], [num(e.absentCount), 'Absent']]
             .map(([v, l]) => `<div class="bg-slate-50 rounded-xl py-2"><p class="font-semibold">${v}</p><p class="text-xs text-slate-500 font-bold">${l}</p></div>`).join('')}
@@ -4808,7 +4964,7 @@ function openExamForm(examId = null) {
       <div class="fk-span-2"><p id="exam-students-preview" class="fk-info-row" style="margin-top:0"></p></div>
       <div class="fk-span-2">${field('Remarks', textareaInput('remarks', e?.remarks || '', 'maxlength="2000"'))}</div>
       ${formButtons(e ? 'Save Changes' : 'Create Exam & Enter Marks')}
-    </form>`));
+    </form>`), 'lg');
   const form = document.getElementById('exam-form');
   form.dataset.autoTitle = e?.title || '';
   examStudentPreview(form);
@@ -4855,11 +5011,33 @@ function examGradePreview(exam, marks, isAbsent) {
   const pass = num(marks) >= num(exam.passMarks);
   return `<strong>${esc(grade)}</strong> <span class="text-xs" style="color:var(--text-3)">${pct.toFixed(0)}%</span><br>${badge(pass ? 'Passed' : 'Failed', pass ? 'success' : 'danger')}`;
 }
+// Unsaved marks survive class-time/branch filter changes and reopening
+// the sheet: drafts live in memory per exam, keyed by enrollment (student
+// as fallback), and are cleared only after a successful Save All.
+const examMarksDrafts = new Map();
+function marksDraftKey(enrollmentId, studentId) {
+  return num(enrollmentId) > 0 ? `enrollment:${num(enrollmentId)}` : `student:${num(studentId)}`;
+}
+function rememberMarksDraft(row) {
+  const examId = num(row.dataset.examId);
+  if (!examMarksDrafts.has(examId)) examMarksDrafts.set(examId, new Map());
+  examMarksDrafts.get(examId).set(
+    marksDraftKey(row.dataset.enrollmentId, row.dataset.studentId), {
+      studentId: num(row.dataset.studentId),
+      enrollmentId: num(row.dataset.enrollmentId),
+      marks: row.querySelector('[data-marks-input]').value,
+      isAbsent: row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true'
+    });
+}
+function marksDraftFor(examId, enrollmentId, studentId) {
+  return examMarksDrafts.get(num(examId))?.get(marksDraftKey(enrollmentId, studentId));
+}
 function updateMarksRow(row) {
   const examId = num(row.dataset.examId);
   const exam = state.exams.find(e => e.id === examId);
   const input = row.querySelector('[data-marks-input]');
   const absent = row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true';
+  rememberMarksDraft(row);
   row.classList.toggle('is-absent', absent);
   input.disabled = absent;
   row.querySelector('[data-grade-preview]').innerHTML =
@@ -4902,6 +5080,8 @@ async function openExamResults(examId, filter = '') {
         ...filterOptions.map(f => ({ value: f, label: f }))], filter,
         `onchange="openExamResults(${examId}, this.value)"`))}</div>` : ''}
     <form id="marks-form">
+      ${visible.length ? `<div class="marks-head" aria-hidden="true"><span></span><span>Student</span>
+        <span>Marks</span><span>Absent</span><span>Grade</span><span></span></div>` : ''}
       ${visible.length ? visible.map(en => {
         const r = resultByEnrollment.get(num(en.id));
         const student = (state.students || []).find(s => s.id === en.studentId);
@@ -4909,20 +5089,22 @@ async function openExamResults(examId, filter = '') {
         const meta = [en.studentCode || student?.studentId,
           enrollmentSectionLabel(en) || enrollmentTimeLabel(en),
           en.branchName || student?.branchName].filter(Boolean).join(' · ');
-        const absent = !!r?.isAbsent;
+        const draft = marksDraftFor(examId, en.id, en.studentId);
+        const absent = draft ? draft.isAbsent : !!r?.isAbsent;
+        const marksValue = draft ? draft.marks : (r ? num(r.marksObtained) : '');
         return `<div class="marks-row${absent ? ' is-absent' : ''}" data-exam-id="${examId}"
             data-student-id="${num(en.studentId)}" data-enrollment-id="${num(en.id)}">
           <span class="avatar" aria-hidden="true">${esc(initials(name))}</span>
           <span class="marks-who"><span class="marks-name">${esc(titleCase(name))}</span>
             <span class="marks-meta mono">${esc(meta)}</span></span>
           <span class="marks-entry">
-            <span class="marks-input">${numberInput('marks-' + en.id, absent ? '' : (r ? num(r.marksObtained) : ''),
+            <span class="marks-input">${numberInput('marks-' + en.id, draft ? draft.marks : (absent ? '' : marksValue),
               `data-marks-input min="0" max="${num(exam.maxMarks)}" step="0.01" placeholder="Marks"
                aria-label="Marks for ${esc(name)}" oninput="updateMarksRow(this.closest('.marks-row'))"`,
               { suffix: `/ ${num(exam.maxMarks)}` })}</span>
             <button type="button" class="absent-toggle" data-absent-toggle
               aria-pressed="${absent}" onclick="toggleAbsent(this)">Absent</button>
-            <span class="marks-grade" data-grade-preview>${examGradePreview(exam, r && !absent ? r.marksObtained : '', absent)}</span>
+            <span class="marks-grade" data-grade-preview>${examGradePreview(exam, absent ? '' : marksValue, absent)}</span>
             ${r && isManager() ? rowMenu([{ label: 'Delete result', icon: 'fa-trash', danger: true,
               onclick: `deleteResult(${examId}, ${r.resultId ?? r.id})` }]) : ''}
           </span>
@@ -4933,24 +5115,35 @@ async function openExamResults(examId, filter = '') {
         <button type="button" onclick="requestCloseModal()" class="btn btn-secondary">Close</button>
         <button type="submit" class="btn btn-primary">Save All Marks</button></div>` : ''}
     </form>
-  `), true);
+  `), 'xl');
   document.querySelectorAll('.marks-row').forEach(row => {
     const input = row.querySelector('[data-marks-input]');
     if (row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true') input.disabled = true;
   });
   document.getElementById('marks-form')?.addEventListener('submit', event => submitForm(event, async () => {
-    const rows = [...document.querySelectorAll('.marks-row')].map(row => {
+    // Save visible rows plus unsaved drafts typed under other filters.
+    const byKey = new Map();
+    for (const draft of examMarksDrafts.get(num(examId))?.values() || []) {
+      byKey.set(marksDraftKey(draft.enrollmentId, draft.studentId), {
+        studentId: draft.studentId, enrollmentId: draft.enrollmentId,
+        marksObtained: draft.isAbsent ? 0 : num(draft.marks), isAbsent: draft.isAbsent,
+        remarks: '', entered: draft.isAbsent || draft.marks !== '' });
+    }
+    for (const row of document.querySelectorAll('.marks-row')) {
       const absent = row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true';
       const value = row.querySelector('[data-marks-input]').value;
-      return { studentId: num(row.dataset.studentId), enrollmentId: num(row.dataset.enrollmentId),
+      byKey.set(marksDraftKey(row.dataset.enrollmentId, row.dataset.studentId), {
+        studentId: num(row.dataset.studentId), enrollmentId: num(row.dataset.enrollmentId),
         marksObtained: absent ? 0 : num(value), isAbsent: absent, remarks: '',
-        entered: absent || value !== '' };
-    }).filter(r => r.entered);
+        entered: absent || value !== '' });
+    }
+    const rows = [...byKey.values()].filter(r => r.entered);
     if (!rows.length) throw new Error('Enter marks or mark a student absent first.');
     const over = rows.find(r => !r.isAbsent && r.marksObtained > num(exam.maxMarks));
     if (over) throw new Error(`Marks cannot be more than ${num(exam.maxMarks)}.`);
     await apiJson(`/api/exams/${examId}/record-marks/bulk`, 'POST',
       { results: rows.map(({ entered, ...r }) => r) });
+    examMarksDrafts.delete(num(examId));
     showToast(`${plural(rows.length, 'result')} saved and graded.`, 'success');
     await reload(['exams']);
     openExamResults(examId, filter);

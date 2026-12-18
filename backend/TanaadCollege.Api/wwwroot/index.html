@@ -395,6 +395,7 @@
     #modal-container.fk-modal-sm{max-width:480px}
     #modal-container.fk-modal-md{max-width:640px}
     #modal-container.fk-modal-lg{max-width:800px}
+    #modal-container.fk-modal-xl{max-width:880px}
     .fk-modal-head{display:flex;align-items:center;justify-content:space-between;gap:16px;
       padding:16px 24px;border-bottom:1px solid #e2e8f0;flex-shrink:0}
     .fk-modal-title{font-size:18px;line-height:28px;font-weight:600;color:var(--text);margin:0}
@@ -562,30 +563,36 @@
       .min-w-\[220px\]{min-width:0!important}
       .cert-view{padding:20px!important}
     }
-    /* Exams & Grading marks sheet: one row per student, phone-first. */
-    .marks-row{display:flex;align-items:center;gap:12px;padding:12px 0;
-      border-top:1px solid #f1f5f9}
-    .marks-row:first-child{border-top:0}
-    .marks-who{flex:1;min-width:0}
+    /* Exams & Grading marks sheet: desktop-first table rows in a wide
+       modal; stacked readable rows on phones. */
+    .marks-head,.marks-row{display:grid;align-items:center;gap:14px;
+      grid-template-columns:40px minmax(240px,1fr) 150px 104px 104px auto;
+      padding:12px 4px;border-top:1px solid #f1f5f9}
+    .marks-head{border-top:0;padding-bottom:6px;font-size:12px;font-weight:700;
+      text-transform:uppercase;letter-spacing:.04em;color:var(--text-3)}
+    .marks-entry{display:contents}
+    .marks-who{min-width:0}
     .marks-who .marks-name{display:block;font-weight:600;color:var(--text);
       overflow-wrap:break-word}
-    .marks-who .marks-meta{display:block;font-size:12px;line-height:16px;
-      color:var(--text-3);overflow-wrap:break-word}
-    .marks-entry{display:flex;align-items:center;gap:10px;flex-shrink:0}
-    .marks-input{width:92px}
-    .marks-input .fk-control{text-align:center;font-weight:700}
-    .marks-grade{min-width:64px;text-align:right}
-    .absent-toggle{display:inline-flex;align-items:center;gap:6px;
-      min-height:44px;padding:0 10px;border:1px solid #cbd5e1;border-radius:8px;
+    .marks-who .marks-meta{display:block;font-size:12px;line-height:17px;
+      color:var(--text-3);white-space:normal;overflow-wrap:break-word}
+    .marks-input{width:150px}
+    .marks-input .fk-control{text-align:center;font-weight:700;font-size:16px}
+    .marks-grade{min-width:88px;text-align:left}
+    .absent-toggle{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+      min-height:44px;min-width:104px;padding:0 12px;border:1px solid #cbd5e1;border-radius:8px;
       background:#fff;font-size:13px;font-weight:600;color:var(--text-2);cursor:pointer}
     .absent-toggle[aria-pressed=true]{background:#fef2f2;border-color:#fecaca;color:#b91c1c}
     .marks-row.is-absent .marks-input{opacity:.45}
-    @media(max-width:639px){
-      .marks-row{flex-wrap:wrap}
-      .marks-who{flex:1 1 100%}
-      .marks-entry{flex:1 1 100%;justify-content:space-between}
-      .marks-input{width:110px}
-      .marks-grade{text-align:left}
+    .combo-group{padding:10px 12px 4px;font-size:12px;font-weight:800;
+      text-transform:uppercase;letter-spacing:.05em;color:var(--text-3)}
+    @media(max-width:767px){
+      .marks-head{display:none}
+      .marks-row{display:flex;flex-wrap:wrap;gap:10px;padding:14px 0}
+      .marks-who{flex:1 1 calc(100% - 56px)}
+      .marks-entry{display:flex;flex:1 1 100%;align-items:center;gap:10px;flex-wrap:wrap}
+      .marks-input{width:132px}
+      .marks-grade{margin-left:auto;text-align:right}
     }
     @media print{.bottom-nav{display:none!important}}
 
