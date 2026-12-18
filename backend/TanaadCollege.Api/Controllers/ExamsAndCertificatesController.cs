@@ -264,6 +264,47 @@ namespace TanaadCollege.Api.Controllers
             }
         }
 
+        // Student-first transcript data: every result, branch-scoped.
+        [HttpGet("student-results")]
+        public async Task<IActionResult> GetStudentResults()
+        {
+            var results = await _examService.GetAllExamResultsAsync();
+            var scope = await _branchScope.GetAsync(User);
+            if (!scope.IsManager)
+            {
+                var studentBranches = await _db.Students.AsNoTracking()
+                    .ToDictionaryAsync(st => st.Id, st => st.BranchId);
+                results = results
+                    .Where(r => scope.CanAccess(
+                        studentBranches.TryGetValue(r.StudentId, out var branchId) ? branchId : null))
+                    .ToList();
+            }
+            return Ok(results);
+        }
+
+        // Student-first mark entry: find-or-create the component exam
+        // behind the scenes, then upsert this student's result.
+        [Authorize(Roles = "Manager,Cashier")]
+        [HttpPost("student-mark")]
+        public async Task<IActionResult> RecordStudentMark([FromBody] RecordStudentMarkRequest request)
+        {
+            var enrollment = await _db.Enrollments.AsNoTracking()
+                .FirstOrDefaultAsync(e => e.Id == request.EnrollmentId);
+            if (enrollment == null ||
+                !await StudentsInScopeAsync(new[] { enrollment.StudentId }))
+                return NotFound(new { message = $"Enrollment #{request.EnrollmentId} not found." });
+            try
+            {
+                var result = await _examService.RecordStudentComponentMarkAsync(
+                    request.EnrollmentId, request.ComponentModuleIds,
+                    request.MarksObtained, request.IsAbsent, request.Remarks);
+                return Ok(new { message = "Mark recorded and graded successfully.", result });
+            }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
         [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("{id:int}/record-marks")]
         public async Task<IActionResult> RecordMarks(int id, [FromBody] RecordMarksRequest request)

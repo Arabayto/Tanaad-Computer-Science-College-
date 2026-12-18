@@ -252,6 +252,16 @@ namespace TanaadCollege.Api.DTOs
         public bool IsAbsent { get; set; }
         [StringLength(2000)] public string Remarks { get; set; } = string.Empty;
     }
+    // Student-first Exams & Grading: record one student's mark for one
+    // component exam; the exam record is found or created behind the scenes.
+    public class RecordStudentMarkRequest
+    {
+        [Range(1, int.MaxValue)] public int EnrollmentId { get; set; }
+        public List<int> ComponentModuleIds { get; set; } = new List<int>();
+        [Range(typeof(decimal), "0", "9999")] public decimal MarksObtained { get; set; }
+        public bool IsAbsent { get; set; }
+        [StringLength(2000)] public string Remarks { get; set; } = string.Empty;
+    }
     public class BulkRecordMarksRequest
     {
         [Required] public List<RecordMarksRequest> Results { get; set; } = new List<RecordMarksRequest>();

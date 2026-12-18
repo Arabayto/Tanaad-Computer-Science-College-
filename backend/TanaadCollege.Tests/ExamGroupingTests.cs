@@ -154,6 +154,65 @@ namespace TanaadCollege.Tests
         }
 
         [Fact]
+        public async Task Student_Mark_Find_Or_Creates_Exam_And_Reuses_Existing()
+        {
+            var diploma = await _db.Courses.FirstAsync(c => c.Code == "DIP-ICT");
+            var intake = await _db.Intakes.OrderBy(i => i.StartDate).FirstAsync();
+            var modules = await DiplomaModulesAsync();
+            var aplus = modules.Where(m => m.Name.StartsWith("A+ Month"))
+                .Select(m => m.Id).ToList();
+            var multimedia = modules.First(m => m.Name == "Multimedia");
+            var student = new Student
+            {
+                StudentId = "TC-SF-1", FullName = "Student First",
+                Gender = "Male", Status = "Active"
+            };
+            _db.Students.Add(student);
+            await _db.SaveChangesAsync();
+            var enrollment = new Enrollment
+            {
+                StudentId = student.Id, CourseId = diploma.Id, IntakeId = intake.Id,
+                ScheduleType = "Normal", StartDate = DateTime.UtcNow,
+                ExpectedEndDate = DateTime.UtcNow.AddMonths(8),
+                TuitionFee = 185m, TotalExpectedAmount = 185m, Status = "Active"
+            };
+            _db.Enrollments.Add(enrollment);
+            await _db.SaveChangesAsync();
+            var exams = new ExamGradingService(_db);
+
+            // Existing A+ exam (like live) is reused, not duplicated.
+            var existing = await exams.CreateExamAsync(diploma.Id, aplus[0], intake.Id,
+                "", DateTime.UtcNow, 100m, 50m, "", aplus);
+            var marked = await exams.RecordStudentComponentMarkAsync(
+                enrollment.Id, aplus, 85m, false, "");
+            Assert.Equal(existing.Id, marked.ExamId);
+            Assert.Equal("A+", marked.ModuleName);
+            Assert.True(marked.IsPass);
+            Assert.Equal(1, await _db.Exams.CountAsync());
+
+            // No Multimedia exam yet: entering a mark creates it (100/50).
+            var absent = await exams.RecordStudentComponentMarkAsync(
+                enrollment.Id, new List<int> { multimedia.Id }, 0m, true, "");
+            Assert.True(absent.IsAbsent);
+            Assert.Equal("Multimedia", absent.ModuleName);
+            var created = await _db.Exams.FirstAsync(e => e.Id == absent.ExamId);
+            Assert.Equal(100m, created.MaxMarks);
+            Assert.Equal(50m, created.PassMarks);
+            Assert.Equal(2, await _db.Exams.CountAsync());
+
+            // Transcript source: both results come back for the student.
+            var all = await exams.GetAllExamResultsAsync();
+            Assert.Equal(2, all.Count(r => r.EnrollmentId == enrollment.Id));
+
+            // Cross-course component is rejected.
+            var basic = await _db.Courses.FirstAsync(c => c.Code == "BCA-01");
+            var basicModule = await _db.CurriculumModules.FirstAsync(m => m.CourseId == basic.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                exams.RecordStudentComponentMarkAsync(enrollment.Id,
+                    new List<int> { basicModule.Id }, 50m, false, ""));
+        }
+
+        [Fact]
         public async Task Combined_Exam_Rejects_Other_Course_Components()
         {
             var diploma = await _db.Courses.FirstAsync(c => c.Code == "DIP-ICT");

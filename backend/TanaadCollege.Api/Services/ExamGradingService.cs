@@ -51,6 +51,9 @@ namespace TanaadCollege.Api.Services
         Task DeleteResultAsync(int examId, int resultId);
         Task<List<ExamResultDto>> GetExamResultsSheetAsync(int examId);
         Task<List<ExamResultDto>> GetStudentExamHistoryAsync(int studentId);
+        Task<List<ExamResultDto>> GetAllExamResultsAsync();
+        Task<ExamResultDto> RecordStudentComponentMarkAsync(int enrollmentId,
+            IReadOnlyList<int> componentModuleIds, decimal marksObtained, bool isAbsent, string remarks);
     }
 
     public class ExamGradingService : IExamGradingService
@@ -296,6 +299,81 @@ namespace TanaadCollege.Api.Services
                 .ToListAsync();
 
             return results.Select(r => ToDto(r, r.Exam, student, scales)).ToList();
+        }
+
+        public async Task<List<ExamResultDto>> GetAllExamResultsAsync()
+        {
+            var scales = await LoadGradeScalesAsync();
+            var results = await _db.ExamResults
+                .Include(r => r.Student)
+                .Include(r => r.Exam).ThenInclude(e => e!.Course)
+                .Include(r => r.Exam).ThenInclude(e => e!.Module)
+                .Include(r => r.Exam).ThenInclude(e => e!.Intake)
+                .OrderByDescending(r => r.GradedAt)
+                .ToListAsync();
+            return results.Select(r => ToDto(r, r.Exam, r.Student, scales)).ToList();
+        }
+
+        // Student-first mark entry: no "create exam" step for the user.
+        // Finds the exam for this enrollment's course + batch + component
+        // group (existing exams/results keep showing), or creates it with
+        // today / max 100 / pass 50, then upserts the student's result.
+        public async Task<ExamResultDto> RecordStudentComponentMarkAsync(
+            int enrollmentId, IReadOnlyList<int> componentModuleIds,
+            decimal marksObtained, bool isAbsent, string remarks)
+        {
+            var enrollment = await _db.Enrollments
+                .Include(e => e.Course)
+                .FirstOrDefaultAsync(e => e.Id == enrollmentId);
+            if (enrollment == null)
+                throw new KeyNotFoundException($"Enrollment #{enrollmentId} not found.");
+            if (enrollment.Course == null)
+                throw new InvalidOperationException("This enrollment has no course.");
+
+            var components = await ResolveComponentsAsync(
+                enrollment.Course, null, componentModuleIds);
+            if (components.Count == 0)
+                throw new InvalidOperationException("Choose which component exam this mark is for.");
+            var wanted = new HashSet<int>(components.Select(m => m.Id));
+            string label = ComponentLabel(components);
+
+            var candidates = await _db.Exams
+                .Include(e => e.Course).Include(e => e.Module).Include(e => e.Intake)
+                .Include(e => e.Results)
+                .Where(e => e.CourseId == enrollment.CourseId && e.IntakeId == enrollment.IntakeId)
+                .ToListAsync();
+            var exam = candidates
+                .Where(e => ExamMatchesGroup(e, wanted, label))
+                .OrderByDescending(e => e.Results.Any(r => r.EnrollmentId == enrollmentId))
+                .ThenBy(e => e.Id)
+                .FirstOrDefault();
+
+            exam ??= await CreateExamAsync(enrollment.CourseId, null, enrollment.IntakeId,
+                string.Empty, DateTime.UtcNow, 100m, 50m, string.Empty,
+                components.Select(m => m.Id).ToList());
+
+            var scales = await LoadGradeScalesAsync();
+            var (dto, result) = await RecordResultCoreAsync(exam, scales,
+                enrollment.StudentId, enrollmentId, marksObtained, remarks, isAbsent);
+            await _db.SaveChangesAsync();
+            dto.ResultId = result.Id;
+            return dto;
+        }
+
+        private static bool ExamMatchesGroup(Exam exam, HashSet<int> wanted, string label)
+        {
+            var ids = (exam.ComponentModuleIds ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(v => int.TryParse(v, out var n) ? n : 0)
+                .Where(n => n > 0).ToHashSet();
+            if (ids.Count == 0 && exam.ModuleId.HasValue) ids.Add(exam.ModuleId.Value);
+            if (ids.SetEquals(wanted)) return true;
+            // Legacy single-module exam inside a combined group (e.g. an
+            // old A+ Month 1 exam) still belongs to that group's transcript.
+            if (ids.Count > 0 && ids.IsSubsetOf(wanted)) return true;
+            return !string.IsNullOrWhiteSpace(label) &&
+                   string.Equals(exam.ComponentName?.Trim(), label,
+                       StringComparison.OrdinalIgnoreCase);
         }
 
         // ------------------------------------------------------------------

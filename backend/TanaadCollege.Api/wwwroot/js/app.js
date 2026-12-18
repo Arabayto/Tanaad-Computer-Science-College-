@@ -256,13 +256,14 @@ async function logout() {
 const state = {
   dashboard: null, students: [], courses: [], categories: [], intakes: [],
   branches: [], rooms: [], instructors: [], sections: [], slots: [], timetable: null,
-  payments: [], exams: [], certificates: [], enrollments: [], users: [],
+  payments: [], exams: [], examResults: [], certificates: [], enrollments: [], users: [],
   gradeScales: [], feeStructures: [], reports: null, loadErrors: [],
   monthlyLedgers: [], attendanceSections: [], attendanceGrid: null
 };
 const ui = {
   studentSearch: '', studentStatus: '',
-  paymentSearch: '', paymentMethod: '', examSearch: '', certificateSearch: '',
+  paymentSearch: '', paymentMethod: '', examSearch: '', examTab: 'diploma',
+  examBatch: '', examTime: '', examExpanded: {}, certificateSearch: '',
   intakeYear: '', timetableDay: '', courseSearch: '', reportTab: 'revenue-course',
   monthlySearch: '', monthlyCourse: '', monthlyIntake: '', monthlyMonth: '', monthlyMissingOnly: false,
   paymentCourse: '', paymentIntake: '', paymentMonth: '',
@@ -314,6 +315,7 @@ async function loadAllData() {
     ['instructors', '/api/instructors'], ['sections', '/api/classsections'],
     ['slots', '/api/timetable/slots'], ['timetable', '/api/timetable'],
     ['payments', '/api/payments'], ['exams', '/api/exams'],
+    ['examResults', '/api/exams/student-results'],
     ['certificates', '/api/certificates'], ['enrollments', '/api/enrollments'],
     ['gradeScales', '/api/settings/grade-scales'],
     ['feeStructures', '/api/settings/fee-structures']
@@ -338,7 +340,8 @@ async function reload(keys) {
     categories: '/api/courses/categories', intakes: '/api/intakes', branches: '/api/branches', rooms: '/api/rooms',
     instructors: '/api/instructors', sections: '/api/classsections',
     slots: '/api/timetable/slots', timetable: '/api/timetable',
-    payments: '/api/payments', exams: '/api/exams', certificates: '/api/certificates',
+    payments: '/api/payments', exams: '/api/exams',
+    examResults: '/api/exams/student-results', certificates: '/api/certificates',
     enrollments: '/api/enrollments', users: '/api/users',
     gradeScales: '/api/settings/grade-scales', feeStructures: '/api/settings/fee-structures'
   };
@@ -395,7 +398,7 @@ const VIEWS = {
   courses: ['Courses & Curricula', 'Programs, categories and curriculum modules'],
   intakes: ['Intakes / Cohorts', 'Monthly intake batches and registration'],
   payments: ['Payments Ledger', 'Fee payments, receipts and due stages'],
-  exams: ['Exams & Grading', 'Create exams and record marks'],
+  exams: ['Exams & Grading', 'Student exam lists — Diploma in ICT and Basic Computer Application'],
   certificates: ['Certificates', 'Issue, verify and print certificates'],
   branches: ['Branches', 'College campuses and branches'],
   rooms: ['Rooms & Faculty', 'Rooms, instructors and time slots'],
@@ -4814,13 +4817,14 @@ function printReceipt() {
 }
 
 // --------------------------------------------------------------------- exams
-// Exams & Grading only — no exam scheduling step. Create the exam for a
-// course component + batch and the students are listed automatically for
-// marks entry. Diploma ICT has 6 exams: A+ (Month 1 + Month 2 combined),
-// Multimedia, Web Design + Web Development combined, Networking, Database,
-// Programming. Basic pairings are already single merged components
-// (Windows 11, MS Word, MS Excel, MS Access & MS PowerPoint,
-// MS Publisher & MS Outlook, Computer Ethics & Internet Training).
+// Exams & Grading is STUDENT-first (Mubarik 2026-12-19): no Create exam,
+// no Edit exam, no exam cards. Two sections — Diploma in ICT and Basic
+// Computer Application. Every student already has his full exam list
+// (Diploma 6: A+ Month 1+2 combined, Multimedia, Web Design & Web
+// Development combined, Networking, Database, Programming; Basic 6:
+// Windows 11, MS Word, MS Excel, Access & PowerPoint, Publisher &
+// Outlook, Ethics & Internet). Entering a mark find-or-creates the exam
+// record behind the scenes; existing results show in the student list.
 function examComponentGroups(course) {
   const modules = [...(course?.modules || [])]
     .filter(m => m.examRequired && m.isActive !== false)
@@ -4850,313 +4854,234 @@ function examComponentGroups(course) {
     .map(g => ({ ...g, key: g.modules.map(m => m.id).join(','),
       moduleIds: g.modules.map(m => m.id) }));
 }
-function examCandidates(courseId, intakeId) {
-  const seen = new Set();
-  return (state.enrollments || [])
-    .filter(en => num(en.courseId) === num(courseId) && num(en.intakeId) === num(intakeId) &&
-      ['Active', 'Completed'].includes(en.status))
-    .filter(en => !seen.has(en.id) && seen.add(en.id))
-    .sort((a, b) => String(a.studentName || '').localeCompare(String(b.studentName || '')));
+function examTabCourse(tab) {
+  const courses = (state.courses || []).filter(c => c.isActive !== false);
+  return tab === 'basic'
+    ? courses.find(c => /basic computer/i.test(c.name || ''))
+    : courses.find(c => /diploma/i.test(c.name || '') || c.code === 'DIP-ICT');
 }
-function renderExams() {
-  const term = ui.examSearch.toLowerCase();
-  const rows = state.exams.filter(e => !term ||
-    [e.title, e.courseName, e.moduleName, e.intakeName].join(' ').toLowerCase().includes(term));
-  return pageHeader('Exams & Grading', `${state.exams.length} exams`,
-      isManager() ? primaryBtn('Create exam', 'openExamForm()', 'fa-file-circle-plus') : '') + `
-    <div class="flex flex-wrap gap-3 mb-4">
-      ${searchBox(ui.examSearch, "ui.examSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search exams…')}
-    </div>
-    ${rows.length ? `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      ${rows.map(e => `<section class="card">
-        <div class="flex items-start justify-between gap-3" style="flex-wrap:wrap">
-          <div style="min-width:0"><h4 class="font-semibold text-slate-900">${esc(e.title)}</h4>
-          <p class="text-sm text-slate-500">${esc(e.courseName)}${e.moduleName ? ' · ' + esc(e.moduleName) : ''}</p>
-          <p class="text-xs text-slate-400">${esc(e.intakeName)} · ${fmtDate(e.examDate)}</p></div>
-          ${badge(`Pass ${num(e.passMarks)} / ${num(e.maxMarks)}`, 'blue')}
-        </div>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4 text-center">
-          ${[[num(e.totalCandidatesGraded ?? e.candidateCount), 'Graded'], [num(e.passedCount), 'Passed'],
-             [num(e.failedCount), 'Failed'], [num(e.absentCount), 'Absent']]
-            .map(([v, l]) => `<div class="bg-slate-50 rounded-xl py-2"><p class="font-semibold">${v}</p><p class="text-xs text-slate-500 font-bold">${l}</p></div>`).join('')}
-        </div>
-        ${e.remarks ? `<p class="text-sm text-slate-500 mt-3">${esc(e.remarks)}</p>` : ''}
-        <div class="flex flex-wrap gap-2 mt-4">
-          ${btn('Enter marks', `openExamResults(${e.id})`, 'dark', 'fa-list-check')}
-          ${isManager() ? btn('Edit', `openExamForm(${e.id})`) : ''}
-          ${isManager() ? rowMenu([{ label: 'Delete', icon: 'fa-trash', danger: true, onclick: `deleteExam(${e.id})` }]) : ''}
-        </div>
-      </section>`).join('')}</div>`
-    : emptyState('fa-file-check', 'No exams yet',
-        'Create an exam for a course component and batch — students are listed automatically for marks.',
-        isManager() ? `<div class="mt-4">${primaryBtn('Create exam', 'openExamForm()', 'fa-file-circle-plus')}</div>` : '')}`;
+function canEnterMarks() {
+  const role = currentUser().role;
+  return role === 'Manager' || role === 'Cashier';
 }
-
-function examCourseOptions() {
-  return courseComboOptions(state.courses.filter(c => c.isActive && c.hasExams));
+// Map a saved result to its component group via its exam record.
+function resultGroupKey(result, groups) {
+  const exam = (state.exams || []).find(e => num(e.id) === num(result.examId));
+  const ids = (exam?.componentModuleIds?.length ? exam.componentModuleIds
+    : (exam?.moduleId ? [exam.moduleId] : [])).map(num);
+  const byIds = groups.find(g => ids.length &&
+    ids.every(id => g.moduleIds.includes(id)));
+  if (byIds) return byIds.key;
+  const label = String(exam?.moduleName || result.moduleName || '').trim().toLowerCase();
+  return groups.find(g => g.label.toLowerCase() === label)?.key || '';
 }
-function examComponentField(courseId, selectedKey = '') {
-  if (!courseId) {
-    return field('Component *', selectInput('componentKey', [], '', 'disabled',
-      { placeholder: 'Select component' }), 'Choose a course first');
-  }
-  const course = state.courses.find(c => c.id === num(courseId));
+function studentTranscript(enrollment, course) {
   const groups = examComponentGroups(course);
-  if (!groups.length) {
-    return field('Component', selectInput('componentKey', [{ value: '', label: 'Whole course' }], ''),
-      'This course has no exam components, so the exam covers the whole course.');
-  }
-  return field('Component *', comboInput('componentKey',
-    groups.map(g => ({ value: g.key, label: g.label, sub: g.sub })),
-    selectedKey, { placeholder: 'Select component', required: true,
-      onchange: 'refreshExamTitle(this.form)' }));
+  const mine = (state.examResults || [])
+    .filter(r => num(r.enrollmentId) === num(enrollment.id));
+  const rows = groups.map(group => {
+    const matches = mine.filter(r => resultGroupKey(r, groups) === group.key)
+      .sort((a, b) => String(b.gradedAt || '').localeCompare(String(a.gradedAt || '')));
+    return { group, result: matches[0] || null };
+  });
+  const done = rows.filter(r => r.result && !r.result.isAbsent);
+  const absent = rows.filter(r => r.result?.isAbsent).length;
+  const average = done.length
+    ? done.reduce((sum, r) => sum + num(r.result.percentage), 0) / done.length : null;
+  return { rows, doneCount: done.length, absentCount: absent,
+    total: rows.length, average };
 }
-function examStudentPreview(form) {
-  const box = form?.querySelector('#exam-students-preview');
-  if (!box) return;
-  const courseId = form.querySelector('[name="courseId"]')?.value;
-  const intakeId = form.querySelector('[name="intakeId"]')?.value;
-  if (!courseId || !intakeId) {
-    box.textContent = 'Students in the chosen course and batch will be listed automatically for marks.';
-    return;
-  }
-  const count = examCandidates(courseId, intakeId).length;
-  box.textContent = count
-    ? `${plural(count, 'student')} will be listed automatically for marks entry.`
-    : 'No active students in this course and batch yet — the exam can still be created and marked later.';
+// Unsaved inline marks survive search/filter re-renders.
+const examMarkDrafts = new Map();
+function markDraftKey(enrollmentId, groupKey) { return `${enrollmentId}:${groupKey}`; }
+function rememberMarkDraft(row) {
+  examMarkDrafts.set(markDraftKey(row.dataset.enrollmentId, row.dataset.groupKey), {
+    marks: row.querySelector('[data-mark-input]').value,
+    isAbsent: row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true'
+  });
 }
-function refreshExamTitle(form) {
-  if (!form) return;
-  const course = state.courses.find(c => c.id === num(form.querySelector('[name="courseId"]')?.value));
-  const key = form.querySelector('[name="componentKey"]')?.value || '';
-  const group = examComponentGroups(course).find(g => g.key === key);
-  const title = form.querySelector('[name="title"]');
-  if (title && group && (!title.value.trim() || title.value === form.dataset.autoTitle)) {
-    title.value = `${group.label} Exam`;
-    form.dataset.autoTitle = title.value;
-  }
-  examStudentPreview(form);
-}
-function refreshExamModules(form) {
-  const courseId = form.querySelector('[name="courseId"]').value;
-  document.getElementById('exam-module-wrap').innerHTML =
-    examComponentField(courseId);
-  refreshExamTitle(form);
-}
-function openExamForm(examId = null) {
-  const e = examId ? state.exams.find(x => x.id === examId) : null;
-  const courseId = e?.courseId || '';
-  const selectedKey = (e?.componentModuleIds || []).join(',') ||
-    (e?.moduleId ? String(e.moduleId) : '');
-  openModal(modalShell(e ? 'Edit Exam' : 'Create Exam', `
-    <form id="exam-form" class="fk-form-grid">
-      ${field('Course *', comboInput('courseId', examCourseOptions(), courseId,
-        { placeholder: 'Select course', required: true, onchange: 'refreshExamModules(this.form)' }))}
-      <div id="exam-module-wrap" class="contents">${examComponentField(courseId, selectedKey)}</div>
-      ${field('Batch *', comboInput('intakeId', batchComboOptions(state.intakes), e?.intakeId || '',
-        { placeholder: 'Select batch', required: true, onchange: 'examStudentPreview(this.form)' }))}
-      ${field('Exam date *', dateInput('examDate', e?.examDate ? dateInputValue(e.examDate) : todayInput(), 'required', { ariaLabel: 'Exam date' }))}
-      <div class="fk-span-2">${field('Exam title', textInput('title', e?.title || '', 'maxlength="120" placeholder="Auto: component name + Exam"'))}</div>
-      ${field('Max marks *', numberInput('maxMarks', e?.maxMarks ?? 100,
-        'required min="0.01" step="0.01"', { suffix: 'marks' }))}
-      ${field('Pass marks *', numberInput('passMarks', e?.passMarks ?? 50,
-        'required min="0" step="0.01"', { suffix: 'marks' }))}
-      <div class="fk-span-2"><p id="exam-students-preview" class="fk-info-row" style="margin-top:0"></p></div>
-      <div class="fk-span-2">${field('Remarks', textareaInput('remarks', e?.remarks || '', 'maxlength="2000"'))}</div>
-      ${formButtons(e ? 'Save Changes' : 'Create Exam & Enter Marks')}
-    </form>`), 'lg');
-  const form = document.getElementById('exam-form');
-  form.dataset.autoTitle = e?.title || '';
-  examStudentPreview(form);
-  form.addEventListener('submit', event => submitForm(event, async fd => {
-    const componentModuleIds = String(fd.get('componentKey') || '')
-      .split(',').map(v => num(v)).filter(v => v > 0);
-    const body = {
-      title: fd.get('title').trim(), courseId: num(fd.get('courseId')),
-      moduleId: componentModuleIds[0] || null, componentModuleIds,
-      intakeId: num(fd.get('intakeId')), examDate: fd.get('examDate'),
-      maxMarks: num(fd.get('maxMarks')), passMarks: num(fd.get('passMarks')),
-      remarks: fd.get('remarks').trim()
-    };
-    if (body.passMarks > body.maxMarks) throw new Error('Pass marks cannot be more than max marks.');
-    let savedId = e?.id;
-    if (e) await apiJson(`/api/exams/${e.id}`, 'PUT', body);
-    else {
-      const created = await apiJson('/api/exams', 'POST', body);
-      savedId = created.examId || created.exam?.id;
-    }
-    showToast('Exam saved.', 'success');
-    await reload(['exams', 'dashboard']);
-    if (!e && savedId) openExamResults(savedId);
-    else { closeModal(); renderCurrentView(); }
-  }));
-}
-async function deleteExam(examId) {
-  if (!await confirmAction('Delete Exam', 'Delete this exam? This only works if no marks are recorded.', 'Delete')) return;
-  try {
-    await apiJson(`/api/exams/${examId}`, 'DELETE');
-    showToast('Exam deleted.', 'success');
-    await reload(['exams', 'dashboard']); renderCurrentView();
-  } catch (err) { showToast(err.message, 'error'); }
-}
-
-function examGradePreview(exam, marks, isAbsent) {
+function examGradePreview(marks, isAbsent, maxMarks = 100, passMarks = 50) {
   if (isAbsent) return badge('Absent', 'danger');
-  if (marks === '' || marks === null || marks === undefined) return '<span class="text-xs" style="color:var(--text-3)">Not marked</span>';
-  const pct = num(exam.maxMarks) > 0 ? num(marks) / num(exam.maxMarks) * 100 : 0;
+  if (marks === '' || marks === null || marks === undefined)
+    return '<span class="text-xs" style="color:var(--text-3)">Not marked</span>';
+  const pct = num(maxMarks) > 0 ? num(marks) / num(maxMarks) * 100 : 0;
   const scale = [...(state.gradeScales || [])]
     .sort((a, b) => num(b.minPercentage) - num(a.minPercentage))
     .find(g => pct >= num(g.minPercentage) && pct <= num(g.maxPercentage));
   const grade = scale?.grade || (pct >= 90 ? 'A+' : pct >= 80 ? 'A' : pct >= 70 ? 'B' : pct >= 60 ? 'C' : pct >= 50 ? 'D' : 'F');
-  const pass = num(marks) >= num(exam.passMarks);
-  return `<strong>${esc(grade)}</strong> <span class="text-xs" style="color:var(--text-3)">${pct.toFixed(0)}%</span><br>${badge(pass ? 'Passed' : 'Failed', pass ? 'success' : 'danger')}`;
+  const pass = num(marks) >= num(passMarks);
+  return `<strong>${esc(grade)}</strong> <span class="text-xs" style="color:var(--text-3)">${pct.toFixed(0)}%</span> ${badge(pass ? 'Passed' : 'Failed', pass ? 'success' : 'danger')}`;
 }
-// Unsaved marks survive class-time/branch filter changes and reopening
-// the sheet: drafts live in memory per exam, keyed by enrollment (student
-// as fallback), and are cleared only after a successful Save All.
-const examMarksDrafts = new Map();
-function marksDraftKey(enrollmentId, studentId) {
-  return num(enrollmentId) > 0 ? `enrollment:${num(enrollmentId)}` : `student:${num(studentId)}`;
-}
-function rememberMarksDraft(row) {
-  const examId = num(row.dataset.examId);
-  if (!examMarksDrafts.has(examId)) examMarksDrafts.set(examId, new Map());
-  examMarksDrafts.get(examId).set(
-    marksDraftKey(row.dataset.enrollmentId, row.dataset.studentId), {
-      studentId: num(row.dataset.studentId),
-      enrollmentId: num(row.dataset.enrollmentId),
-      marks: row.querySelector('[data-marks-input]').value,
-      isAbsent: row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true'
-    });
-}
-function marksDraftFor(examId, enrollmentId, studentId) {
-  return examMarksDrafts.get(num(examId))?.get(marksDraftKey(enrollmentId, studentId));
-}
-function updateMarksRow(row) {
-  const examId = num(row.dataset.examId);
-  const exam = state.exams.find(e => e.id === examId);
-  const input = row.querySelector('[data-marks-input]');
+function updateTranscriptRow(row) {
+  rememberMarkDraft(row);
+  const input = row.querySelector('[data-mark-input]');
   const absent = row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true';
-  rememberMarksDraft(row);
   row.classList.toggle('is-absent', absent);
   input.disabled = absent;
   row.querySelector('[data-grade-preview]').innerHTML =
-    examGradePreview(exam, absent ? '' : input.value, absent);
+    examGradePreview(absent ? '' : input.value, absent,
+      num(row.dataset.maxMarks) || 100, num(row.dataset.passMarks) || 50);
 }
-function toggleAbsent(button) {
-  const next = button.getAttribute('aria-pressed') !== 'true';
-  button.setAttribute('aria-pressed', String(next));
-  updateMarksRow(button.closest('.marks-row'));
+function toggleTranscriptAbsent(button) {
+  button.setAttribute('aria-pressed',
+    String(button.getAttribute('aria-pressed') !== 'true'));
+  updateTranscriptRow(button.closest('.transcript-row'));
 }
-async function openExamResults(examId, filter = '') {
-  const exam = state.exams.find(e => e.id === examId);
-  if (!exam) { showToast('Exam not found. Refresh and try again.', 'error'); return; }
-  let results = [];
-  try {
-    results = await api(`/api/exams/${examId}/results`);
-  } catch (err) { showToast(err.message, 'error'); return; }
-  const resultByEnrollment = new Map(results.map(r => [num(r.enrollmentId), r]));
-  const candidates = examCandidates(exam.courseId, exam.intakeId);
-  // Saved results for students no longer active stay visible/editable.
-  for (const r of results) {
-    if (!candidates.some(en => num(en.id) === num(r.enrollmentId))) {
-      candidates.push({ id: r.enrollmentId, studentId: r.studentId,
-        studentName: r.studentName, studentCode: r.studentCode, status: 'Completed' });
-    }
+function toggleExamStudent(enrollmentId) {
+  ui.examExpanded[enrollmentId] = !ui.examExpanded[enrollmentId];
+  renderCurrentView();
+}
+async function saveStudentMark(button) {
+  const row = button.closest('.transcript-row');
+  const enrollmentId = num(row.dataset.enrollmentId);
+  const groupKey = row.dataset.groupKey;
+  const absent = row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true';
+  const value = row.querySelector('[data-mark-input]').value;
+  if (!absent && value === '') { showToast('Enter a mark or tap Absent first.', 'error'); return; }
+  const maxMarks = num(row.dataset.maxMarks) || 100;
+  if (!absent && (num(value) < 0 || num(value) > maxMarks)) {
+    showToast(`Marks must be between 0 and ${maxMarks}.`, 'error'); return;
   }
-  const filterOptions = [...new Set(candidates
-    .map(en => enrollmentSectionLabel(en) || enrollmentTimeLabel(en) || en.branchName || '')
-    .filter(Boolean))].sort();
-  const visible = candidates.filter(en => !filter ||
-    (enrollmentSectionLabel(en) || enrollmentTimeLabel(en) || en.branchName || '') === filter);
-  const graded = results.length;
-  openModal(modalShell(`${exam.title} — Marks`, `
-    <p class="text-sm text-slate-500 mb-1">${esc(exam.courseName)}${exam.moduleName ? ' · ' + esc(exam.moduleName) : ''} ·
-      ${esc(exam.intakeName)} · ${fmtDate(exam.examDate)} · pass ${num(exam.passMarks)} / ${num(exam.maxMarks)}</p>
-    <p class="text-sm mb-4" style="color:var(--text-2)">${graded} of ${plural(candidates.length, 'student')} marked ·
-      ${num(exam.passedCount)} passed · ${num(exam.failedCount)} failed · ${num(exam.absentCount)} absent</p>
-    ${filterOptions.length > 1 ? `<div class="toolbar">${field('Class time / branch',
-      selectInput('marksFilter', [{ value: '', label: 'All students' },
-        ...filterOptions.map(f => ({ value: f, label: f }))], filter,
-        `onchange="openExamResults(${examId}, this.value)"`))}</div>` : ''}
-    <form id="marks-form">
-      ${visible.length ? `<div class="marks-head" aria-hidden="true"><span></span><span>Student</span>
-        <span>Marks</span><span>Absent</span><span>Grade</span><span></span></div>` : ''}
-      ${visible.length ? visible.map(en => {
-        const r = resultByEnrollment.get(num(en.id));
-        const student = (state.students || []).find(s => s.id === en.studentId);
-        const name = en.studentName || student?.fullName || 'Student';
-        const meta = [en.studentCode || student?.studentId,
-          enrollmentSectionLabel(en) || enrollmentTimeLabel(en),
-          en.branchName || student?.branchName].filter(Boolean).join(' · ');
-        const draft = marksDraftFor(examId, en.id, en.studentId);
-        const absent = draft ? draft.isAbsent : !!r?.isAbsent;
-        const marksValue = draft ? draft.marks : (r ? num(r.marksObtained) : '');
-        return `<div class="marks-row${absent ? ' is-absent' : ''}" data-exam-id="${examId}"
-            data-student-id="${num(en.studentId)}" data-enrollment-id="${num(en.id)}">
-          <span class="avatar" aria-hidden="true">${esc(initials(name))}</span>
-          <span class="marks-who"><span class="marks-name">${esc(titleCase(name))}</span>
-            <span class="marks-meta mono">${esc(meta)}</span></span>
-          <span class="marks-entry">
-            <span class="marks-input">${numberInput('marks-' + en.id, draft ? draft.marks : (absent ? '' : marksValue),
-              `data-marks-input min="0" max="${num(exam.maxMarks)}" step="0.01" placeholder="Marks"
-               aria-label="Marks for ${esc(name)}" oninput="updateMarksRow(this.closest('.marks-row'))"`,
-              { suffix: `/ ${num(exam.maxMarks)}` })}</span>
-            <button type="button" class="absent-toggle" data-absent-toggle
-              aria-pressed="${absent}" onclick="toggleAbsent(this)">Absent</button>
-            <span class="marks-grade" data-grade-preview>${examGradePreview(exam, absent ? '' : marksValue, absent)}</span>
-            ${r && isManager() ? rowMenu([{ label: 'Delete result', icon: 'fa-trash', danger: true,
-              onclick: `deleteResult(${examId}, ${r.resultId ?? r.id})` }]) : ''}
-          </span>
-        </div>`;
-      }).join('')
-      : '<p class="text-sm text-slate-500">No active students in this course and batch yet. Register students first, then enter marks here.</p>'}
-      ${visible.length ? `<div class="fk-form-foot" style="margin-top:16px">
-        <button type="button" onclick="requestCloseModal()" class="btn btn-secondary">Close</button>
-        <button type="submit" class="btn btn-primary">Save All Marks</button></div>` : ''}
-    </form>
-  `), 'xl');
-  document.querySelectorAll('.marks-row').forEach(row => {
-    const input = row.querySelector('[data-marks-input]');
-    if (row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true') input.disabled = true;
-  });
-  document.getElementById('marks-form')?.addEventListener('submit', event => submitForm(event, async () => {
-    // Save visible rows plus unsaved drafts typed under other filters.
-    const byKey = new Map();
-    for (const draft of examMarksDrafts.get(num(examId))?.values() || []) {
-      byKey.set(marksDraftKey(draft.enrollmentId, draft.studentId), {
-        studentId: draft.studentId, enrollmentId: draft.enrollmentId,
-        marksObtained: draft.isAbsent ? 0 : num(draft.marks), isAbsent: draft.isAbsent,
-        remarks: '', entered: draft.isAbsent || draft.marks !== '' });
-    }
-    for (const row of document.querySelectorAll('.marks-row')) {
-      const absent = row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true';
-      const value = row.querySelector('[data-marks-input]').value;
-      byKey.set(marksDraftKey(row.dataset.enrollmentId, row.dataset.studentId), {
-        studentId: num(row.dataset.studentId), enrollmentId: num(row.dataset.enrollmentId),
-        marksObtained: absent ? 0 : num(value), isAbsent: absent, remarks: '',
-        entered: absent || value !== '' });
-    }
-    const rows = [...byKey.values()].filter(r => r.entered);
-    if (!rows.length) throw new Error('Enter marks or mark a student absent first.');
-    const over = rows.find(r => !r.isAbsent && r.marksObtained > num(exam.maxMarks));
-    if (over) throw new Error(`Marks cannot be more than ${num(exam.maxMarks)}.`);
-    await apiJson(`/api/exams/${examId}/record-marks/bulk`, 'POST',
-      { results: rows.map(({ entered, ...r }) => r) });
-    examMarksDrafts.delete(num(examId));
-    showToast(`${plural(rows.length, 'result')} saved and graded.`, 'success');
-    await reload(['exams']);
-    openExamResults(examId, filter);
-  }));
+  button.disabled = true;
+  try {
+    await apiJson('/api/exams/student-mark', 'POST', {
+      enrollmentId,
+      componentModuleIds: groupKey.split(',').map(num).filter(v => v > 0),
+      marksObtained: absent ? 0 : num(value), isAbsent: absent, remarks: ''
+    });
+    examMarkDrafts.delete(markDraftKey(enrollmentId, groupKey));
+    ui.examExpanded[enrollmentId] = true;
+    showToast(absent ? 'Marked absent.' : 'Mark saved and graded.', 'success');
+    await reload(['exams', 'examResults', 'dashboard']);
+    renderCurrentView();
+  } catch (err) {
+    button.disabled = false;
+    showToast(err.message, 'error');
+  }
 }
-async function deleteResult(examId, resultId) {
-  if (!await confirmAction('Delete Result', 'Delete this exam result?', 'Delete')) return;
+async function clearStudentMark(examId, resultId, enrollmentId) {
+  if (!await confirmAction('Clear Mark', 'Clear this mark? The exam goes back to Not yet.', 'Clear')) return;
   try {
     await apiJson(`/api/exams/${examId}/results/${resultId}`, 'DELETE');
-    showToast('Result deleted.', 'success');
-    await reload(['exams']);
-    openExamResults(examId);
+    ui.examExpanded[enrollmentId] = true;
+    showToast('Mark cleared.', 'success');
+    await reload(['exams', 'examResults', 'dashboard']);
+    renderCurrentView();
   } catch (err) { showToast(err.message, 'error'); }
+}
+function transcriptHtml(enrollment, course) {
+  const t = studentTranscript(enrollment, course);
+  const enter = canEnterMarks();
+  return `<div class="transcript">
+    <div class="transcript-head" aria-hidden="true"><span>Exam</span><span>Status</span>
+      <span>Mark</span><span>Grade</span><span></span></div>
+    ${t.rows.map(({ group, result }) => {
+      const exam = result ? (state.exams || []).find(e => num(e.id) === num(result.examId)) : null;
+      const maxMarks = num(exam?.maxMarks ?? result?.maxMarks) || 100;
+      const passMarks = num(exam?.passMarks) || 50;
+      const draft = examMarkDrafts.get(markDraftKey(enrollment.id, group.key));
+      const absent = draft ? draft.isAbsent : !!result?.isAbsent;
+      const marksValue = draft ? draft.marks : (result && !result.isAbsent ? num(result.marksObtained) : '');
+      const status = absent ? badge('Absent', 'danger')
+        : result ? badge('Done', 'success') : badge('Not yet', 'slate');
+      return `<div class="transcript-row${absent ? ' is-absent' : ''}"
+          data-enrollment-id="${enrollment.id}" data-group-key="${group.key}"
+          data-max-marks="${maxMarks}" data-pass-marks="${passMarks}">
+        <span class="transcript-exam"><span class="font-semibold">${esc(group.label)}</span>
+          ${group.sub ? `<span class="block text-xs" style="color:var(--text-3)">${esc(group.sub)}</span>` : ''}
+          ${result && exam ? `<span class="block text-xs" style="color:var(--text-3)">${fmtDate(exam.examDate)}</span>` : ''}</span>
+        <span>${status}</span>
+        ${enter ? `<span class="transcript-entry">
+          <span class="marks-input">${numberInput(`mark-${enrollment.id}-${group.key}`,
+            draft ? draft.marks : marksValue,
+            `data-mark-input min="0" max="${maxMarks}" step="0.01" placeholder="Mark"
+             aria-label="Mark for ${esc(group.label)}" ${absent ? 'disabled' : ''}
+             oninput="updateTranscriptRow(this.closest('.transcript-row'))"`,
+            { suffix: `/ ${maxMarks}` })}</span>
+          <button type="button" class="absent-toggle" data-absent-toggle
+            aria-pressed="${absent}" onclick="toggleTranscriptAbsent(this)">Absent</button>
+        </span>` : `<span class="font-semibold nowrap">${result && !result.isAbsent
+          ? `${num(result.marksObtained)} / ${maxMarks}` : '—'}</span>`}
+        <span class="marks-grade" data-grade-preview>${result && !draft
+          ? `<strong>${esc(result.grade)}</strong> <span class="text-xs" style="color:var(--text-3)">${num(result.percentage).toFixed(0)}%</span> ${result.isAbsent ? '' : badge(result.isPass ? 'Passed' : 'Failed', result.isPass ? 'success' : 'danger')}`
+          : examGradePreview(absent ? '' : marksValue, absent, maxMarks, passMarks)}</span>
+        <span class="transcript-actions">
+          ${enter ? btn(result ? 'Save' : 'Enter mark', 'saveStudentMark(this)', result ? 'secondary' : 'dark') : ''}
+          ${result && isManager() ? rowMenu([{ label: 'Clear mark', icon: 'fa-trash', danger: true,
+            onclick: `clearStudentMark(${result.examId}, ${result.resultId ?? result.id}, ${enrollment.id})` }]) : ''}
+        </span>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+function renderExams() {
+  const tab = ui.examTab === 'basic' ? 'basic' : 'diploma';
+  const course = examTabCourse(tab);
+  const term = ui.examSearch.toLowerCase();
+  const enrollments = course ? (state.enrollments || [])
+    .filter(en => num(en.courseId) === num(course.id) &&
+      ['Active', 'Completed'].includes(en.status)) : [];
+  const timeOptions = [...new Set(enrollments
+    .map(en => enrollmentTimeLabel(en) || enrollmentSectionLabel(en) || '')
+    .filter(Boolean))].sort();
+  const rows = enrollments.filter(en => {
+    const student = (state.students || []).find(s => s.id === en.studentId);
+    const time = enrollmentTimeLabel(en) || enrollmentSectionLabel(en) || '';
+    return (!ui.examBatch || String(en.intakeId) === String(ui.examBatch)) &&
+      (!ui.examTime || time === ui.examTime) &&
+      (!term || [en.studentName, student?.fullName, en.studentCode, student?.studentId,
+        en.studentPhone, student?.phone, en.intakeName, en.branchName, time]
+        .join(' ').toLowerCase().includes(term));
+  }).sort((a, b) => String(a.studentName || '').localeCompare(String(b.studentName || '')));
+  const tabBtn = (key, label) => `<button type="button" role="tab"
+      aria-selected="${tab === key}" class="exam-tab${tab === key ? ' is-active' : ''}"
+      onclick="ui.examTab='${key}';renderCurrentView()">${label}</button>`;
+  return pageHeader('Exams & Grading',
+      'Every student has his exam list — open a student and enter his marks') + `
+    <div class="exam-tabs" role="tablist" aria-label="Course">
+      ${tabBtn('diploma', 'Diploma in ICT')}${tabBtn('basic', 'Basic Computer Application')}
+    </div>
+    <div class="toolbar">
+      ${searchBox(ui.examSearch, "ui.examSearch=this.value;renderCurrentViewKeepFocus(this)",
+        'Search name, ID or phone…')}
+      ${filterControl('examBatch', 'Batch', ui.examBatch,
+        [['', 'All batches'], ...(state.intakes || []).map(i => [i.id, titleCase(i.name)])],
+        'ui.examBatch=this.value;renderCurrentView()')}
+      ${timeOptions.length ? filterControl('examTime', 'Class time', ui.examTime,
+        [['', 'All class times'], ...timeOptions.map(t => [t, t])],
+        'ui.examTime=this.value;renderCurrentView()') : ''}
+      <span class="text-sm" style="color:var(--text-2)">${rows.length} of ${plural(enrollments.length, 'student')}</span>
+    </div>
+    ${!course ? emptyState('fa-file-check', 'Course not found',
+        'This course is not set up yet, so there are no student exams to show.')
+      : rows.length ? `<div class="exam-students">${rows.map(en => {
+        const student = (state.students || []).find(s => s.id === en.studentId);
+        const name = en.studentName || student?.fullName || 'Student';
+        const t = studentTranscript(en, course);
+        const open = !!ui.examExpanded[en.id];
+        const meta = [en.studentCode || student?.studentId,
+          en.intakeName, enrollmentTimeLabel(en) || enrollmentSectionLabel(en),
+          en.branchName || student?.branchName].filter(Boolean).join(' · ');
+        const pct = t.total ? Math.round(t.doneCount / t.total * 100) : 0;
+        return `<section class="card exam-student">
+          <button type="button" class="exam-student-head" aria-expanded="${open}"
+              onclick="toggleExamStudent(${en.id})">
+            <span class="avatar" aria-hidden="true">${esc(initials(name))}</span>
+            <span class="exam-student-who"><span class="font-semibold">${esc(titleCase(name))}</span>
+              <span class="block text-xs mono" style="color:var(--text-3)">${esc(meta)}</span></span>
+            <span class="exam-progress"><span class="font-semibold nowrap">${t.doneCount}/${t.total} done</span>
+              ${t.absentCount ? `<span class="block text-xs" style="color:var(--danger)">${t.absentCount} absent</span>` : ''}
+              <span class="progress block mt-1"><span style="display:block;height:100%;width:${pct}%;background:var(--brand)"></span></span></span>
+            <span class="exam-average nowrap">${t.average === null
+              ? '<span style="color:var(--text-3)">No marks yet</span>'
+              : `<strong>${t.average.toFixed(0)}%</strong> <span class="text-xs" style="color:var(--text-3)">average</span>`}</span>
+            <i class="fa-solid fa-chevron-${open ? 'up' : 'down'}" aria-hidden="true"></i>
+          </button>
+          ${open ? transcriptHtml(en, course) : ''}
+        </section>`;
+      }).join('')}</div>`
+      : emptyState('fa-graduation-cap', 'No students here yet',
+          `No ${tab === 'basic' ? 'Basic Computer Application' : 'Diploma in ICT'} students match. Register students in this course and their exam lists appear here automatically.`)}`;
 }
 
 // -------------------------------------------------------------- certificates
