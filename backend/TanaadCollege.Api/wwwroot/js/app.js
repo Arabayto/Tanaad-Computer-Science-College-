@@ -308,7 +308,18 @@ async function initApp() {
     document.getElementById('sidebar').classList.add('sidebar-collapsed');
   }
   if (!appInitialized) {
-    window.addEventListener('hashchange', renderCurrentView);
+    // Clean URLs: Back/Forward fire popstate; sidebar links are real
+    // /view hrefs intercepted for pushState navigation (no reload).
+    window.addEventListener('popstate', renderCurrentView);
+    document.addEventListener('click', event => {
+      const link = event.target.closest?.('a.nav-link');
+      if (!link || event.metaKey || event.ctrlKey || event.shiftKey ||
+          event.altKey || event.button !== 0) return;
+      const view = link.id.replace('nav-', '');
+      if (!VIEWS[view]) return;
+      event.preventDefault();
+      navigate(view);
+    });
     appInitialized = true;
   }
   renderLoading();
@@ -657,18 +668,53 @@ const VIEWS = {
   users: ['Users & Roles', 'Manager and cashier accounts'],
   settings: ['Settings', 'Profile, password, grade scales and fee structures']
 };
-function currentView() {
-  const view = (location.hash || '#dashboard').slice(1).split('?')[0];
+// Clean URLs (/students, /payments, ...). There is no Enrollments
+// section (removed by design; enrollment lives inside Students), so
+// /enrollments is an alias for /students. Legacy /#students links are
+// rewritten to the clean path once, without a reload or history entry.
+const ROUTE_ALIASES = { enrollments: 'students' };
+function viewFromPath(pathname) {
+  const segment = String(pathname || '/').replace(/^\/+|\/+$/g, '')
+    .split('/')[0].toLowerCase();
+  if (!segment) return 'dashboard';
+  const view = ROUTE_ALIASES[segment] || segment;
   return VIEWS[view] ? view : 'dashboard';
 }
+function canonicalizeRoute() {
+  let view = null;
+  if (location.hash) {
+    const hashView = location.hash.slice(1).split('?')[0].toLowerCase();
+    const resolved = ROUTE_ALIASES[hashView] || hashView;
+    if (VIEWS[resolved]) view = resolved;
+  }
+  if (!view) view = viewFromPath(location.pathname);
+  const target = '/' + view;
+  if (location.pathname !== target || location.hash) {
+    history.replaceState({ view }, '', target + location.search);
+  }
+  return view;
+}
+function currentView() {
+  return viewFromPath(location.pathname);
+}
 function navigate(view) {
-  if (location.hash === '#' + view) renderCurrentView();
-  else location.hash = view;
+  const resolved = ROUTE_ALIASES[view] || view;
+  const target = VIEWS[resolved] ? resolved : 'dashboard';
+  if (location.pathname === '/' + target && !location.hash) {
+    renderCurrentView();
+    return;
+  }
+  history.pushState({ view: target }, '', '/' + target);
+  renderCurrentView();
 }
 function renderCurrentView() {
+  canonicalizeRoute();
   if (!getToken()) { showLoginPage(); return; }
-  const view = currentView();
-  if (view === 'users' && !isManager()) { location.hash = 'dashboard'; return; }
+  let view = currentView();
+  if (view === 'users' && !isManager()) {
+    history.replaceState({ view: 'dashboard' }, '', '/dashboard');
+    view = 'dashboard';
+  }
   const [title, subtitle] = VIEWS[view];
   document.getElementById('page-title').textContent = title;
   document.getElementById('page-subtitle').textContent = subtitle;
@@ -6068,6 +6114,7 @@ async function deleteFeeStructure(feeId) {
 
 // ---------------------------------------------------------------------- boot
 document.addEventListener('DOMContentLoaded', async () => {
+  canonicalizeRoute();
   refreshIcons();
   const token = getToken();
   if (!token || tokenExpired(token)) {
