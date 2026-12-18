@@ -468,18 +468,28 @@ function closeModal() {
   if (modalReturnFocus?.focus) modalReturnFocus.focus();
 }
 // User-initiated close (X, Cancel, Esc, backdrop): confirm before discarding edits.
-function requestCloseModal() {
+let discardConfirmOpen = false;
+async function requestCloseModal() {
   if (typeof bulkImporting !== 'undefined' && bulkImporting) {
     showToast('Import is running — wait for it to finish.', 'info');
     return;
   }
-  if (modalIsDirty() && !window.confirm('Discard changes?')) return;
+  if (modalIsDirty()) {
+    if (discardConfirmOpen) return;
+    discardConfirmOpen = true;
+    const discard = await confirmAction('Discard changes?',
+      'You have unsaved changes in this form. Close and lose them?', 'Discard');
+    discardConfirmOpen = false;
+    if (!discard) return;
+  }
   closeModal();
 }
 document.addEventListener('keydown', event => {
   const backdrop = document.getElementById('modal-backdrop');
   const modalOpen = backdrop && !backdrop.classList.contains('hidden');
   if (event.key === 'Escape') {
+    if (document.querySelector('.swal-backdrop')) return; // sweet dialog handles its own Escape
+    if (document.querySelector('.row-menu-portal:not(.hidden)')) { closeRowMenus(); return; }
     const openPop = document.querySelector('.fk-date-pop:not(.hidden)');
     if (openPop) { openPop.classList.add('hidden'); return; }
     const receipt = document.getElementById('receipt-modal');
@@ -488,7 +498,7 @@ document.addEventListener('keydown', event => {
     toggleMobileSidebar(false);
     return;
   }
-  if (event.key === 'Tab' && modalOpen) { // focus trap
+  if (event.key === 'Tab' && modalOpen && !document.querySelector('.swal-backdrop')) { // focus trap
     const items = [...document.getElementById('modal-container').querySelectorAll(
       'button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), ' +
       'textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')]
@@ -1507,12 +1517,48 @@ async function submitForm(event, handler) {
 }
 function confirmAction(title, message, confirmLabel = 'Confirm') {
   return new Promise(resolve => {
-    openModal(modalShell(title, `<p class="text-sm" style="color:var(--text-2)" id="confirm-message"></p>`,
-      `<button type="button" id="confirm-cancel" class="btn btn-secondary">Cancel</button>
-       <button type="button" id="confirm-ok" class="btn btn-destructive">${esc(confirmLabel)}</button>`), 'sm');
-    document.getElementById('confirm-message').textContent = message;
-    document.getElementById('confirm-cancel').onclick = () => { closeModal(); resolve(false); };
-    document.getElementById('confirm-ok').onclick = () => { closeModal(); resolve(true); };
+    closeRowMenus();
+    const danger = /delete|discard|void|revoke|remove/i.test(confirmLabel + ' ' + title);
+    const returnFocus = document.activeElement;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'swal-backdrop';
+    backdrop.innerHTML = `<div class="swal-card" role="alertdialog" aria-modal="true"
+        aria-labelledby="swal-title" aria-describedby="swal-message">
+      <div class="swal-icon ${danger ? 'swal-icon-danger' : 'swal-icon-warning'}" aria-hidden="true">
+        <i class="fa-solid ${danger ? 'fa-trash' : 'fa-triangle-exclamation'}"></i></div>
+      <h3 class="swal-title" id="swal-title"></h3>
+      <p class="swal-message" id="swal-message"></p>
+      <div class="swal-actions">
+        <button type="button" class="btn btn-secondary" data-swal-cancel>Cancel</button>
+        <button type="button" class="btn ${danger ? 'btn-destructive' : 'btn-primary'}" data-swal-ok></button>
+      </div></div>`;
+    backdrop.querySelector('#swal-title').textContent = title;
+    backdrop.querySelector('#swal-message').textContent = message;
+    backdrop.querySelector('[data-swal-ok]').textContent = confirmLabel;
+    document.body.appendChild(backdrop);
+    refreshIcons();
+    const cancelBtn = backdrop.querySelector('[data-swal-cancel]');
+    const okBtn = backdrop.querySelector('[data-swal-ok]');
+    let settled = false;
+    const finish = value => {
+      if (settled) return; settled = true;
+      document.removeEventListener('keydown', onKey, true);
+      backdrop.remove();
+      if (returnFocus?.focus) returnFocus.focus();
+      resolve(value);
+    };
+    const onKey = event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false); }
+      else if (event.key === 'Tab') {
+        event.preventDefault();
+        (document.activeElement === cancelBtn ? okBtn : cancelBtn).focus();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    cancelBtn.onclick = () => finish(false);
+    okBtn.onclick = () => finish(true);
+    backdrop.addEventListener('click', event => { if (event.target === backdrop) finish(false); });
+    cancelBtn.focus(); // safe default for destructive actions
   });
 }
 function reasonPrompt(title, label) {
@@ -1554,18 +1600,43 @@ function rowMenu(items) {
 }
 function toggleRowMenu(event, id) {
   event.stopPropagation();
+  const trigger = event.currentTarget;
   const list = document.getElementById(id);
-  const wasHidden = list.classList.contains('hidden');
+  if (!list) return;
+  const wasOpen = list.classList.contains('row-menu-portal') && !list.classList.contains('hidden');
   closeRowMenus();
-  if (wasHidden) {
-    list.classList.remove('hidden');
-    event.currentTarget.setAttribute('aria-expanded', 'true');
-  }
+  if (wasOpen) return;
+  // Portal to <body>: inside the table, overflow-x:auto + overflow:hidden
+  // clipped this menu (hidden behind sidebar / cut off on last rows).
+  list.classList.add('row-menu-portal');
+  document.body.appendChild(list);
+  list.classList.remove('hidden');
+  const rect = trigger.getBoundingClientRect();
+  const width = list.offsetWidth, height = list.offsetHeight;
+  const margin = 12;
+  let left = Math.min(rect.right - width, window.innerWidth - width - margin);
+  left = Math.max(margin, left);
+  let top = rect.bottom + 4;
+  if (top + height > window.innerHeight - margin) top = Math.max(margin, rect.top - height - 4);
+  list.style.left = left + 'px';
+  list.style.top = top + 'px';
+  trigger.setAttribute('aria-expanded', 'true');
+  list.dataset.triggerId = trigger.id || '';
+  list.querySelector('button')?.focus({ preventScroll: true });
 }
 function closeRowMenus() {
-  document.querySelectorAll('.row-menu-list').forEach(el => el.classList.add('hidden'));
+  document.querySelectorAll('.row-menu-list').forEach(el => {
+    el.classList.add('hidden');
+    if (el.classList.contains('row-menu-portal')) el.remove(); // orphaned portal cleanup
+  });
+  document.querySelectorAll('.row-menu > button[aria-expanded="true"]')
+    .forEach(el => el.setAttribute('aria-expanded', 'false'));
 }
 document.addEventListener('click', closeRowMenus);
+window.addEventListener('resize', closeRowMenus);
+document.addEventListener('scroll', event => {
+  if (!event.target.closest?.('.row-menu-portal')) closeRowMenus();
+}, true);
 function filterChips(chips) {
   const active = chips.filter(c => c.value);
   if (!active.length) return '';

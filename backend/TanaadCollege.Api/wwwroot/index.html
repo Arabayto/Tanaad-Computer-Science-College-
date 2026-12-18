@@ -591,6 +591,35 @@
     @media(prefers-reduced-motion:reduce){
       #login-overlay .login-submit{transition:none}
     }
+
+    /* ===== Layout fix 2026-12-18: row actions + SweetAlert-style confirm =====
+       Row menus are portalled to <body> (position:fixed) so table overflow
+       and the sidebar can never clip or hide Edit/Delete. */
+    .row-menu>button{min-width:40px;min-height:40px;font-size:18px;line-height:1}
+    .row-menu-list.row-menu-portal{position:fixed;right:auto;top:auto;z-index:100;
+      min-width:200px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow-y:auto}
+    .row-menu-list button{min-height:44px;white-space:normal}
+    .swal-backdrop{position:fixed;inset:0;z-index:110;display:flex;align-items:center;justify-content:center;
+      padding:20px;padding-bottom:calc(20px + var(--safe-b,0px));background:rgba(15,23,42,.45)}
+    .swal-card{background:#fff;border-radius:16px;width:100%;max-width:420px;padding:28px 24px 24px;
+      text-align:center;box-shadow:0 24px 48px rgba(15,23,42,.25)!important;max-height:calc(100dvh - 40px);overflow-y:auto}
+    .swal-icon{width:64px;height:64px;margin:0 auto 16px;border-radius:999px;display:flex;
+      align-items:center;justify-content:center;font-size:26px}
+    .swal-icon-danger{background:var(--danger-bg);color:var(--danger)}
+    .swal-icon-warning{background:var(--warning-bg);color:var(--warning)}
+    .swal-title{font-size:20px;line-height:28px;font-weight:700;color:var(--text);margin:0 0 8px;overflow-wrap:break-word}
+    .swal-message{font-size:14px;line-height:20px;color:var(--text-2);margin:0 0 24px;overflow-wrap:break-word}
+    .swal-actions{display:flex;gap:12px;flex-wrap:wrap}
+    .swal-actions .btn{flex:1 1 120px;min-height:48px;white-space:normal}
+    .fk-modal-close{width:44px;height:44px;flex-shrink:0}
+    .filter-chip button{min-width:28px;min-height:28px}
+    .btn{max-width:100%}
+    @media(max-width:767px){
+      .toolbar>.btn{flex:1 1 auto;white-space:normal}
+      .fk-modal-foot .btn,.fk-form-foot .btn{flex:1 1 130px;white-space:normal}
+      .card .flex.gap-2{flex-wrap:wrap}
+      .ds-pagination .btn{min-height:44px}
+    }
   </style>
 </head>
 <body class="h-full font-sans antialiased flex flex-col">
