@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -164,6 +166,18 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
 
 // The frontend is served from this same origin, so no CORS policy is needed.
 
+// Response compression (brotli/gzip) for API JSON and static assets.
+// The host may already compress; the middleware skips responses that
+// already carry a Content-Encoding, so there is no double compression.
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(
+        new[] { "application/json", "image/svg+xml" });
+});
+
 // ─── 6. OpenAPI (Development only) ─────────────────────────────────────────
 if (builder.Environment.IsDevelopment())
 {
@@ -228,8 +242,26 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+app.UseResponseCompression();
+
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// Static cache policy: index.html is never cached (it points at the
+// versioned assets), versioned js/css (?v=hash) is immutable for a year,
+// other static files (logo) cache for a week.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        var path = ctx.Context.Request.Path.Value ?? "";
+        var headers = ctx.Context.Response.Headers;
+        if (path.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || path == "/")
+            headers["Cache-Control"] = "no-cache";
+        else if (ctx.Context.Request.Query.ContainsKey("v"))
+            headers["Cache-Control"] = "public, max-age=31536000, immutable";
+        else
+            headers["Cache-Control"] = "public, max-age=604800";
+    }
+});
 
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -280,6 +312,7 @@ app.MapFallback(async context =>
     }
 
     context.Response.ContentType = "text/html; charset=utf-8";
+    context.Response.Headers["Cache-Control"] = "no-cache";
     await context.Response.SendFileAsync(indexPath);
 });
 

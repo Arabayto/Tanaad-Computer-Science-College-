@@ -66,7 +66,11 @@ function errorState(message, retryOnclick = 'retryLoad()') {
     <p class="text-sm mt-1" style="color:var(--text-2)">${esc(message)}</p>
     <div class="mt-3">${btn('Retry', retryOnclick, 'secondary')}</div></div>`;
 }
-function refreshIcons() { if (window.lucide) lucide.createIcons(); }
+function refreshIcons() {
+  // createIcons scans the whole DOM; only pay that cost when an
+  // unconverted <i data-lucide> actually exists.
+  if (window.lucide && document.querySelector('i[data-lucide]')) lucide.createIcons();
+}
 
 // ------------------------------------------------------------------- session
 function getSession() {
@@ -299,32 +303,56 @@ async function initApp() {
     appInitialized = true;
   }
   renderLoading();
-  await loadAllData();
+  await loadKeys(CORE_KEYS);
   renderCurrentView();
+  startDeferredLoad();
 }
 
 function renderLoading() {
   document.getElementById('main-view').innerHTML = skeletonRows(6);
 }
 
-async function loadAllData() {
-  const endpoints = [
-    ['dashboard', '/api/dashboard'], ['students', '/api/students'],
-    ['courses', '/api/courses?includeInactive=true'], ['categories', '/api/courses/categories'],
-    ['intakes', '/api/intakes'], ['branches', '/api/branches'], ['rooms', '/api/rooms'],
-    ['instructors', '/api/instructors'], ['sections', '/api/classsections'],
-    ['slots', '/api/timetable/slots'], ['timetable', '/api/timetable'],
-    ['payments', '/api/payments'], ['exams', '/api/exams'],
-    ['examResults', '/api/exams/student-results'],
-    ['certificates', '/api/certificates'], ['enrollments', '/api/enrollments'],
-    ['gradeScales', '/api/settings/grade-scales'],
-    ['feeStructures', '/api/settings/fee-structures']
-  ];
-  if (isManager()) endpoints.push(['users', '/api/users']);
-  const results = await Promise.allSettled(endpoints.map(([, url]) => api(url)));
-  state.loadErrors = [];
+// Data loading is split so first paint does not wait for every endpoint:
+// CORE_KEYS render the dashboard and the quick-add forms; the rest load
+// in the background and views that need them wait via VIEW_NEEDS.
+const ENDPOINTS = {
+  dashboard: '/api/dashboard', students: '/api/students',
+  courses: '/api/courses?includeInactive=true', categories: '/api/courses/categories',
+  intakes: '/api/intakes', branches: '/api/branches', rooms: '/api/rooms',
+  instructors: '/api/instructors', sections: '/api/classsections',
+  slots: '/api/timetable/slots', timetable: '/api/timetable',
+  payments: '/api/payments', exams: '/api/exams',
+  examResults: '/api/exams/student-results', certificates: '/api/certificates',
+  enrollments: '/api/enrollments', users: '/api/users',
+  gradeScales: '/api/settings/grade-scales',
+  feeStructures: '/api/settings/fee-structures'
+};
+const CORE_KEYS = ['dashboard', 'students', 'courses', 'categories',
+  'intakes', 'branches', 'sections', 'enrollments'];
+const DEFERRED_KEYS = ['rooms', 'instructors', 'slots', 'timetable',
+  'payments', 'exams', 'examResults', 'certificates',
+  'gradeScales', 'feeStructures'];
+const VIEW_NEEDS = {
+  students: ['payments'],
+  classes: ['rooms', 'instructors', 'slots', 'timetable'],
+  timetable: ['timetable', 'rooms', 'instructors', 'slots'],
+  payments: ['payments'],
+  exams: ['exams', 'examResults', 'gradeScales'],
+  certificates: ['certificates'],
+  rooms: ['rooms', 'instructors', 'slots'],
+  users: ['users'],
+  settings: ['gradeScales', 'feeStructures']
+};
+const loadedKeys = new Set();
+let deferredPromise = null;
+
+async function loadKeys(keys) {
+  const wanted = keys.filter(key => key !== 'users' || isManager());
+  const results = await Promise.allSettled(wanted.map(key => api(ENDPOINTS[key])));
   results.forEach((result, i) => {
-    const key = endpoints[i][0];
+    const key = wanted[i];
+    loadedKeys.add(key);
+    state.loadErrors = state.loadErrors.filter(e => !e.startsWith(key + ': '));
     if (result.status === 'fulfilled') {
       state[key] = result.value;
     } else if (result.reason?.message !== 'Session expired.') {
@@ -334,19 +362,24 @@ async function loadAllData() {
   renderIntakeScope();
 }
 
+function startDeferredLoad() {
+  if (deferredPromise) return deferredPromise;
+  const keys = isManager() ? [...DEFERRED_KEYS, 'users'] : DEFERRED_KEYS;
+  deferredPromise = loadKeys(keys).finally(() => { deferredPromise = null; });
+  return deferredPromise;
+}
+
+async function loadAllData() {
+  await loadKeys(CORE_KEYS);
+  await startDeferredLoad();
+}
+
 async function reload(keys) {
-  const map = {
-    dashboard: '/api/dashboard', students: '/api/students', courses: '/api/courses?includeInactive=true',
-    categories: '/api/courses/categories', intakes: '/api/intakes', branches: '/api/branches', rooms: '/api/rooms',
-    instructors: '/api/instructors', sections: '/api/classsections',
-    slots: '/api/timetable/slots', timetable: '/api/timetable',
-    payments: '/api/payments', exams: '/api/exams',
-    examResults: '/api/exams/student-results', certificates: '/api/certificates',
-    enrollments: '/api/enrollments', users: '/api/users',
-    gradeScales: '/api/settings/grade-scales', feeStructures: '/api/settings/fee-structures'
-  };
   await Promise.all(keys.map(async key => {
-    try { state[key] = await api(map[key]); } catch (err) { showToast(err.message, 'error'); }
+    try {
+      state[key] = await api(ENDPOINTS[key]);
+      loadedKeys.add(key);
+    } catch (err) { showToast(err.message, 'error'); }
   }));
   renderIntakeScope();
 }
@@ -428,6 +461,17 @@ function renderCurrentView() {
   });
   toggleMobileSidebar(false);
   renderIntakeScope();
+  const missing = (VIEW_NEEDS[view] || []).filter(key => !loadedKeys.has(key));
+  if (missing.length) {
+    // Background data for this view is still loading: show the skeleton
+    // and render as soon as it lands (if the user is still on this view).
+    document.getElementById('main-view').innerHTML = skeletonRows(6);
+    startDeferredLoad().then(() => {
+      if (currentView() === view && getToken()) renderCurrentView();
+    });
+    syncBottomNav(view);
+    return;
+  }
   const renderers = {
     dashboard: renderDashboard, students: renderStudents,
     classes: renderClasses, timetable: renderTimetable, attendance: renderAttendance, courses: renderCourses,
@@ -453,8 +497,9 @@ function renderCurrentView() {
 }
 async function retryLoad() {
   renderLoading();
-  await loadAllData();
+  await loadKeys(CORE_KEYS);
   renderCurrentView();
+  startDeferredLoad();
 }
 
 // --------------------------------------------------------------------- modal
