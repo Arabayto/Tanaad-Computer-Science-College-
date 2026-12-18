@@ -395,7 +395,7 @@ const VIEWS = {
   courses: ['Courses & Curricula', 'Programs, categories and curriculum modules'],
   intakes: ['Intakes / Cohorts', 'Monthly intake batches and registration'],
   payments: ['Payments Ledger', 'Fee payments, receipts and due stages'],
-  exams: ['Exams & Grading', 'Schedule exams and record marks'],
+  exams: ['Exams & Grading', 'Create exams and record marks'],
   certificates: ['Certificates', 'Issue, verify and print certificates'],
   branches: ['Branches', 'College campuses and branches'],
   rooms: ['Rooms & Faculty', 'Rooms, instructors and time slots'],
@@ -1806,7 +1806,7 @@ function renderDashboard() {
     ['fa-user-check', 'Students in Courses', num(d.activeEnrollments), `${num(stats.newRegistrationsThisMonth)} new this month`],
     ['fa-wallet', 'Collected This Month', money(d.monthlyRevenue), `${money(stats.todaysPayments)} today`],
     ['fa-scale-balanced', 'Due Now', money(d.dueNowAmount ?? stats.dueNowAmount), 'Unpaid stages already due'],
-    ['fa-book-open', 'Active Courses', num(stats.activeCourses), `${num(stats.upcomingExams)} upcoming exams`],
+    ['fa-book-open', 'Active Courses', num(stats.activeCourses), `${num(stats.upcomingExams)} exams coming up`],
     ['fa-calendar-check', 'Current Intake', stats.currentIntake?.name || d.currentIntake?.name || '—', 'Registration open']
   ];
   const classes = d.todaysClasses || [];
@@ -1996,7 +1996,7 @@ function renderCurrentViewKeepFocus(input) {
   renderCurrentView();
   const inputs = [...document.querySelectorAll('#main-view input')];
   const next = inputs.find(i => i.placeholder === placeholder) || inputs[0];
-  if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch { /* non-text input */ } }
+  if (next) { next.focus({ preventScroll: true }); try { next.setSelectionRange(pos, pos); } catch { /* non-text input */ } }
 }
 
 
@@ -2803,14 +2803,14 @@ async function viewStudent(studentId) {
         <td class="px-4 py-3 text-right">${btn('Receipt', `showReceiptModal('${esc(p.receiptNumber)}')`)}</td></tr>`).join(''))
       : '<p class="text-sm text-slate-500 mb-4">No payments yet.</p>'}
     <h4 class="font-semibold text-slate-900 mt-6 mb-3">Exam Results</h4>
-    ${exams.length ? tableWrap(['Exam', 'Course', 'Module', 'Marks', 'Percentage', 'Grade', 'Result'],
+    ${exams.length ? tableWrap(['Exam', 'Course', 'Component', 'Marks', 'Percentage', 'Grade', 'Result'],
       exams.map(r => `<tr><td class="px-4 py-3 font-bold">${esc(r.examTitle)}</td>
         <td class="px-4 py-3">${esc(r.courseName || '—')}</td>
         <td class="px-4 py-3">${esc(r.moduleName || '—')}</td>
-        <td class="px-4 py-3">${num(r.marksObtained)} / ${num(r.maxMarks)}</td>
-        <td class="px-4 py-3">${num(r.percentage).toFixed(2)}%</td>
-        <td class="px-4 py-3 font-semibold">${esc(r.grade)}</td>
-        <td class="px-4 py-3">${statusBadge(r.isPass ? 'Passed' : 'Failed')}</td></tr>`).join(''))
+        <td class="px-4 py-3">${r.isAbsent ? 'Absent' : `${num(r.marksObtained)} / ${num(r.maxMarks)}`}</td>
+        <td class="px-4 py-3">${r.isAbsent ? '—' : `${num(r.percentage).toFixed(2)}%`}</td>
+        <td class="px-4 py-3 font-semibold">${esc(r.isAbsent ? 'Absent' : r.grade)}</td>
+        <td class="px-4 py-3">${statusBadge(r.isAbsent ? 'Absent' : (r.isPass ? 'Passed' : 'Failed'))}</td></tr>`).join(''))
       : '<p class="text-sm text-slate-500 mb-4">No exam results yet.</p>'}
     <h4 class="font-semibold text-slate-900 mt-6 mb-3">Certificates</h4>
     ${certificates.length ? tableWrap(['Number', 'Course', 'Issued', 'Classification', 'Status'],
@@ -4151,7 +4151,7 @@ function openCategoryForm(categoryId = null) {
       ${field('Code *', textInput('code', cat?.code || '', 'required maxlength="30" placeholder="Category code"'))}
       ${field('Default days', textInput('defaultDays', cat?.defaultDays || 'Saturday to Wednesday', 'maxlength="100"'))}
       ${field('Exams', switchInput('hasExams', cat?.hasExams ?? true,
-        { label: 'Has exams', description: 'Courses in this category can schedule exams' }))}
+        { label: 'Has exams', description: 'Courses in this category have exams' }))}
       <div class="fk-span-2">${field('Description', textareaInput('description', cat?.description || '', 'maxlength="500"'))}</div>
       ${formButtons(cat ? 'Save Changes' : 'Add Category')}
     </form>`));
@@ -4658,94 +4658,182 @@ function printReceipt() {
 }
 
 // --------------------------------------------------------------------- exams
+// Exams & Grading only — no exam scheduling step. Create the exam for a
+// course component + batch and the students are listed automatically for
+// marks entry. Diploma ICT has 6 exams: A+ (Month 1 + Month 2 combined),
+// Multimedia, Web Design + Web Development combined, Networking, Database,
+// Programming. Basic pairings are already single merged components
+// (Windows 11, MS Word, MS Excel, MS Access & MS PowerPoint,
+// MS Publisher & MS Outlook, Computer Ethics & Internet Training).
+function examComponentGroups(course) {
+  const modules = [...(course?.modules || [])]
+    .filter(m => m.examRequired && m.isActive !== false)
+    .sort((a, b) => num(a.sequenceOrder) - num(b.sequenceOrder) || num(a.id) - num(b.id));
+  const isDiploma = /diploma/i.test(course?.name || '') || course?.code === 'DIP-ICT';
+  const pairs = isDiploma ? [
+    { label: 'A+', names: ['A+ Month 1', 'A+ Month 2'] },
+    { label: 'Web Design & Web Development', names: ['Web Design', 'Web Development (JavaScript)'] }
+  ] : [];
+  const used = new Set();
+  const groups = [];
+  for (const pair of pairs) {
+    const found = pair.names
+      .map(name => modules.find(m => m.name.toLowerCase() === name.toLowerCase()))
+      .filter(Boolean);
+    if (found.length === pair.names.length) {
+      found.forEach(m => used.add(m.id));
+      groups.push({ label: pair.label, modules: found,
+        sub: found.map(m => m.name).join(' + ') + ' · one exam' });
+    }
+  }
+  for (const m of modules) {
+    if (!used.has(m.id)) groups.push({ label: m.name, modules: [m], sub: '' });
+  }
+  return groups
+    .sort((a, b) => num(a.modules[0].sequenceOrder) - num(b.modules[0].sequenceOrder))
+    .map(g => ({ ...g, key: g.modules.map(m => m.id).join(','),
+      moduleIds: g.modules.map(m => m.id) }));
+}
+function examCandidates(courseId, intakeId) {
+  const seen = new Set();
+  return (state.enrollments || [])
+    .filter(en => num(en.courseId) === num(courseId) && num(en.intakeId) === num(intakeId) &&
+      ['Active', 'Completed'].includes(en.status))
+    .filter(en => !seen.has(en.id) && seen.add(en.id))
+    .sort((a, b) => String(a.studentName || '').localeCompare(String(b.studentName || '')));
+}
 function renderExams() {
   const term = ui.examSearch.toLowerCase();
   const rows = state.exams.filter(e => !term ||
     [e.title, e.courseName, e.moduleName, e.intakeName].join(' ').toLowerCase().includes(term));
   return pageHeader('Exams & Grading', `${state.exams.length} exams`,
-      isManager() ? primaryBtn('Schedule exam', 'openExamForm()', 'fa-file-circle-plus') : '') + `
+      isManager() ? primaryBtn('Create exam', 'openExamForm()', 'fa-file-circle-plus') : '') + `
     <div class="flex flex-wrap gap-3 mb-4">
       ${searchBox(ui.examSearch, "ui.examSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search exams…')}
     </div>
     ${rows.length ? `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       ${rows.map(e => `<section class="card">
-        <div class="flex items-start justify-between gap-3">
-          <div><h4 class="font-semibold text-slate-900">${esc(e.title)}</h4>
+        <div class="flex items-start justify-between gap-3" style="flex-wrap:wrap">
+          <div style="min-width:0"><h4 class="font-semibold text-slate-900">${esc(e.title)}</h4>
           <p class="text-sm text-slate-500">${esc(e.courseName)}${e.moduleName ? ' · ' + esc(e.moduleName) : ''}</p>
           <p class="text-xs text-slate-400">${esc(e.intakeName)} · ${fmtDate(e.examDate)}</p></div>
           ${badge(`Pass ${num(e.passMarks)} / ${num(e.maxMarks)}`, 'blue')}
         </div>
         <div class="grid grid-cols-4 gap-2 mt-4 text-center">
           ${[[num(e.totalCandidatesGraded ?? e.candidateCount), 'Graded'], [num(e.passedCount), 'Passed'],
-             [num(e.failedCount), 'Failed'], [num(e.averageMarks).toFixed(1), 'Average']]
+             [num(e.failedCount), 'Failed'], [num(e.absentCount), 'Absent']]
             .map(([v, l]) => `<div class="bg-slate-50 rounded-xl py-2"><p class="font-semibold">${v}</p><p class="text-xs text-slate-500 font-bold">${l}</p></div>`).join('')}
         </div>
         ${e.remarks ? `<p class="text-sm text-slate-500 mt-3">${esc(e.remarks)}</p>` : ''}
         <div class="flex flex-wrap gap-2 mt-4">
-          ${btn('Results & Marks', `openExamResults(${e.id})`, 'dark', 'fa-list-check')}
+          ${btn('Enter marks', `openExamResults(${e.id})`, 'dark', 'fa-list-check')}
           ${isManager() ? btn('Edit', `openExamForm(${e.id})`) : ''}
           ${isManager() ? rowMenu([{ label: 'Delete', icon: 'fa-trash', danger: true, onclick: `deleteExam(${e.id})` }]) : ''}
         </div>
       </section>`).join('')}</div>`
-    : emptyState('fa-file-check', 'No exams found', 'Schedule an exam for a course that has exams.',
-        isManager() ? `<div class="mt-4">${primaryBtn('Schedule exam', 'openExamForm()', 'fa-file-circle-plus')}</div>` : '')}`;
+    : emptyState('fa-file-check', 'No exams yet',
+        'Create an exam for a course component and batch — students are listed automatically for marks.',
+        isManager() ? `<div class="mt-4">${primaryBtn('Create exam', 'openExamForm()', 'fa-file-circle-plus')}</div>` : '')}`;
 }
 
 function examCourseOptions() {
   return courseComboOptions(state.courses.filter(c => c.isActive && c.hasExams));
 }
-function examModuleField(courseId, modules, selected = '') {
+function examComponentField(courseId, selectedKey = '') {
   if (!courseId) {
-    return field('Component', selectInput('moduleId', [], '', 'disabled',
+    return field('Component *', selectInput('componentKey', [], '', 'disabled',
       { placeholder: 'Select component' }), 'Choose a course first');
   }
-  if (!(modules || []).length) return '';
-  return field('Component', comboInput('moduleId',
-    [{ value: '', label: 'Whole course' },
-     ...modules.map(m => ({ value: m.id, label: m.name,
-       sub: m.sequenceOrder ? `Component ${num(m.sequenceOrder)}` : '' }))],
-    selected, { placeholder: 'Select component' }));
+  const course = state.courses.find(c => c.id === num(courseId));
+  const groups = examComponentGroups(course);
+  if (!groups.length) {
+    return field('Component', selectInput('componentKey', [{ value: '', label: 'Whole course' }], ''),
+      'This course has no exam components, so the exam covers the whole course.');
+  }
+  return field('Component *', comboInput('componentKey',
+    groups.map(g => ({ value: g.key, label: g.label, sub: g.sub })),
+    selectedKey, { placeholder: 'Select component', required: true,
+      onchange: 'refreshExamTitle(this.form)' }));
+}
+function examStudentPreview(form) {
+  const box = form?.querySelector('#exam-students-preview');
+  if (!box) return;
+  const courseId = form.querySelector('[name="courseId"]')?.value;
+  const intakeId = form.querySelector('[name="intakeId"]')?.value;
+  if (!courseId || !intakeId) {
+    box.textContent = 'Students in the chosen course and batch will be listed automatically for marks.';
+    return;
+  }
+  const count = examCandidates(courseId, intakeId).length;
+  box.textContent = count
+    ? `${plural(count, 'student')} will be listed automatically for marks entry.`
+    : 'No active students in this course and batch yet — the exam can still be created and marked later.';
+}
+function refreshExamTitle(form) {
+  if (!form) return;
+  const course = state.courses.find(c => c.id === num(form.querySelector('[name="courseId"]')?.value));
+  const key = form.querySelector('[name="componentKey"]')?.value || '';
+  const group = examComponentGroups(course).find(g => g.key === key);
+  const title = form.querySelector('[name="title"]');
+  if (title && group && (!title.value.trim() || title.value === form.dataset.autoTitle)) {
+    title.value = `${group.label} Exam`;
+    form.dataset.autoTitle = title.value;
+  }
+  examStudentPreview(form);
+}
+function refreshExamModules(form) {
+  const courseId = form.querySelector('[name="courseId"]').value;
+  document.getElementById('exam-module-wrap').innerHTML =
+    examComponentField(courseId);
+  refreshExamTitle(form);
 }
 function openExamForm(examId = null) {
   const e = examId ? state.exams.find(x => x.id === examId) : null;
   const courseId = e?.courseId || '';
-  const modules = (state.courses.find(c => c.id === num(courseId))?.modules || []).filter(m => m.examRequired);
-  openModal(modalShell(e ? 'Edit Exam' : 'Schedule Exam', `
+  const selectedKey = (e?.componentModuleIds || []).join(',') ||
+    (e?.moduleId ? String(e.moduleId) : '');
+  openModal(modalShell(e ? 'Edit Exam' : 'Create Exam', `
     <form id="exam-form" class="fk-form-grid">
-      <div class="fk-span-2">${field('Exam title *', textInput('title', e?.title || '', 'required maxlength="120" placeholder="Exam title"'))}</div>
       ${field('Course *', comboInput('courseId', examCourseOptions(), courseId,
         { placeholder: 'Select course', required: true, onchange: 'refreshExamModules(this.form)' }))}
-      <div id="exam-module-wrap" class="contents">${examModuleField(courseId, modules, e?.moduleId || '')}</div>
+      <div id="exam-module-wrap" class="contents">${examComponentField(courseId, selectedKey)}</div>
       ${field('Batch *', comboInput('intakeId', batchComboOptions(state.intakes), e?.intakeId || '',
-        { placeholder: 'Select batch', required: true }))}
-      ${field('Exam date *', dateInput('examDate', e?.examDate || todayInput(), 'required', { ariaLabel: 'Exam date' }))}
+        { placeholder: 'Select batch', required: true, onchange: 'examStudentPreview(this.form)' }))}
+      ${field('Exam date *', dateInput('examDate', e?.examDate ? dateInputValue(e.examDate) : todayInput(), 'required', { ariaLabel: 'Exam date' }))}
+      <div class="fk-span-2">${field('Exam title', textInput('title', e?.title || '', 'maxlength="120" placeholder="Auto: component name + Exam"'))}</div>
       ${field('Max marks *', numberInput('maxMarks', e?.maxMarks ?? 100,
         'required min="0.01" step="0.01"', { suffix: 'marks' }))}
       ${field('Pass marks *', numberInput('passMarks', e?.passMarks ?? 50,
         'required min="0" step="0.01"', { suffix: 'marks' }))}
+      <div class="fk-span-2"><p id="exam-students-preview" class="fk-info-row" style="margin-top:0"></p></div>
       <div class="fk-span-2">${field('Remarks', textareaInput('remarks', e?.remarks || '', 'maxlength="2000"'))}</div>
-      ${formButtons(e ? 'Save Changes' : 'Schedule Exam')}
+      ${formButtons(e ? 'Save Changes' : 'Create Exam & Enter Marks')}
     </form>`));
-  document.getElementById('exam-form').addEventListener('submit', event => submitForm(event, async fd => {
+  const form = document.getElementById('exam-form');
+  form.dataset.autoTitle = e?.title || '';
+  examStudentPreview(form);
+  form.addEventListener('submit', event => submitForm(event, async fd => {
+    const componentModuleIds = String(fd.get('componentKey') || '')
+      .split(',').map(v => num(v)).filter(v => v > 0);
     const body = {
       title: fd.get('title').trim(), courseId: num(fd.get('courseId')),
-      moduleId: fd.get('moduleId') ? num(fd.get('moduleId')) : null,
+      moduleId: componentModuleIds[0] || null, componentModuleIds,
       intakeId: num(fd.get('intakeId')), examDate: fd.get('examDate'),
       maxMarks: num(fd.get('maxMarks')), passMarks: num(fd.get('passMarks')),
       remarks: fd.get('remarks').trim()
     };
     if (body.passMarks > body.maxMarks) throw new Error('Pass marks cannot be more than max marks.');
+    let savedId = e?.id;
     if (e) await apiJson(`/api/exams/${e.id}`, 'PUT', body);
-    else await apiJson('/api/exams', 'POST', body);
-    closeModal(); showToast('Exam saved.', 'success');
-    await reload(['exams', 'dashboard']); renderCurrentView();
+    else {
+      const created = await apiJson('/api/exams', 'POST', body);
+      savedId = created.examId || created.exam?.id;
+    }
+    showToast('Exam saved.', 'success');
+    await reload(['exams', 'dashboard']);
+    if (!e && savedId) openExamResults(savedId);
+    else { closeModal(); renderCurrentView(); }
   }));
-}
-function refreshExamModules(form) {
-  const courseId = form.querySelector('[name="courseId"]').value;
-  const course = state.courses.find(c => c.id === num(courseId));
-  document.getElementById('exam-module-wrap').innerHTML =
-    examModuleField(courseId, (course?.modules || []).filter(m => m.examRequired));
 }
 async function deleteExam(examId) {
   if (!await confirmAction('Delete Exam', 'Delete this exam? This only works if no marks are recorded.', 'Delete')) return;
@@ -4756,49 +4844,116 @@ async function deleteExam(examId) {
   } catch (err) { showToast(err.message, 'error'); }
 }
 
-async function openExamResults(examId) {
+function examGradePreview(exam, marks, isAbsent) {
+  if (isAbsent) return badge('Absent', 'danger');
+  if (marks === '' || marks === null || marks === undefined) return '<span class="text-xs" style="color:var(--text-3)">Not marked</span>';
+  const pct = num(exam.maxMarks) > 0 ? num(marks) / num(exam.maxMarks) * 100 : 0;
+  const scale = [...(state.gradeScales || [])]
+    .sort((a, b) => num(b.minPercentage) - num(a.minPercentage))
+    .find(g => pct >= num(g.minPercentage) && pct <= num(g.maxPercentage));
+  const grade = scale?.grade || (pct >= 90 ? 'A+' : pct >= 80 ? 'A' : pct >= 70 ? 'B' : pct >= 60 ? 'C' : pct >= 50 ? 'D' : 'F');
+  const pass = num(marks) >= num(exam.passMarks);
+  return `<strong>${esc(grade)}</strong> <span class="text-xs" style="color:var(--text-3)">${pct.toFixed(0)}%</span><br>${badge(pass ? 'Passed' : 'Failed', pass ? 'success' : 'danger')}`;
+}
+function updateMarksRow(row) {
+  const examId = num(row.dataset.examId);
   const exam = state.exams.find(e => e.id === examId);
+  const input = row.querySelector('[data-marks-input]');
+  const absent = row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true';
+  row.classList.toggle('is-absent', absent);
+  input.disabled = absent;
+  row.querySelector('[data-grade-preview]').innerHTML =
+    examGradePreview(exam, absent ? '' : input.value, absent);
+}
+function toggleAbsent(button) {
+  const next = button.getAttribute('aria-pressed') !== 'true';
+  button.setAttribute('aria-pressed', String(next));
+  updateMarksRow(button.closest('.marks-row'));
+}
+async function openExamResults(examId, filter = '') {
+  const exam = state.exams.find(e => e.id === examId);
+  if (!exam) { showToast('Exam not found. Refresh and try again.', 'error'); return; }
   let results = [];
   try {
     results = await api(`/api/exams/${examId}/results`);
   } catch (err) { showToast(err.message, 'error'); return; }
-  const candidates = state.enrollments.filter(en =>
-    en.courseId === exam.courseId && en.intakeId === exam.intakeId &&
-    ['Active', 'Completed'].includes(en.status));
-  openModal(modalShell(`${exam.title} — Results`, `
-    <p class="text-sm text-slate-500 mb-4">${esc(exam.courseName)}${exam.moduleName ? ' · ' + esc(exam.moduleName) : ''} ·
+  const resultByEnrollment = new Map(results.map(r => [num(r.enrollmentId), r]));
+  const candidates = examCandidates(exam.courseId, exam.intakeId);
+  // Saved results for students no longer active stay visible/editable.
+  for (const r of results) {
+    if (!candidates.some(en => num(en.id) === num(r.enrollmentId))) {
+      candidates.push({ id: r.enrollmentId, studentId: r.studentId,
+        studentName: r.studentName, studentCode: r.studentCode, status: 'Completed' });
+    }
+  }
+  const filterOptions = [...new Set(candidates
+    .map(en => enrollmentSectionLabel(en) || enrollmentTimeLabel(en) || en.branchName || '')
+    .filter(Boolean))].sort();
+  const visible = candidates.filter(en => !filter ||
+    (enrollmentSectionLabel(en) || enrollmentTimeLabel(en) || en.branchName || '') === filter);
+  const graded = results.length;
+  openModal(modalShell(`${exam.title} — Marks`, `
+    <p class="text-sm text-slate-500 mb-1">${esc(exam.courseName)}${exam.moduleName ? ' · ' + esc(exam.moduleName) : ''} ·
       ${esc(exam.intakeName)} · ${fmtDate(exam.examDate)} · pass ${num(exam.passMarks)} / ${num(exam.maxMarks)}</p>
-    <form id="marks-form" class="card fk-form-grid" style="margin-bottom:24px">
-      ${field('Student *', comboInput('enrollmentId', enrollmentComboOptions(candidates), '',
-        { placeholder: 'Select student', required: true, forceCombo: true }))}
-      ${field('Marks *', numberInput('marksObtained', '',
-        `required min="0" max="${num(exam.maxMarks)}" step="0.01"`, { suffix: `/ ${num(exam.maxMarks)}` }))}
-      ${field('Remarks', textInput('remarks', '', 'maxlength="2000"'))}
-      <div class="fk-span-2" style="display:flex;justify-content:flex-end">
-        <button type="submit" class="btn btn-primary">Record Marks</button>
-      </div>
+    <p class="text-sm mb-4" style="color:var(--text-2)">${graded} of ${plural(candidates.length, 'student')} marked ·
+      ${num(exam.passedCount)} passed · ${num(exam.failedCount)} failed · ${num(exam.absentCount)} absent</p>
+    ${filterOptions.length > 1 ? `<div class="toolbar">${field('Class time / branch',
+      selectInput('marksFilter', [{ value: '', label: 'All students' },
+        ...filterOptions.map(f => ({ value: f, label: f }))], filter,
+        `onchange="openExamResults(${examId}, this.value)"`))}</div>` : ''}
+    <form id="marks-form">
+      ${visible.length ? visible.map(en => {
+        const r = resultByEnrollment.get(num(en.id));
+        const student = (state.students || []).find(s => s.id === en.studentId);
+        const name = en.studentName || student?.fullName || 'Student';
+        const meta = [en.studentCode || student?.studentId,
+          enrollmentSectionLabel(en) || enrollmentTimeLabel(en),
+          en.branchName || student?.branchName].filter(Boolean).join(' · ');
+        const absent = !!r?.isAbsent;
+        return `<div class="marks-row${absent ? ' is-absent' : ''}" data-exam-id="${examId}"
+            data-student-id="${num(en.studentId)}" data-enrollment-id="${num(en.id)}">
+          <span class="avatar" aria-hidden="true">${esc(initials(name))}</span>
+          <span class="marks-who"><span class="marks-name">${esc(titleCase(name))}</span>
+            <span class="marks-meta mono">${esc(meta)}</span></span>
+          <span class="marks-entry">
+            <span class="marks-input">${numberInput('marks-' + en.id, absent ? '' : (r ? num(r.marksObtained) : ''),
+              `data-marks-input min="0" max="${num(exam.maxMarks)}" step="0.01" placeholder="Marks"
+               aria-label="Marks for ${esc(name)}" oninput="updateMarksRow(this.closest('.marks-row'))"`,
+              { suffix: `/ ${num(exam.maxMarks)}` })}</span>
+            <button type="button" class="absent-toggle" data-absent-toggle
+              aria-pressed="${absent}" onclick="toggleAbsent(this)">Absent</button>
+            <span class="marks-grade" data-grade-preview>${examGradePreview(exam, r && !absent ? r.marksObtained : '', absent)}</span>
+            ${r && isManager() ? rowMenu([{ label: 'Delete result', icon: 'fa-trash', danger: true,
+              onclick: `deleteResult(${examId}, ${r.resultId ?? r.id})` }]) : ''}
+          </span>
+        </div>`;
+      }).join('')
+      : '<p class="text-sm text-slate-500">No active students in this course and batch yet. Register students first, then enter marks here.</p>'}
+      ${visible.length ? `<div class="fk-form-foot" style="margin-top:16px">
+        <button type="button" onclick="requestCloseModal()" class="btn btn-secondary">Close</button>
+        <button type="submit" class="btn btn-primary">Save All Marks</button></div>` : ''}
     </form>
-    ${results.length ? tableWrap(['Student', 'Marks', 'Percentage', 'Grade', 'Result', 'Remarks', ''],
-      results.map(r => `<tr><td class="px-4 py-3"><span class="font-bold">${esc(r.studentName)}</span>
-          <span class="block text-xs text-slate-400 font-mono">${esc(r.studentCode)}</span></td>
-        <td class="px-4 py-3">${num(r.marksObtained)} / ${num(r.maxMarks)}</td>
-        <td class="px-4 py-3">${num(r.percentage).toFixed(2)}%</td>
-        <td class="px-4 py-3 font-semibold">${esc(r.grade)}</td>
-        <td class="px-4 py-3">${statusBadge(r.isPass ? 'Passed' : 'Failed')}</td>
-        <td class="px-4 py-3">${esc(r.remarks || '—')}</td>
-        <td class="px-4 py-3 text-right">${isManager() ? rowMenu([{ label: 'Delete', icon: 'fa-trash', danger: true, onclick: `deleteResult(${examId}, ${r.resultId ?? r.id})` }]) : ''}</td></tr>`).join(''))
-    : '<p class="text-sm text-slate-500">No marks recorded yet. Choose a student above to record the first result.</p>'}
   `), true);
-  document.getElementById('marks-form').addEventListener('submit', event => submitForm(event, async fd => {
-    const enrollment = candidates.find(en => en.id === num(fd.get('enrollmentId')));
-    if (!enrollment) throw new Error('Select a student.');
-    await apiJson(`/api/exams/${examId}/record-marks`, 'POST', {
-      studentId: enrollment.studentId, enrollmentId: enrollment.id,
-      marksObtained: num(fd.get('marksObtained')), remarks: fd.get('remarks').trim()
-    });
-    showToast('Marks recorded and graded.', 'success');
+  document.querySelectorAll('.marks-row').forEach(row => {
+    const input = row.querySelector('[data-marks-input]');
+    if (row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true') input.disabled = true;
+  });
+  document.getElementById('marks-form')?.addEventListener('submit', event => submitForm(event, async () => {
+    const rows = [...document.querySelectorAll('.marks-row')].map(row => {
+      const absent = row.querySelector('[data-absent-toggle]')?.getAttribute('aria-pressed') === 'true';
+      const value = row.querySelector('[data-marks-input]').value;
+      return { studentId: num(row.dataset.studentId), enrollmentId: num(row.dataset.enrollmentId),
+        marksObtained: absent ? 0 : num(value), isAbsent: absent, remarks: '',
+        entered: absent || value !== '' };
+    }).filter(r => r.entered);
+    if (!rows.length) throw new Error('Enter marks or mark a student absent first.');
+    const over = rows.find(r => !r.isAbsent && r.marksObtained > num(exam.maxMarks));
+    if (over) throw new Error(`Marks cannot be more than ${num(exam.maxMarks)}.`);
+    await apiJson(`/api/exams/${examId}/record-marks/bulk`, 'POST',
+      { results: rows.map(({ entered, ...r }) => r) });
+    showToast(`${plural(rows.length, 'result')} saved and graded.`, 'success');
     await reload(['exams']);
-    openExamResults(examId);
+    openExamResults(examId, filter);
   }));
 }
 async function deleteResult(examId, resultId) {

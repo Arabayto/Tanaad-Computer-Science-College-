@@ -134,7 +134,8 @@ namespace TanaadCollege.Api.Controllers
                     request.ExamDate,
                     request.MaxMarks,
                     request.PassMarks,
-                    request.Remarks);
+                    request.Remarks,
+                    request.ComponentModuleIds);
 
                 return CreatedAtAction(nameof(GetExam), new { id = exam.Id }, new
                 {
@@ -172,7 +173,8 @@ namespace TanaadCollege.Api.Controllers
                     request.ExamDate,
                     request.MaxMarks,
                     request.PassMarks,
-                    request.Remarks);
+                    request.Remarks,
+                    request.ComponentModuleIds);
 
                 return Ok(new
                 {
@@ -275,7 +277,8 @@ namespace TanaadCollege.Api.Controllers
                     request.StudentId,
                     request.EnrollmentId,
                     request.MarksObtained,
-                    request.Remarks);
+                    request.Remarks,
+                    request.IsAbsent);
 
                 return Ok(new
                 {
@@ -313,6 +316,7 @@ namespace TanaadCollege.Api.Controllers
                     StudentId = r.StudentId,
                     EnrollmentId = r.EnrollmentId,
                     MarksObtained = r.MarksObtained,
+                    IsAbsent = r.IsAbsent,
                     Remarks = r.Remarks ?? string.Empty
                 }).ToList();
 
@@ -360,7 +364,9 @@ namespace TanaadCollege.Api.Controllers
         private static object ExamDto(Exam e)
         {
             int candidates = e.Results.Count;
-            int passed = e.Results.Count(r => r.IsPass);
+            int passed = e.Results.Count(r => r.IsPass && !r.IsAbsent);
+            int absent = e.Results.Count(r => r.IsAbsent);
+            var present = e.Results.Where(r => !r.IsAbsent).ToList();
             return new
             {
                 e.Id,
@@ -368,7 +374,12 @@ namespace TanaadCollege.Api.Controllers
                 e.CourseId,
                 CourseName = e.Course?.Name ?? string.Empty,
                 e.ModuleId,
-                ModuleName = e.Module?.Name ?? string.Empty,
+                ModuleName = !string.IsNullOrWhiteSpace(e.ComponentName) ? e.ComponentName : (e.Module?.Name ?? string.Empty),
+                ComponentName = e.ComponentName,
+                ComponentModuleIds = (e.ComponentModuleIds ?? string.Empty)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => int.TryParse(s, out var v) ? v : 0)
+                    .Where(v => v > 0).ToList(),
                 e.IntakeId,
                 IntakeName = e.Intake?.Name ?? string.Empty,
                 e.ExamDate,
@@ -378,15 +389,16 @@ namespace TanaadCollege.Api.Controllers
                 TotalCandidatesGraded = candidates,
                 CandidateCount = candidates,
                 PassedCount = passed,
-                FailedCount = candidates - passed,
-                AverageMarks = candidates > 0
-                    ? Math.Round(e.Results.Average(r => r.MarksObtained), 2, MidpointRounding.AwayFromZero)
+                FailedCount = present.Count - passed,
+                AbsentCount = absent,
+                AverageMarks = present.Count > 0
+                    ? Math.Round(present.Average(r => r.MarksObtained), 2, MidpointRounding.AwayFromZero)
                     : 0m,
-                AveragePercentage = candidates > 0
-                    ? Math.Round(e.Results.Average(r => r.Percentage), 2, MidpointRounding.AwayFromZero)
+                AveragePercentage = present.Count > 0
+                    ? Math.Round(present.Average(r => r.Percentage), 2, MidpointRounding.AwayFromZero)
                     : 0m,
-                PassRate = candidates > 0
-                    ? Math.Round((decimal)passed / candidates * 100m, 2, MidpointRounding.AwayFromZero)
+                PassRate = present.Count > 0
+                    ? Math.Round((decimal)passed / present.Count * 100m, 2, MidpointRounding.AwayFromZero)
                     : 0m,
                 e.CreatedAt
             };

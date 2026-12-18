@@ -341,12 +341,13 @@ namespace TanaadCollege.Api.Controllers
                     CourseId = r.Exam?.CourseId,
                     CourseName = r.Exam?.Course?.Name ?? "",
                     ModuleId = r.Exam?.ModuleId,
-                    ModuleName = r.Exam?.Module?.Name ?? "",
+                    ModuleName = !string.IsNullOrWhiteSpace(r.Exam?.ComponentName) ? r.Exam.ComponentName : (r.Exam?.Module?.Name ?? ""),
                     r.MarksObtained,
                     r.MaxMarks,
                     r.Percentage,
                     r.Grade,
                     r.IsPass,
+                    r.IsAbsent,
                     r.Remarks,
                     r.GradedAt
                 })

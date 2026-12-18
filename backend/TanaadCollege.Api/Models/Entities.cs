@@ -365,6 +365,13 @@ namespace TanaadCollege.Api.Models
         public Course? Course { get; set; }
         public int? ModuleId { get; set; }
         public CurriculumModule? Module { get; set; }
+        // Combined-component exams (Diploma A+ Month 1+2, Web Design +
+        // Web Development) cover more than one module: ModuleId keeps the
+        // first for compatibility, these carry the full grouping.
+        [MaxLength(200)]
+        public string ComponentName { get; set; } = string.Empty;
+        [MaxLength(200)]
+        public string ComponentModuleIds { get; set; } = string.Empty;
         public int IntakeId { get; set; }
         public Intake? Intake { get; set; }
         public DateTime ExamDate { get; set; }
@@ -396,6 +403,7 @@ namespace TanaadCollege.Api.Models
         [MaxLength(10)]
         public string Grade { get; set; } = "F"; // A, B, C, D, F
         public bool IsPass { get; set; }
+        public bool IsAbsent { get; set; }
         public string Remarks { get; set; } = string.Empty;
         public DateTime GradedAt { get; set; } = DateTime.UtcNow;
     }

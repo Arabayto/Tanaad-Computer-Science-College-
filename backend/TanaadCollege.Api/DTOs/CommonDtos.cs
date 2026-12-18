@@ -234,9 +234,10 @@ namespace TanaadCollege.Api.DTOs
     }
     public class CreateExamRequest
     {
-        [Required, StringLength(120)] public string Title { get; set; } = string.Empty;
+        [StringLength(120)] public string Title { get; set; } = string.Empty;
         [Range(1, int.MaxValue)] public int CourseId { get; set; }
         public int? ModuleId { get; set; }
+        public List<int> ComponentModuleIds { get; set; } = new List<int>();
         [Range(1, int.MaxValue)] public int IntakeId { get; set; }
         public DateTime ExamDate { get; set; }
         [Range(typeof(decimal), "0.01", "9999")] public decimal MaxMarks { get; set; } = 100;
@@ -248,6 +249,7 @@ namespace TanaadCollege.Api.DTOs
         [Range(1, int.MaxValue)] public int StudentId { get; set; }
         [Range(1, int.MaxValue)] public int EnrollmentId { get; set; }
         [Range(typeof(decimal), "0", "9999")] public decimal MarksObtained { get; set; }
+        public bool IsAbsent { get; set; }
         [StringLength(2000)] public string Remarks { get; set; } = string.Empty;
     }
     public class BulkRecordMarksRequest

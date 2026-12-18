@@ -27,6 +27,7 @@ namespace TanaadCollege.Api.Services
         public string Grade { get; set; } = string.Empty;
         public decimal GradePoint { get; set; }
         public bool IsPass { get; set; }
+        public bool IsAbsent { get; set; }
         public string Remarks { get; set; } = string.Empty;
         public DateTime GradedAt { get; set; }
     }
@@ -36,15 +37,16 @@ namespace TanaadCollege.Api.Services
         public int StudentId { get; set; }
         public int EnrollmentId { get; set; }
         public decimal MarksObtained { get; set; }
+        public bool IsAbsent { get; set; }
         public string Remarks { get; set; } = string.Empty;
     }
 
     public interface IExamGradingService
     {
-        Task<Exam> CreateExamAsync(int courseId, int? moduleId, int intakeId, string title, DateTime examDate, decimal maxMarks, decimal passMarks, string remarks);
-        Task<Exam> UpdateExamAsync(int examId, int courseId, int? moduleId, int intakeId, string title, DateTime examDate, decimal maxMarks, decimal passMarks, string remarks);
+        Task<Exam> CreateExamAsync(int courseId, int? moduleId, int intakeId, string title, DateTime examDate, decimal maxMarks, decimal passMarks, string remarks, IReadOnlyList<int>? componentModuleIds = null);
+        Task<Exam> UpdateExamAsync(int examId, int courseId, int? moduleId, int intakeId, string title, DateTime examDate, decimal maxMarks, decimal passMarks, string remarks, IReadOnlyList<int>? componentModuleIds = null);
         Task DeleteExamAsync(int examId);
-        Task<ExamResultDto> RecordStudentResultAsync(int examId, int studentId, int enrollmentId, decimal marksObtained, string remarks);
+        Task<ExamResultDto> RecordStudentResultAsync(int examId, int studentId, int enrollmentId, decimal marksObtained, string remarks, bool isAbsent = false);
         Task<List<ExamResultDto>> RecordBulkResultsAsync(int examId, List<RecordMarksInput> inputs);
         Task DeleteResultAsync(int examId, int resultId);
         Task<List<ExamResultDto>> GetExamResultsSheetAsync(int examId);
@@ -68,21 +70,25 @@ namespace TanaadCollege.Api.Services
             DateTime examDate,
             decimal maxMarks,
             decimal passMarks,
-            string remarks)
+            string remarks,
+            IReadOnlyList<int>? componentModuleIds = null)
         {
             var (course, module, intake) = await ValidateExamInputsAsync(
                 courseId, moduleId, intakeId, title, maxMarks, passMarks,
                 grandfatherCourseId: null, grandfatherModuleId: null);
+            var components = await ResolveComponentsAsync(course, module, componentModuleIds);
 
             var exam = new Exam
             {
                 CourseId = course.Id,
                 Course = course,
-                ModuleId = module?.Id,
-                Module = module,
+                ModuleId = components.FirstOrDefault()?.Id ?? module?.Id,
+                Module = components.FirstOrDefault() ?? module,
+                ComponentName = ComponentLabel(components),
+                ComponentModuleIds = string.Join(",", components.Select(m => m.Id)),
                 IntakeId = intake.Id,
                 Intake = intake,
-                Title = title.Trim(),
+                Title = ResolveTitle(title, course, components.FirstOrDefault() ?? module, ComponentLabel(components)),
                 ExamDate = examDate == default ? DateTime.UtcNow : examDate,
                 MaxMarks = maxMarks,
                 PassMarks = passMarks,
@@ -104,7 +110,8 @@ namespace TanaadCollege.Api.Services
             DateTime examDate,
             decimal maxMarks,
             decimal passMarks,
-            string remarks)
+            string remarks,
+            IReadOnlyList<int>? componentModuleIds = null)
         {
             var exam = await _db.Exams
                 .Include(e => e.Results)
@@ -115,6 +122,7 @@ namespace TanaadCollege.Api.Services
             var (course, module, intake) = await ValidateExamInputsAsync(
                 courseId, moduleId, intakeId, title, maxMarks, passMarks,
                 grandfatherCourseId: exam.CourseId, grandfatherModuleId: exam.ModuleId);
+            var components = await ResolveComponentsAsync(course, module, componentModuleIds);
 
             if (exam.Results.Any())
             {
@@ -129,11 +137,13 @@ namespace TanaadCollege.Api.Services
 
             exam.CourseId = course.Id;
             exam.Course = course;
-            exam.ModuleId = module?.Id;
-            exam.Module = module;
+            exam.ModuleId = components.FirstOrDefault()?.Id ?? module?.Id;
+            exam.Module = components.FirstOrDefault() ?? module;
+            exam.ComponentName = ComponentLabel(components);
+            exam.ComponentModuleIds = string.Join(",", components.Select(m => m.Id));
             exam.IntakeId = intake.Id;
             exam.Intake = intake;
-            exam.Title = title.Trim();
+            exam.Title = ResolveTitle(title, course, components.FirstOrDefault() ?? module, ComponentLabel(components));
             if (examDate != default) exam.ExamDate = examDate;
             exam.MaxMarks = maxMarks;
             exam.PassMarks = passMarks;
@@ -145,9 +155,19 @@ namespace TanaadCollege.Api.Services
                 foreach (var result in exam.Results)
                 {
                     result.MaxMarks = maxMarks;
-                    result.Percentage = PercentageOf(result.MarksObtained, maxMarks);
-                    result.Grade = ResolveGrade(result.Percentage, scales).Grade;
-                    result.IsPass = result.MarksObtained >= passMarks;
+                    if (result.IsAbsent)
+                    {
+                        result.MarksObtained = 0m;
+                        result.Percentage = 0m;
+                        result.Grade = "Absent";
+                        result.IsPass = false;
+                    }
+                    else
+                    {
+                        result.Percentage = PercentageOf(result.MarksObtained, maxMarks);
+                        result.Grade = ResolveGrade(result.Percentage, scales).Grade;
+                        result.IsPass = result.MarksObtained >= passMarks;
+                    }
                     result.GradedAt = DateTime.UtcNow;
                 }
             }
@@ -173,11 +193,11 @@ namespace TanaadCollege.Api.Services
         }
 
         public async Task<ExamResultDto> RecordStudentResultAsync(
-            int examId, int studentId, int enrollmentId, decimal marksObtained, string remarks)
+            int examId, int studentId, int enrollmentId, decimal marksObtained, string remarks, bool isAbsent = false)
         {
             var exam = await LoadExamAsync(examId);
             var scales = await LoadGradeScalesAsync();
-            var (dto, result) = await RecordResultCoreAsync(exam, scales, studentId, enrollmentId, marksObtained, remarks);
+            var (dto, result) = await RecordResultCoreAsync(exam, scales, studentId, enrollmentId, marksObtained, remarks, isAbsent);
             await _db.SaveChangesAsync();
             dto.ResultId = result.Id; // id is only assigned once the row is saved
             return dto;
@@ -212,7 +232,7 @@ namespace TanaadCollege.Api.Services
                 {
                     recorded.Add(await RecordResultCoreAsync(
                         exam, scales, input.StudentId, input.EnrollmentId,
-                        input.MarksObtained, input.Remarks));
+                        input.MarksObtained, input.Remarks, input.IsAbsent));
                 }
                 await _db.SaveChangesAsync();
                 foreach (var (dto, result) in recorded) dto.ResultId = result.Id;
@@ -282,6 +302,61 @@ namespace TanaadCollege.Api.Services
         // Internals
         // ------------------------------------------------------------------
 
+        private static string ResolveTitle(string? title, Course course, CurriculumModule? module,
+            string componentName = "")
+        {
+            string trimmed = (title ?? string.Empty).Trim();
+            if (trimmed.Length > 0) return trimmed;
+            string basis = !string.IsNullOrWhiteSpace(componentName)
+                ? componentName
+                : module?.Name ?? course.Name;
+            return basis.EndsWith("Exam", StringComparison.OrdinalIgnoreCase)
+                ? basis
+                : basis + " Exam";
+        }
+
+        // Diploma ICT exam groupings (Mubarik 2026-12-19): A+ Month 1 +
+        // A+ Month 2 are ONE exam, Web Design + Web Development are ONE
+        // exam; Multimedia, Networking, Database and Programming are one
+        // exam each (6 Diploma exams). Basic pairings are already single
+        // merged modules. The label is derived server-side from the
+        // module set so clients cannot invent component names.
+        private async Task<List<CurriculumModule>> ResolveComponentsAsync(
+            Course course, CurriculumModule? module, IReadOnlyList<int>? componentModuleIds)
+        {
+            var ids = (componentModuleIds ?? Array.Empty<int>())
+                .Where(id => id > 0).Distinct().ToList();
+            if (ids.Count == 0)
+                return module == null ? new List<CurriculumModule>() : new List<CurriculumModule> { module };
+            var modules = await _db.CurriculumModules
+                .Where(m => ids.Contains(m.Id))
+                .ToListAsync();
+            if (modules.Count != ids.Count)
+                throw new KeyNotFoundException("One or more exam components were not found.");
+            foreach (var m in modules)
+            {
+                if (m.CourseId != course.Id)
+                    throw new InvalidOperationException(
+                        $"Component '{m.Name}' does not belong to course '{course.Name}'.");
+                if (!m.ExamRequired)
+                    throw new InvalidOperationException(
+                        $"Component '{m.Name}' does not require an exam, so an exam cannot be created for it.");
+            }
+            return ids.Select(id => modules.First(m => m.Id == id))
+                .OrderBy(m => m.SequenceOrder).ThenBy(m => m.Id).ToList();
+        }
+
+        public static string ComponentLabel(IReadOnlyList<CurriculumModule> components)
+        {
+            if (components.Count == 0) return string.Empty;
+            var names = components.Select(m => m.Name.Trim()).ToList();
+            var set = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+            if (set.SetEquals(new[] { "A+ Month 1", "A+ Month 2" })) return "A+";
+            if (set.SetEquals(new[] { "Web Design", "Web Development (JavaScript)" }))
+                return "Web Design & Web Development";
+            return string.Join(" & ", names);
+        }
+
         private async Task<Exam> LoadExamAsync(int examId)
         {
             var exam = await _db.Exams
@@ -299,8 +374,7 @@ namespace TanaadCollege.Api.Services
             decimal maxMarks, decimal passMarks,
             int? grandfatherCourseId, int? grandfatherModuleId)
         {
-            if (string.IsNullOrWhiteSpace(title))
-                throw new InvalidOperationException("Exam title is required.");
+            // Title is optional: blank derives "<Component> Exam" below.
             if (maxMarks <= 0)
                 throw new InvalidOperationException("Max marks must be greater than zero.");
             if (passMarks < 0 || passMarks > maxMarks)
@@ -349,7 +423,7 @@ namespace TanaadCollege.Api.Services
 
         private async Task<(ExamResultDto Dto, ExamResult Result)> RecordResultCoreAsync(
             Exam exam, List<GradeScale> scales,
-            int studentId, int enrollmentId, decimal marksObtained, string remarks)
+            int studentId, int enrollmentId, decimal marksObtained, string remarks, bool isAbsent = false)
         {
             var student = await _db.Students.FindAsync(studentId);
             if (student == null)
@@ -379,13 +453,16 @@ namespace TanaadCollege.Api.Services
                     "Only Active or Completed enrollments can be graded.");
             }
 
+            if (isAbsent) marksObtained = 0m;
             if (marksObtained < 0 || marksObtained > exam.MaxMarks)
                 throw new InvalidOperationException(
                     $"Marks obtained ({marksObtained}) for '{student.FullName}' must be between 0 and {exam.MaxMarks}.");
 
-            decimal percentage = PercentageOf(marksObtained, exam.MaxMarks);
-            var (grade, gradePoint) = ResolveGrade(percentage, scales);
-            bool isPass = marksObtained >= exam.PassMarks;
+            decimal percentage = isAbsent ? 0m : PercentageOf(marksObtained, exam.MaxMarks);
+            var (grade, gradePoint) = isAbsent
+                ? ("Absent", 0m)
+                : ResolveGrade(percentage, scales);
+            bool isPass = !isAbsent && marksObtained >= exam.PassMarks;
 
             var result = await _db.ExamResults
                 .FirstOrDefaultAsync(r => r.ExamId == exam.Id
@@ -407,6 +484,7 @@ namespace TanaadCollege.Api.Services
             result.Percentage = percentage;
             result.Grade = grade;
             result.IsPass = isPass;
+            result.IsAbsent = isAbsent;
             result.Remarks = remarks ?? string.Empty;
             result.GradedAt = DateTime.UtcNow;
 
@@ -477,7 +555,7 @@ namespace TanaadCollege.Api.Services
                 ExamTitle = exam?.Title ?? string.Empty,
                 ExamDate = exam?.ExamDate ?? default,
                 CourseName = exam?.Course?.Name ?? string.Empty,
-                ModuleName = exam?.Module?.Name ?? string.Empty,
+                ModuleName = !string.IsNullOrWhiteSpace(exam?.ComponentName) ? exam.ComponentName : (exam?.Module?.Name ?? string.Empty),
                 IntakeName = exam?.Intake?.Name ?? string.Empty,
                 StudentId = result.StudentId,
                 StudentCode = student?.StudentId ?? string.Empty,
@@ -489,6 +567,7 @@ namespace TanaadCollege.Api.Services
                 Grade = result.Grade,
                 GradePoint = GradePointFor(result.Percentage, result.Grade, scales),
                 IsPass = result.IsPass,
+                IsAbsent = result.IsAbsent,
                 Remarks = result.Remarks,
                 GradedAt = result.GradedAt
             };
