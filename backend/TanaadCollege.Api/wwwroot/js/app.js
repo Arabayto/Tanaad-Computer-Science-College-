@@ -75,6 +75,19 @@ function getSession() {
 function saveSession(data) { localStorage.setItem(AUTH_KEY, JSON.stringify(data)); }
 function clearSession() { localStorage.removeItem(AUTH_KEY); }
 function getToken() { return getSession()?.token || null; }
+// Auth boot gate: body starts auth-pending (shell hidden in CSS) and only
+// becomes auth-authenticated after the session is validated, so a refresh
+// can never flash the dashboard/sidebar over the login form.
+function setAuthState(stateName) {
+  document.body.classList.remove('auth-pending', 'auth-login', 'auth-authenticated');
+  document.body.classList.add('auth-' + stateName);
+}
+function tokenExpired(token) {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return !payload.exp || payload.exp * 1000 <= Date.now();
+  } catch { return true; }
+}
 function currentUser() { return getSession() || {}; }
 function isManager() { return currentUser().role === 'Manager'; }
 function isAllBranches() {
@@ -156,7 +169,20 @@ function showToast(message, type = 'info') {
 
 // --------------------------------------------------------------------- login
 function showLoginPage(errorMsg = '') {
-  document.getElementById('login-overlay')?.remove();
+  setAuthState('login');
+  document.getElementById('sidebar')?.classList.remove('mobile-open');
+  document.getElementById('sidebar-backdrop')?.classList.add('hidden');
+  // Idempotent: parallel 401s / hash changes must not recreate the form
+  // and wipe credentials the user is typing.
+  const existing = document.getElementById('login-overlay');
+  if (existing) {
+    if (errorMsg) {
+      const errorEl = existing.querySelector('#login-error-msg');
+      errorEl.textContent = errorMsg;
+      errorEl.classList.remove('hidden');
+    }
+    return;
+  }
   const overlay = document.createElement('div');
   overlay.id = 'login-overlay';
   overlay.className = 'login-overlay';
@@ -206,6 +232,7 @@ async function handleLogin(event) {
       isManager: data.isManager ?? data.user?.isManager
     });
     document.getElementById('login-overlay')?.remove();
+    setAuthState('pending');
     await initApp();
   } catch (err) {
     errorEl.textContent = err.message;
@@ -255,6 +282,8 @@ function resetState() {
 
 let appInitialized = false;
 async function initApp() {
+  // Only reached with a validated session (boot /me check or fresh login).
+  setAuthState('authenticated');
   const user = currentUser();
   document.getElementById('sidebar-user-name').textContent = user.fullName || user.username || 'User';
   document.getElementById('sidebar-user-role').textContent = roleLabel(user.role) + (user.branchName ? ' · ' + user.branchName : '');
@@ -5459,17 +5488,26 @@ async function deleteFeeStructure(feeId) {
 // ---------------------------------------------------------------------- boot
 document.addEventListener('DOMContentLoaded', async () => {
   refreshIcons();
-  if (getToken()) {
-    try {
-      const me = await api('/api/auth/me');
-      const session = getSession();
-      saveSession({ ...session, userId: me.id, username: me.username, fullName: me.fullName, role: me.role,
-        branchId: me.branchId ?? null, branchName: me.branchName ?? null, isManager: me.isManager });
-      await initApp();
-    } catch {
-      if (!document.getElementById('login-overlay')) showLoginPage();
+  const token = getToken();
+  if (!token || tokenExpired(token)) {
+    // No session, malformed session, or locally-expired JWT: clean login,
+    // shell never shown.
+    clearSession();
+    showLoginPage(token ? 'Your session has expired. Please sign in again.' : '');
+    return;
+  }
+  try {
+    const me = await api('/api/auth/me');
+    const session = getSession();
+    saveSession({ ...session, userId: me.id, username: me.username, fullName: me.fullName, role: me.role,
+      branchId: me.branchId ?? null, branchName: me.branchName ?? null, isManager: me.isManager });
+    await initApp();
+  } catch (err) {
+    // 401 already cleared the session and showed login via api(); a network
+    // failure keeps the token for the next refresh but still shows a clean,
+    // usable login instead of a half-loaded dashboard.
+    if (!document.getElementById('login-overlay')) {
+      showLoginPage(err.message === 'Session expired.' ? '' : 'Could not verify your session. Please sign in again.');
     }
-  } else {
-    showLoginPage();
   }
 });

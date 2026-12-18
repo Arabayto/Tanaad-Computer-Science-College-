@@ -536,7 +536,7 @@
     @media print{.bottom-nav{display:none!important}}
 
     /* ===== Login: relaxed card, breathing room (2026-12-17) ===== */
-    #login-overlay{position:fixed;inset:0;z-index:60;display:flex;overflow-y:auto;
+    #login-overlay{position:fixed;inset:0;z-index:115;display:flex;overflow-y:auto;
       box-sizing:border-box;padding:28px 24px;
       padding-top:calc(28px + var(--safe-t,0px));padding-bottom:calc(28px + var(--safe-b,0px));
       background:
@@ -620,9 +620,27 @@
       .card .flex.gap-2{flex-wrap:wrap}
       .ds-pagination .btn{min-height:44px}
     }
+    /* ===== Auth boot gate (2026-12-18): shell stays hidden until the
+       session is validated, so a refresh never flashes dashboard/sidebar
+       over the login form. Body starts as auth-pending in the HTML. ===== */
+    body.auth-pending #app-shell,body.auth-login #app-shell,
+    body.auth-pending .bottom-nav,body.auth-login .bottom-nav{display:none!important}
+    #auth-boot{position:fixed;inset:0;z-index:116;display:none;align-items:center;justify-content:center;
+      background:linear-gradient(160deg,#f2f8f3 0%,#f6f9fc 58%,#eef4fa 100%)}
+    body.auth-pending #auth-boot{display:flex}
+    #auth-boot .auth-boot-card{text-align:center;padding:24px}
+    #auth-boot img{width:72px;height:72px;border-radius:50%;object-fit:cover;
+      border:2px solid #bbf7d0;box-shadow:0 0 0 5px #f0fdf4}
+    #auth-boot p{margin:16px 0 0;font-size:14px;font-weight:600;color:var(--text-2)}
   </style>
 </head>
-<body class="h-full font-sans antialiased flex flex-col">
+<body class="h-full font-sans antialiased flex flex-col auth-pending">
+  <div id="auth-boot" role="status" aria-label="Loading">
+    <div class="auth-boot-card">
+      <img src="/images/tanaad-logo.jpg" alt="Tanaad College">
+      <p>Loading…</p>
+    </div>
+  </div>
 
   <div id="app-shell" class="flex h-screen overflow-hidden">
     <!-- SIDEBAR -->
