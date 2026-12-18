@@ -1239,6 +1239,8 @@ document.addEventListener('mousedown', event => {
   if (chevron) {
     event.preventDefault();
     const root = chevron.closest('.combo');
+    // Chevron toggles like every other menu button: open -> close, closed -> open.
+    if (comboIsOpen(root)) { closeCombo(root); revertComboText(root); return; }
     root.querySelector('.combo-text').focus();
     openCombo(root);
   }
@@ -1721,6 +1723,11 @@ function toggleRowMenu(event, id) {
   if (wasOpen) return;
   // Portal to <body>: inside the table, overflow-x:auto + overflow:hidden
   // clipped this menu (hidden behind sidebar / cut off on last rows).
+  // Remember its home so closeRowMenus can put it back: the Quick add and
+  // user menus are static page elements, not re-rendered rows, so deleting
+  // the portalled list (the old cleanup) killed those buttons after one use.
+  list._menuHome = list.parentElement;
+  list._menuNext = list.nextElementSibling;
   list.classList.add('row-menu-portal');
   document.body.appendChild(list);
   list.classList.remove('hidden');
@@ -1740,7 +1747,22 @@ function toggleRowMenu(event, id) {
 function closeRowMenus() {
   document.querySelectorAll('.row-menu-list').forEach(el => {
     el.classList.add('hidden');
-    if (el.classList.contains('row-menu-portal')) el.remove(); // orphaned portal cleanup
+    if (!el.classList.contains('row-menu-portal')) return;
+    el.classList.remove('row-menu-portal');
+    el.style.left = '';
+    el.style.top = '';
+    // Restore to its home (static Quick add / user menus live there and must
+    // survive every open/close). Only a menu whose home was re-rendered away
+    // while open is a true orphan and gets removed.
+    if (el._menuHome?.isConnected) {
+      el._menuHome.insertBefore(el,
+        el._menuNext?.isConnected && el._menuNext.parentElement === el._menuHome
+          ? el._menuNext : null);
+    } else {
+      el.remove();
+    }
+    el._menuHome = null;
+    el._menuNext = null;
   });
   document.querySelectorAll('.row-menu > button[aria-expanded="true"]')
     .forEach(el => el.setAttribute('aria-expanded', 'false'));
