@@ -198,8 +198,8 @@ function showLoginPage(errorMsg = '') {
         <p class="login-subtitle">Center of Leading IT &amp; Technology</p>
       </div>
       <form id="login-form" class="login-form" novalidate>
-        ${field('Username *', `<span class="login-input-wrap"><i class="fa-regular fa-user login-input-icon" aria-hidden="true"></i>${textInput('username', '', 'autocomplete="username" required placeholder="Enter your username"', { id: 'login-username' })}</span>`)}
-        ${field('Password *', `<span class="login-input-wrap"><i class="fa-solid fa-lock login-input-icon" aria-hidden="true"></i>${textInput('password', '', 'autocomplete="current-password" required placeholder="Enter your password"', { type: 'password', id: 'login-password' })}
+        ${field('Username', `<span class="login-input-wrap"><i class="fa-regular fa-user login-input-icon" aria-hidden="true"></i>${textInput('username', '', 'autocomplete="username" required placeholder="Enter your username"', { id: 'login-username' })}</span>`)}
+        ${field('Password', `<span class="login-input-wrap"><i class="fa-solid fa-lock login-input-icon" aria-hidden="true"></i>${textInput('password', '', 'autocomplete="current-password" required placeholder="Enter your password"', { type: 'password', id: 'login-password' })}
           <button type="button" id="toggle-password" aria-label="Show or hide password" class="login-eye-btn"><i class="fa-regular fa-eye" aria-hidden="true"></i></button></span>`)}
         <p id="login-error-msg" role="alert" class="login-error${errorMsg ? '' : ' hidden'}"></p>
         <button id="login-submit" type="submit" class="btn btn-primary login-submit">Sign In</button>
