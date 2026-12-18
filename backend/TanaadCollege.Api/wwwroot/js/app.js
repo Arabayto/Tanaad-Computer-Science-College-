@@ -775,6 +775,7 @@ async function retryLoad() {
 // --------------------------------------------------------------------- modal
 let modalReturnFocus = null;
 let modalSnapshot = '';
+let modalTouched = false;
 function modalControlValues() {
   const container = document.getElementById('modal-container');
   if (!container) return '';
@@ -785,8 +786,16 @@ function modalControlValues() {
 function modalIsDirty() {
   const backdrop = document.getElementById('modal-backdrop');
   return backdrop && !backdrop.classList.contains('hidden') &&
-    modalControlValues() !== modalSnapshot;
+    (modalTouched || modalControlValues() !== modalSnapshot);
 }
+// Any real typing/selection inside the open form marks it dirty, even
+// if a control later returns to its starting value.
+document.addEventListener('input', event => {
+  if (event.target.closest?.('#modal-container')) modalTouched = true;
+});
+document.addEventListener('change', event => {
+  if (event.target.closest?.('#modal-container')) modalTouched = true;
+});
 function openModal(html, size = false) {
   const backdrop = document.getElementById('modal-backdrop');
   const container = document.getElementById('modal-container');
@@ -798,7 +807,15 @@ function openModal(html, size = false) {
   backdrop.classList.remove('hidden');
   backdrop.classList.add('flex');
   enhanceTables(container);
+  modalTouched = false;
   modalSnapshot = modalControlValues();
+  // Callers set defaults right after openModal returns; re-snapshot on
+  // the next frame so those defaults are not mistaken for user edits.
+  requestAnimationFrame(() => {
+    if (!modalTouched && !backdrop.classList.contains('hidden')) {
+      modalSnapshot = modalControlValues();
+    }
+  });
   const focusables = [...container.querySelectorAll(
     '.fk-modal-body input:not([type="hidden"]):not([disabled]), .fk-modal-body select:not([disabled]), ' +
     '.fk-modal-body textarea:not([disabled]), .fk-modal-body .fk-seg button, .fk-modal-body .fk-switch:not([disabled]), ' +
@@ -812,9 +829,13 @@ function closeModal() {
   backdrop.classList.remove('flex');
   document.getElementById('modal-container').innerHTML = '';
   modalSnapshot = '';
+  modalTouched = false;
   if (modalReturnFocus?.focus) modalReturnFocus.focus();
 }
-// User-initiated close (X, Cancel, Esc, backdrop): confirm before discarding edits.
+// User-initiated close (X, Cancel, Esc): if the form was touched,
+// ask Keep editing / Discard. Clicking outside the form never closes
+// it directly (see backdrop handler below) so typed data is never
+// lost by an accidental outside click, in every form.
 let discardConfirmOpen = false;
 async function requestCloseModal() {
   if (typeof bulkImporting !== 'undefined' && bulkImporting) {
@@ -825,9 +846,10 @@ async function requestCloseModal() {
     if (discardConfirmOpen) return;
     discardConfirmOpen = true;
     const discard = await confirmAction('Discard changes?',
-      'You have unsaved changes in this form. Close and lose them?', 'Discard');
+      'You have unsaved changes in this form. Discard them, or keep editing?',
+      'Discard', { cancelLabel: 'Keep editing' });
     discardConfirmOpen = false;
-    if (!discard) return;
+    if (!discard) return; // Keep editing: form and data stay exactly as-is
   }
   closeModal();
 }
@@ -857,7 +879,10 @@ document.addEventListener('keydown', event => {
   }
 });
 document.getElementById('modal-backdrop').addEventListener('click', event => {
-  if (event.target.id === 'modal-backdrop') requestCloseModal();
+  if (event.target.id !== 'modal-backdrop') return;
+  // Outside click: never throw the form away. Dirty form asks
+  // Keep editing / Discard; untouched form simply stays open.
+  if (modalIsDirty()) requestCloseModal();
 });
 document.getElementById('receipt-modal').addEventListener('click', event => {
   if (event.target.id === 'receipt-modal') closeReceiptModal();
@@ -1945,7 +1970,7 @@ async function submitForm(event, handler) {
     }
   }
 }
-function confirmAction(title, message, confirmLabel = 'Confirm') {
+function confirmAction(title, message, confirmLabel = 'Confirm', opts = {}) {
   return new Promise(resolve => {
     closeRowMenus();
     const danger = /delete|discard|void|revoke|remove/i.test(confirmLabel + ' ' + title);
@@ -1965,6 +1990,9 @@ function confirmAction(title, message, confirmLabel = 'Confirm') {
     backdrop.querySelector('#swal-title').textContent = title;
     backdrop.querySelector('#swal-message').textContent = message;
     backdrop.querySelector('[data-swal-ok]').textContent = confirmLabel;
+    if (opts.cancelLabel) {
+      backdrop.querySelector('[data-swal-cancel]').textContent = opts.cancelLabel;
+    }
     document.body.appendChild(backdrop);
     refreshIcons();
     const cancelBtn = backdrop.querySelector('[data-swal-cancel]');
@@ -3089,6 +3117,7 @@ async function runBulkImport(form) {
     `${btn('Close', 'closeModal()', 'secondary')}
      ${primaryBtn('View students in this batch', 'viewBulkImportedStudents()', 'fa-users')}`);
   enhanceTables(container);
+  modalTouched = false;
   modalSnapshot = modalControlValues();
   await reload(['students', 'enrollments', 'sections', 'dashboard', 'payments', 'intakes']);
   renderCurrentView();
