@@ -97,6 +97,44 @@ namespace TanaadCollege.Api.Data
             modelBuilder.Entity<BranchTransfer>().HasIndex(t => t.StudentId);
             modelBuilder.Entity<SystemSetting>().HasIndex(s => s.Key).IsUnique();
 
+            // Pagination/search indexes for the Students and Payments
+            // lists (names match DbInitializer.EnsureSchemaUpgrades and
+            // Postgres_Init_Schema.sql). Enrollments entries are join
+            // support for the student course/intake filters.
+            modelBuilder.Entity<Student>()
+                .HasIndex(s => new { s.BranchId, s.Status })
+                .HasDatabaseName("IX_Students_BranchId_Status");
+            modelBuilder.Entity<Student>()
+                .HasIndex(s => new { s.RegistrationDate, s.Id })
+                .HasDatabaseName("IX_Students_RegistrationDate_Id");
+            modelBuilder.Entity<Student>()
+                .HasIndex(s => s.Phone)
+                .HasDatabaseName("IX_Students_Phone");
+            modelBuilder.Entity<Enrollment>()
+                .HasIndex(e => new { e.StudentId, e.Status })
+                .HasDatabaseName("IX_Enrollments_StudentId_Status");
+            modelBuilder.Entity<Enrollment>()
+                .HasIndex(e => e.CourseId)
+                .HasDatabaseName("IX_Enrollments_CourseId");
+            modelBuilder.Entity<Enrollment>()
+                .HasIndex(e => e.IntakeId)
+                .HasDatabaseName("IX_Enrollments_IntakeId");
+            modelBuilder.Entity<Payment>()
+                .HasIndex(p => new { p.StudentId, p.PaymentDate })
+                .HasDatabaseName("IX_Payments_StudentId_PaymentDate");
+            modelBuilder.Entity<Payment>()
+                .HasIndex(p => new { p.EnrollmentId, p.PaymentDate })
+                .HasDatabaseName("IX_Payments_EnrollmentId_PaymentDate");
+            modelBuilder.Entity<Payment>()
+                .HasIndex(p => new { p.BranchId, p.IsVoided, p.PaymentDate })
+                .HasDatabaseName("IX_Payments_BranchId_IsVoided_PaymentDate");
+            modelBuilder.Entity<Payment>()
+                .HasIndex(p => new { p.PaymentDate, p.Id })
+                .HasDatabaseName("IX_Payments_PaymentDate_Id");
+            modelBuilder.Entity<Payment>()
+                .HasIndex(p => p.FeeMonth)
+                .HasDatabaseName("IX_Payments_FeeMonth");
+
             // Branch relationships (a student has both a current and an
             // original branch; a transfer has a from and a to branch).
             modelBuilder.Entity<Student>()

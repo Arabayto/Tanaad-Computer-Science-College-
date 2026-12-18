@@ -237,5 +237,16 @@ CREATE TABLE IF NOT EXISTS "Certificates" (
 -- INDEXES FOR HIGH-PERFORMANCE SEARCH & CONFLICT CHECKS
 CREATE INDEX IF NOT EXISTS "IX_Students_Search" ON "Students"("StudentId", "FullName", "Phone");
 CREATE INDEX IF NOT EXISTS "IX_ClassSchedules_Conflict" ON "ClassSchedules"("DayOfWeek", "TimeSlotId", "RoomId", "InstructorId");
-CREATE INDEX IF NOT EXISTS "IX_Payments_Enrollment" ON "Payments"("EnrollmentId", "PaymentDate");
-CREATE INDEX IF NOT EXISTS "IX_Enrollments_Student" ON "Enrollments"("StudentId", "Status");
+-- Pagination/search indexes for the Students and Payments lists
+-- (names match DbInitializer.EnsureSchemaUpgrades / TanaadDbContext).
+CREATE INDEX IF NOT EXISTS "IX_Students_BranchId_Status" ON "Students"("BranchId", "Status");
+CREATE INDEX IF NOT EXISTS "IX_Students_RegistrationDate_Id" ON "Students"("RegistrationDate", "Id");
+CREATE INDEX IF NOT EXISTS "IX_Students_Phone" ON "Students"("Phone");
+CREATE INDEX IF NOT EXISTS "IX_Enrollments_StudentId_Status" ON "Enrollments"("StudentId", "Status");
+CREATE INDEX IF NOT EXISTS "IX_Enrollments_CourseId" ON "Enrollments"("CourseId");
+CREATE INDEX IF NOT EXISTS "IX_Enrollments_IntakeId" ON "Enrollments"("IntakeId");
+CREATE INDEX IF NOT EXISTS "IX_Payments_StudentId_PaymentDate" ON "Payments"("StudentId", "PaymentDate");
+CREATE INDEX IF NOT EXISTS "IX_Payments_EnrollmentId_PaymentDate" ON "Payments"("EnrollmentId", "PaymentDate");
+CREATE INDEX IF NOT EXISTS "IX_Payments_BranchId_IsVoided_PaymentDate" ON "Payments"("BranchId", "IsVoided", "PaymentDate");
+CREATE INDEX IF NOT EXISTS "IX_Payments_PaymentDate_Id" ON "Payments"("PaymentDate", "Id");
+CREATE INDEX IF NOT EXISTS "IX_Payments_FeeMonth" ON "Payments"("FeeMonth");

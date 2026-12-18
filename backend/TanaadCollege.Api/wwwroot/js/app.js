@@ -262,7 +262,12 @@ const state = {
   branches: [], rooms: [], instructors: [], sections: [], slots: [], timetable: null,
   payments: [], exams: [], examResults: [], certificates: [], enrollments: [], users: [],
   gradeScales: [], feeStructures: [], reports: null, loadErrors: [],
-  monthlyLedgers: [], attendanceSections: [], attendanceGrid: null
+  monthlyLedgers: [], monthlyCashMonth: null, attendanceSections: [], attendanceGrid: null,
+  // Server-paged lists (Students / Payments ledger): one page at a
+  // time from the API. state.students/state.payments mirror the
+  // current page rows (copies) so row actions keep working.
+  studentPage: { data: [], total: 0, page: 1, totalPages: 0, limit: 25, loaded: false, loading: false, error: '' },
+  paymentPage: { data: [], total: 0, page: 1, totalPages: 0, limit: 25, loaded: false, loading: false, error: '', summary: null }
 };
 const ui = {
   studentSearch: '', studentStatus: '',
@@ -283,6 +288,10 @@ function resetState() {
     state[key] = Array.isArray(state[key]) ? [] : null;
   }
   state.loadErrors = [];
+  state.studentPage = { data: [], total: 0, page: 1, totalPages: 0, limit: 25, loaded: false, loading: false, error: '' };
+  state.paymentPage = { data: [], total: 0, page: 1, totalPages: 0, limit: 25, loaded: false, loading: false, error: '', summary: null };
+  state.monthlyLedgers = [];
+  state.monthlyCashMonth = null;
 }
 
 let appInitialized = false;
@@ -316,27 +325,27 @@ function renderLoading() {
 // CORE_KEYS render the dashboard and the quick-add forms; the rest load
 // in the background and views that need them wait via VIEW_NEEDS.
 const ENDPOINTS = {
-  dashboard: '/api/dashboard', students: '/api/students',
+  dashboard: '/api/dashboard',
   courses: '/api/courses?includeInactive=true', categories: '/api/courses/categories',
   intakes: '/api/intakes', branches: '/api/branches', rooms: '/api/rooms',
   instructors: '/api/instructors', sections: '/api/classsections',
   slots: '/api/timetable/slots', timetable: '/api/timetable',
-  payments: '/api/payments', exams: '/api/exams',
+  exams: '/api/exams',
   examResults: '/api/exams/student-results', certificates: '/api/certificates',
   enrollments: '/api/enrollments', users: '/api/users',
   gradeScales: '/api/settings/grade-scales',
   feeStructures: '/api/settings/fee-structures'
 };
-const CORE_KEYS = ['dashboard', 'students', 'courses', 'categories',
+// Students and Payments are server-paged (fetchStudentPage /
+// fetchPaymentPage below), so they are not bulk-loaded here.
+const CORE_KEYS = ['dashboard', 'courses', 'categories',
   'intakes', 'branches', 'sections', 'enrollments'];
 const DEFERRED_KEYS = ['rooms', 'instructors', 'slots', 'timetable',
-  'payments', 'exams', 'examResults', 'certificates',
+  'exams', 'examResults', 'certificates',
   'gradeScales', 'feeStructures'];
 const VIEW_NEEDS = {
-  students: ['payments'],
   classes: ['rooms', 'instructors', 'slots', 'timetable'],
   timetable: ['timetable', 'rooms', 'instructors', 'slots'],
-  payments: ['payments'],
   exams: ['exams', 'examResults', 'gradeScales'],
   certificates: ['certificates'],
   rooms: ['rooms', 'instructors', 'slots'],
@@ -347,7 +356,9 @@ const loadedKeys = new Set();
 let deferredPromise = null;
 
 async function loadKeys(keys) {
-  const wanted = keys.filter(key => key !== 'users' || isManager());
+  const wanted = keys.filter(key =>
+    key !== 'students' && key !== 'payments' &&
+    (key !== 'users' || isManager()));
   const results = await Promise.allSettled(wanted.map(key => api(ENDPOINTS[key])));
   results.forEach((result, i) => {
     const key = wanted[i];
@@ -377,11 +388,214 @@ async function loadAllData() {
 async function reload(keys) {
   await Promise.all(keys.map(async key => {
     try {
+      // Paged lists refetch the current page with current filters
+      // (totals/summary refresh; an emptied last page steps back).
+      if (key === 'students') { await fetchStudentPage({ render: false }); return; }
+      if (key === 'payments') { await fetchPaymentPage({ render: false }); return; }
       state[key] = await api(ENDPOINTS[key]);
       loadedKeys.add(key);
     } catch (err) { showToast(err.message, 'error'); }
   }));
   renderIntakeScope();
+}
+
+// ------------------------------------------------- server-paged lists
+// Students and the Payments ledger fetch one page at a time:
+// { data, total, page, totalPages, limit } (+ summary for payments).
+// Filter/search changes reset to page 1; search is debounced 300ms;
+// sequence guards drop stale responses.
+let studentPageSeq = 0;
+let paymentPageSeq = 0;
+let studentSearchTimer = null;
+let paymentSearchTimer = null;
+
+function studentPageQuery() {
+  const params = new URLSearchParams();
+  params.set('page', state.studentPage.page);
+  params.set('limit', state.studentPage.limit);
+  if (ui.studentSearch.trim()) params.set('search', ui.studentSearch.trim());
+  if (ui.studentStatus) params.set('status', ui.studentStatus);
+  const f = parseCourseComponentFilter(ui.studentCourse);
+  if (f.courseId) params.set('courseId', f.courseId);
+  if (f.moduleId) params.set('moduleId', f.moduleId);
+  if (ui.studentIntake) params.set('intakeId', ui.studentIntake);
+  if (ui.studentBranch) params.set('branchId', ui.studentBranch);
+  if (ui.studentPayment) params.set('paymentStatus', ui.studentPayment);
+  if (ui.studentMonth) params.set('month', ui.studentMonth);
+  if (ui.studentMonthStatus) params.set('monthStatus', ui.studentMonthStatus);
+  return '/api/students?' + params.toString();
+}
+function paymentPageQuery() {
+  const params = new URLSearchParams();
+  params.set('page', state.paymentPage.page);
+  params.set('limit', state.paymentPage.limit);
+  if (ui.paymentSearch.trim()) params.set('search', ui.paymentSearch.trim());
+  if (ui.paymentMethod) params.set('method', ui.paymentMethod);
+  const f = parseCourseComponentFilter(ui.paymentCourse);
+  if (f.courseId) params.set('courseId', f.courseId);
+  if (f.moduleId) params.set('moduleId', f.moduleId);
+  if (ui.paymentMonth) params.set('month', ui.paymentMonth);
+  if (ui.paymentIntake) params.set('intakeId', ui.paymentIntake);
+  if (ui.paymentFrom) params.set('from', ui.paymentFrom);
+  if (ui.paymentTo) params.set('to', ui.paymentTo);
+  return '/api/payments?' + params.toString();
+}
+async function fetchStudentPage(options = {}) {
+  const seq = ++studentPageSeq;
+  state.studentPage.loading = true;
+  try {
+    const result = await api(studentPageQuery());
+    if (seq !== studentPageSeq) return;
+    const data = Array.isArray(result?.data) ? result.data : [];
+    state.studentPage.data = data;
+    state.studentPage.total = num(result?.total);
+    state.studentPage.page = num(result?.page) || state.studentPage.page;
+    state.studentPage.totalPages = num(result?.totalPages);
+    state.studentPage.limit = num(result?.limit) || state.studentPage.limit;
+    state.studentPage.error = '';
+    state.students = [...data];
+    // Page emptied by a delete/filter: step back one page.
+    if (!data.length && state.studentPage.total > 0 && state.studentPage.page > 1) {
+      state.studentPage.page -= 1;
+      state.studentPage.loading = false;
+      await fetchStudentPage(options);
+      return;
+    }
+    state.studentPage.loaded = true;
+  } catch (err) {
+    if (seq !== studentPageSeq) return;
+    if (err.message !== 'Session expired.') {
+      state.studentPage.error = err.message || 'Students could not be loaded.';
+      state.studentPage.loaded = true; // stop refetch loops; Retry/filter retries
+      showToast(state.studentPage.error, 'error');
+    }
+  } finally {
+    if (seq === studentPageSeq) state.studentPage.loading = false;
+  }
+  if (options.render !== false && currentView() === 'students' && getToken()) {
+    if (options.preserveFocus) renderPreservingSearchFocus('Search name, ID or phone…');
+    else renderCurrentView();
+  }
+}
+async function fetchPaymentPage(options = {}) {
+  const seq = ++paymentPageSeq;
+  state.paymentPage.loading = true;
+  try {
+    const result = await api(paymentPageQuery());
+    if (seq !== paymentPageSeq) return;
+    const data = Array.isArray(result?.data) ? result.data : [];
+    state.paymentPage.data = data;
+    state.paymentPage.total = num(result?.total);
+    state.paymentPage.page = num(result?.page) || state.paymentPage.page;
+    state.paymentPage.totalPages = num(result?.totalPages);
+    state.paymentPage.limit = num(result?.limit) || state.paymentPage.limit;
+    state.paymentPage.summary = result?.summary || null;
+    state.paymentPage.error = '';
+    state.payments = [...data];
+    if (!data.length && state.paymentPage.total > 0 && state.paymentPage.page > 1) {
+      state.paymentPage.page -= 1;
+      state.paymentPage.loading = false;
+      await fetchPaymentPage(options);
+      return;
+    }
+    state.paymentPage.loaded = true;
+  } catch (err) {
+    if (seq !== paymentPageSeq) return;
+    if (err.message !== 'Session expired.') {
+      state.paymentPage.error = err.message || 'Payments could not be loaded.';
+      state.paymentPage.loaded = true;
+      showToast(state.paymentPage.error, 'error');
+    }
+  } finally {
+    if (seq === paymentPageSeq) state.paymentPage.loading = false;
+  }
+  if (options.render !== false && currentView() === 'payments' && getToken()) {
+    if (options.preserveFocus) renderPreservingSearchFocus('Search receipt or student…');
+    else renderCurrentView();
+  }
+}
+function renderPreservingSearchFocus(placeholder) {
+  const active = document.activeElement;
+  const pos = active && active.placeholder === placeholder ? active.selectionStart : null;
+  renderCurrentView();
+  if (pos === null) return;
+  const next = [...document.querySelectorAll('#main-view input')]
+    .find(i => i.placeholder === placeholder);
+  if (next) {
+    next.focus({ preventScroll: true });
+    try { next.setSelectionRange(pos, pos); } catch { /* non-text input */ }
+  }
+}
+// Filter changes: back to page 1, refetch (renderCurrentView triggers
+// the fetch and shows the loading state over the previous rows).
+function refreshStudents() {
+  state.studentPage.page = 1;
+  state.studentPage.loaded = false;
+  renderCurrentView();
+}
+function refreshPayments() {
+  state.paymentPage.page = 1;
+  state.paymentPage.loaded = false;
+  renderCurrentView();
+}
+function onStudentSearch(input) {
+  ui.studentSearch = input.value;
+  clearTimeout(studentSearchTimer);
+  studentSearchTimer = setTimeout(() => {
+    state.studentPage.page = 1;
+    state.studentPage.loaded = false;
+    fetchStudentPage({ preserveFocus: true });
+  }, 300);
+}
+function onPaymentSearch(input) {
+  ui.paymentSearch = input.value;
+  clearTimeout(paymentSearchTimer);
+  paymentSearchTimer = setTimeout(() => {
+    state.paymentPage.page = 1;
+    state.paymentPage.loaded = false;
+    fetchPaymentPage({ preserveFocus: true });
+  }, 300);
+}
+function goStudentPage(delta) {
+  const next = state.studentPage.page + delta;
+  if (next < 1 || next > Math.max(1, state.studentPage.totalPages)) return;
+  state.studentPage.page = next;
+  state.studentPage.loaded = false;
+  renderCurrentView();
+}
+function goPaymentPage(delta) {
+  const next = state.paymentPage.page + delta;
+  if (next < 1 || next > Math.max(1, state.paymentPage.totalPages)) return;
+  state.paymentPage.page = next;
+  state.paymentPage.loaded = false;
+  renderCurrentView();
+}
+function serverPager(pageState, noun, goFn) {
+  const total = num(pageState.total);
+  const start = total === 0 ? 0 : (pageState.page - 1) * pageState.limit + 1;
+  const end = Math.min(total, pageState.page * pageState.limit);
+  const busy = pageState.loading || !pageState.loaded;
+  return `<div class="ds-pagination flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-sm" style="color:var(--text-2)">
+    <span>${total === 0 ? `0 ${noun}s` : `${start}–${end} of ${plural(total, noun)}`}${busy ? ' · Loading…' : ''}</span>
+    <span class="flex items-center gap-2">
+      <span>Page ${Math.min(pageState.page, Math.max(1, pageState.totalPages))} of ${Math.max(1, pageState.totalPages)}</span>
+      <button type="button" class="btn btn-secondary btn-sm" style="min-height:44px" onclick="${goFn}(-1)"
+        ${busy || pageState.page <= 1 ? 'disabled' : ''}>Previous</button>
+      <button type="button" class="btn btn-secondary btn-sm" style="min-height:44px" onclick="${goFn}(1)"
+        ${busy || pageState.page >= pageState.totalPages ? 'disabled' : ''}>Next</button>
+    </span></div>`;
+}
+// Profile-origin actions may target a student who is not on the
+// current page: fetch that one student and cache it for the form.
+async function ensureStudentCached(studentId) {
+  const existing = (state.students || []).find(x => x.id === num(studentId));
+  if (existing) return existing;
+  const student = await api(`/api/students/${num(studentId)}`);
+  if (student && student.id) {
+    state.students = [...(state.students || []).filter(x => x.id !== student.id), student];
+    return student;
+  }
+  return null;
 }
 
 // ------------------------------------------------------------ intake scope
@@ -400,6 +614,10 @@ function setIntakeScope(value) {
   ui.studentIntake = value;
   ui.paymentIntake = value;
   ui.monthlyIntake = value;
+  state.studentPage.page = 1;
+  state.studentPage.loaded = false;
+  state.paymentPage.page = 1;
+  state.paymentPage.loaded = false;
   renderCurrentView();
 }
 function scopedIntakeName() {
@@ -488,7 +706,11 @@ function renderCurrentView() {
   main.innerHTML = errorBanner + renderers[view]();
   if (view === 'settings') bindSettings();
   if (view === 'attendance') loadAttendance();
-  if (view === 'payments') loadMonthlyLedgers();
+  if (view === 'students' && !state.studentPage.loaded && !state.studentPage.loading) fetchStudentPage();
+  if (view === 'payments') {
+    if (!state.paymentPage.loaded && !state.paymentPage.loading) fetchPaymentPage();
+    if (ui.paymentTab === 'monthly') loadMonthlyLedgers();
+  }
   refreshIcons();
   enhanceTables(main);
   enhanceToolbars(main);
@@ -497,6 +719,8 @@ function renderCurrentView() {
 }
 async function retryLoad() {
   renderLoading();
+  state.studentPage.loaded = false;
+  state.paymentPage.loaded = false;
   await loadKeys(CORE_KEYS);
   renderCurrentView();
   startDeferredLoad();
@@ -1840,7 +2064,15 @@ function filterControl(name, label, value, options, onchange) {
   return `<div class="fk-toolbar-control">${comboInput(name, normalized, value,
     { placeholder: label, onchange })}</div>`;
 }
-function tableWrap(headers, rowsHtml) {
+function tableWrap(headers, rowsHtml, options = {}) {
+  // Server-paged tables (Students / Payments ledger) get no client
+  // pager and no page-only header sorting; mobile card labels are
+  // still applied by enhanceTables. The server pager renders below.
+  if (options.serverPaged) {
+    return `<div class="ds-table-wrap"><div class="ds-table-scroll"><table class="ds-table" data-server-paged="1">
+      <thead><tr>${headers.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${rowsHtml}</tbody></table></div></div>`;
+  }
   return `<div class="ds-table-wrap"><div class="ds-table-scroll"><table class="ds-table">
       <thead><tr>${headers.map(h => `<th scope="col" tabindex="0" title="Sort by ${esc(h)}">${esc(h)}</th>`).join('')}</tr></thead>
       <tbody>${rowsHtml}</tbody></table></div>
@@ -1864,6 +2096,7 @@ function enhanceTables(root = document) {
     });
     if (table.dataset.enhanced) return;
     table.dataset.enhanced = '1';
+    if (table.dataset.serverPaged) return; // labels done; server owns paging/sort
     const tbody = table.tBodies[0];
     if (!tbody) return;
     const allRows = [...tbody.rows];
@@ -2026,40 +2259,15 @@ function primaryEnrollmentForStudent(student) {
 function setStudentMonthStatus(value) {
   ui.studentMonthStatus = value;
   if (value && !ui.studentMonth) ui.studentMonth = todayInput().slice(0, 7);
-  renderCurrentView();
+  refreshStudents();
 }
 function renderStudents() {
-  const term = ui.studentSearch.toLowerCase();
   const intakeName = (state.intakes || []).find(i => String(i.id) === String(ui.studentIntake))?.name || '';
   const courseNameFilter = courseComponentFilterLabel(ui.studentCourse);
-  const studentMonthState = (s, e) => {
-    if (!ui.studentMonth) return '';
-    const paid = (state.payments || []).some(p => !p.isVoided &&
-      (num(p.enrollmentId) === num(e?.id) || num(p.studentId) === num(s.id)) &&
-      paymentInMonth(p, ui.studentMonth));
-    if (paid) return 'paid';
-    const missing = [...(e?.missingMonths || []), ...(s.missingMonths || [])]
-      .some(m => String(m.month || '').slice(0, 7) === ui.studentMonth);
-    return missing ? 'missing' : '';
-  };
-  const rows = state.students.filter(s => {
-    const e = primaryEnrollmentForStudent(s);
-    return (!ui.studentStatus || s.status === ui.studentStatus) &&
-      (!ui.studentPayment || (s.paymentStatus || '') === ui.studentPayment) &&
-      (!ui.studentBranch || String(s.branchId ?? '') === String(ui.studentBranch) ||
-        (s.branchName || '') === branchNameById(ui.studentBranch)) &&
-      (!ui.studentIntake || String(e?.intakeId ?? '') === String(ui.studentIntake) ||
-        (s.latestIntake || e?.intakeName || '') === intakeName) &&
-      matchesCourseComponentFilter(ui.studentCourse,
-        e?.courseId ?? s.courseId, e?.moduleId ?? s.moduleId) &&
-      (!ui.studentMonth || studentMonthState(s, e) !== '') &&
-      (!ui.studentMonthStatus || studentMonthState(s, e) === ui.studentMonthStatus) &&
-      (!term || [s.fullName, s.studentId, s.phone, s.branchName, s.latestCourse,
-        s.latestIntake, s.moduleName, s.classTimeLabel, s.primarySectionLabel,
-        e?.courseName, e?.intakeName, e?.moduleName, enrollmentSectionLabel(e),
-        e && !studentHasTime(s, e) ? 'no time assigned' : '']
-        .join(' ').toLowerCase().includes(term));
-  });
+  // Rows are the current server page, already filtered server-side
+  // (search/status/course/component/intake/branch/payment status/
+  // fee month). Bulk select-all covers this page only.
+  const rows = state.studentPage.data || [];
   ui.visibleEnrollmentIds = rows.map(s => primaryEnrollmentForStudent(s)?.id).filter(Boolean);
   ui.visibleNoTimeEnrollmentIds = rows
     .filter(s => { const e = primaryEnrollmentForStudent(s); return e && !studentHasTime(s, e); })
@@ -2067,39 +2275,39 @@ function renderStudents() {
   const filterSelect = (label, value, options, onchange) =>
     filterControl('filter' + label.replace(/\s/g, ''), label, value, options, onchange);
   return `<div class="toolbar">
-      ${searchBox(ui.studentSearch, "ui.studentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search name, ID or phone…')}
+      ${searchBox(ui.studentSearch, "onStudentSearch(this)", 'Search name, ID or phone…')}
       ${filterSelect('Status', ui.studentStatus, [['', 'Status'], ...['Active', 'Inactive', 'Suspended', 'Completed'].map(x => [x, x])],
-        'ui.studentStatus=this.value;renderCurrentView()')}
+        'ui.studentStatus=this.value;refreshStudents()')}
       <div class="fk-toolbar-control" style="min-width:220px">${comboInput('studentCourseFilter',
         courseComponentFilterOptions('All courses & components'), ui.studentCourse,
         { placeholder: 'Course / component', forceCombo: true,
-          onchange: 'ui.studentCourse=this.value;renderCurrentView()' })}</div>
+          onchange: 'ui.studentCourse=this.value;refreshStudents()' })}</div>
       <div class="fk-toolbar-control">${comboInput('studentMonthFilter',
         monthFilterOptions('All months'), ui.studentMonth,
-        { placeholder: 'Month', onchange: 'ui.studentMonth=this.value;renderCurrentView()' })}</div>
+        { placeholder: 'Month', onchange: 'ui.studentMonth=this.value;refreshStudents()' })}</div>
       ${filterSelect('Month status', ui.studentMonthStatus,
         [['', 'Paid / missing'], ['paid', 'Paid that month'], ['missing', 'Missing that month']],
         'setStudentMonthStatus(this.value)')}
       ${filterSelect('Intake', ui.studentIntake, [['', 'Intake'], ...state.intakes.map(i => [i.id, titleCase(i.name)])],
-        'ui.studentIntake=this.value;ui.intakeScope=this.value;renderCurrentView()')}
+        'setIntakeScope(this.value)')}
       ${filterSelect('Payment status', ui.studentPayment, [['', 'Payment'], ...['Paid', 'Partial', 'Unpaid', 'Overdue'].map(x => [x, x])],
-        'ui.studentPayment=this.value;renderCurrentView()')}
+        'ui.studentPayment=this.value;refreshStudents()')}
       ${filterSelect('Branch', ui.studentBranch, [['', 'Branch'], ...(state.branches || []).map(b => [b.id, titleCase(b.name)])],
-        'ui.studentBranch=this.value;renderCurrentView()')}
-      <span class="text-sm" style="color:var(--text-2)">${rows.length} of ${plural(state.students.length, 'student')}</span>
+        'ui.studentBranch=this.value;refreshStudents()')}
+      <span class="text-sm" style="color:var(--text-2)">${plural(state.studentPage.total, 'student')}${state.studentPage.loading || !state.studentPage.loaded ? ' · Loading…' : ''}</span>
       <span class="spacer"></span>
       ${canBulkUpload() ? btn('Bulk upload', 'openBulkUpload()', 'secondary', 'fa-file-arrow-up') : ''}
       ${primaryBtn('Register student', 'openStudentForm()', 'fa-user-plus')}
     </div>
     ${filterChips([
-      { label: 'Status', value: ui.studentStatus, clear: "ui.studentStatus='';renderCurrentView()" },
-      { label: 'Course', value: courseNameFilter, clear: "ui.studentCourse='';renderCurrentView()" },
+      { label: 'Status', value: ui.studentStatus, clear: "ui.studentStatus='';refreshStudents()" },
+      { label: 'Course', value: courseNameFilter, clear: "ui.studentCourse='';refreshStudents()" },
       { label: 'Month', value: ui.studentMonth ? formatFeeMonth(ui.studentMonth) +
           (ui.studentMonthStatus ? ' · ' + ui.studentMonthStatus : '') : '',
-        clear: "ui.studentMonth='';ui.studentMonthStatus='';renderCurrentView()" },
-      { label: 'Intake', value: intakeName, clear: "ui.studentIntake='';ui.intakeScope='';renderCurrentView()" },
-      { label: 'Payment', value: ui.studentPayment, clear: "ui.studentPayment='';renderCurrentView()" },
-      { label: 'Branch', value: branchNameById(ui.studentBranch), clear: "ui.studentBranch='';renderCurrentView()" }
+        clear: "ui.studentMonth='';ui.studentMonthStatus='';refreshStudents()" },
+      { label: 'Intake', value: intakeName, clear: "setIntakeScope('')" },
+      { label: 'Payment', value: ui.studentPayment, clear: "ui.studentPayment='';refreshStudents()" },
+      { label: 'Branch', value: branchNameById(ui.studentBranch), clear: "ui.studentBranch='';refreshStudents()" }
     ])}
     <details class="card" style="margin-bottom:16px">
       <summary class="font-semibold cursor-pointer">Bulk actions — move batch or assign class time
@@ -2126,7 +2334,10 @@ function renderStudents() {
       <p class="text-xs mt-3" style="color:var(--text-3)">Payment history, stage balances and unpaid months move with each student.
         Students with no time assigned do not appear in Attendance.</p>
     </details>
-    ${rows.length ? tableWrap(['', 'Student', 'Contact', 'Course & intake', 'Branch', 'Paid so far', 'Due now', 'Status', 'Payment', ''],
+    ${!state.studentPage.loaded && !rows.length ? skeletonRows(5)
+    : state.studentPage.error && !rows.length
+      ? errorState(state.studentPage.error, "state.studentPage.loaded=false;renderCurrentView()")
+    : rows.length ? tableWrap(['', 'Student', 'Contact', 'Course & intake', 'Branch', 'Paid so far', 'Due now', 'Status', 'Payment', ''],
       rows.map(s => {
         const e = primaryEnrollmentForStudent(s);
         const courseName = s.latestCourse || e?.courseName || '';
@@ -2165,9 +2376,10 @@ function renderStudents() {
           { label: 'Transfer branch', icon: 'fa-arrow-right-arrow-left', onclick: `openTransferBranch(${s.id})` },
           isManager() ? { label: 'Delete', icon: 'fa-trash', danger: true, onclick: `deleteStudent(${s.id})` } : null
         ])}</td></tr>`;
-      }).join(''))
+      }).join(''), { serverPaged: true })
     : emptyState('fa-graduation-cap', 'No students found', 'Register the first student or clear the filters.',
-        `<div class="mt-4">${primaryBtn('Register student', 'openStudentForm()', 'fa-user-plus')}</div>`)}`;
+        `<div class="mt-4">${primaryBtn('Register student', 'openStudentForm()', 'fa-user-plus')}</div>`)}
+    ${serverPager(state.studentPage, 'student', 'goStudentPage')}`;
 }
 function renderCurrentViewKeepFocus(input) {
   const pos = input.selectionStart;
@@ -2286,6 +2498,12 @@ function refreshStudentCourse(form) {
   refreshStudentSectionInfo(form);
 }
 function openStudentForm(studentId = null, preset = {}) {
+  if (studentId && !(state.students || []).some(x => x.id === studentId)) {
+    ensureStudentCached(studentId)
+      .then(student => { if (student) openStudentForm(studentId, preset); })
+      .catch(err => showToast(err.message, 'error'));
+    return;
+  }
   const s = studentId ? state.students.find(x => x.id === studentId) : null;
   const user = currentUser();
   const branchLocked = !!(user.branchId && !isAllBranches());
@@ -2384,7 +2602,11 @@ function openStudentForm(studentId = null, preset = {}) {
 }
 
 async function deleteStudent(studentId) {
-  const s = state.students.find(x => x.id === studentId);
+  let s = state.students.find(x => x.id === studentId);
+  if (!s) {
+    try { s = await ensureStudentCached(studentId); }
+    catch (err) { showToast(err.message, 'error'); return; }
+  }
   if (!await confirmAction('Delete Student',
     `Delete ${s?.fullName || 'this student'}? This only works if they have no enrollments, payments, results or certificates. Otherwise set their status to Inactive.`,
     'Delete')) return;
@@ -3002,6 +3224,12 @@ async function viewStudent(studentId) {
 }
 
 function openTransferBranch(studentId) {
+  if (!(state.students || []).some(x => x.id === studentId)) {
+    ensureStudentCached(studentId)
+      .then(student => { if (student) openTransferBranch(studentId); })
+      .catch(err => showToast(err.message, 'error'));
+    return;
+  }
   const s = state.students.find(x => x.id === studentId) || {};
   const targets = branchOptions(null).filter(o => num(o.value) !== num(s.branchId));
   openModal(modalShell('Transfer Branch', `
@@ -3156,6 +3384,12 @@ function refreshEnrollmentCourse(form) {
 function openEnrollmentForm(preset = {}) {
   const existing = preset.enrollmentId ? state.enrollments.find(e => e.id === preset.enrollmentId) : null;
   const studentId = existing?.studentId || preset.studentId || '';
+  if (studentId && !(state.students || []).some(x => x.id === num(studentId))) {
+    ensureStudentCached(studentId)
+      .then(student => { if (student) openEnrollmentForm(preset); })
+      .catch(err => showToast(err.message, 'error'));
+    return;
+  }
   const courseId = existing?.courseId || preset.courseId || '';
   const intakeId = existing?.intakeId || preset.intakeId || '';
   const course = state.courses.find(c => c.id === num(courseId));
@@ -4531,10 +4765,27 @@ async function loadMonthlyLedgers() {
   if (ui.monthlyIntake) params.set('intakeId', ui.monthlyIntake);
   if (ui.monthlyMonth) params.set('month', ui.monthlyMonth);
   if (ui.monthlyMissingOnly) params.set('missingOnly', 'true');
+  // Cash collected in the selected fee month comes from the paged
+  // payments summary (filteredCollected), not from loaded rows.
+  const cashParams = new URLSearchParams();
+  if (ui.monthlyMonth) cashParams.set('month', ui.monthlyMonth);
+  if (monthlyFilter.courseId) cashParams.set('courseId', monthlyFilter.courseId);
+  if (monthlyFilter.moduleId) cashParams.set('moduleId', monthlyFilter.moduleId);
+  if (ui.monthlyIntake) cashParams.set('intakeId', ui.monthlyIntake);
+  cashParams.set('page', '1');
+  cashParams.set('limit', '1');
   try {
-    const data = await api('/api/payments/monthly' + (params.toString() ? '?' + params.toString() : ''));
+    const [data, cash] = await Promise.all([
+      api('/api/payments/monthly' + (params.toString() ? '?' + params.toString() : '')),
+      ui.monthlyMonth
+        ? api('/api/payments?' + cashParams.toString()).catch(() => null)
+        : Promise.resolve(null)
+    ]);
     if (seq !== monthlySeq || currentView() !== 'payments') return;
     state.monthlyLedgers = Array.isArray(data) ? data : (data?.ledgers || data?.items || []);
+    state.monthlyCashMonth = cash
+      ? { month: ui.monthlyMonth, amount: num(cash.summary?.filteredCollected) }
+      : null;
   } catch (err) {
     if (seq !== monthlySeq || currentView() !== 'payments') return;
     state.monthlyLedgers = [];
@@ -4569,12 +4820,8 @@ function renderMonthlyResults() {
     const missingRows = rows.filter(l => ['Missing', 'Partial'].includes(monthEntry(l)?.status));
     const dueMonth = missingRows.reduce((sum, l) => sum + num(monthEntry(l)?.balance), 0);
     const paidMonth = rows.reduce((sum, l) => sum + num(monthEntry(l)?.paid), 0);
-    const cashMonth = (state.payments || [])
-      .filter(p => !p.isVoided && paymentInMonth(p, ui.monthlyMonth) &&
-        matchesCourseComponentFilter(ui.monthlyCourse, p.courseId,
-          p.moduleId ?? (state.enrollments || []).find(e => num(e.id) === num(p.enrollmentId))?.moduleId) &&
-        (!ui.monthlyIntake || num(p.intakeId) === num(ui.monthlyIntake)))
-      .reduce((sum, p) => sum + num(p.amount), 0);
+    const cashMonth = state.monthlyCashMonth?.month === ui.monthlyMonth
+      ? num(state.monthlyCashMonth.amount) : 0;
     summaryBox.innerHTML = [
       [`Collected in ${monthLabel}`, money(cashMonth)],
       [`Paid for ${monthLabel}`, `${paidCount} students · ${money(paidMonth)}`],
@@ -4616,28 +4863,18 @@ function renderMonthlyResults() {
 }
 function renderPayments() {
   if (!ui.monthlyMonth) ui.monthlyMonth = todayInput().slice(0, 7);
-  const term = ui.paymentSearch.toLowerCase();
-  const rows = state.payments.filter(p =>
-    (!ui.paymentMethod || p.paymentMethod === ui.paymentMethod) &&
-    matchesCourseComponentFilter(ui.paymentCourse, p.courseId,
-      p.moduleId ?? (state.enrollments || []).find(e => num(e.id) === num(p.enrollmentId))?.moduleId) &&
-    paymentInMonth(p, ui.paymentMonth) &&
-    (!ui.paymentIntake || num(p.intakeId) === num(ui.paymentIntake) ||
-      p.intakeName === state.intakes.find(i => i.id === num(ui.paymentIntake))?.name) &&
-    (!ui.paymentFrom || String(p.paymentDate || '').slice(0, 10) >= ui.paymentFrom) &&
-    (!ui.paymentTo || String(p.paymentDate || '').slice(0, 10) <= ui.paymentTo) &&
-    (!term || [p.receiptNumber, p.studentName, p.studentCode, p.studentPhone, p.courseName, p.branchName, p.feeMonth]
-      .join(' ').toLowerCase().includes(term)));
-  const thisMonth = todayInput().slice(0, 7);
-  const collectedMonth = state.payments
-    .filter(p => !p.isVoided && String(p.paymentDate || '').startsWith(thisMonth))
-    .reduce((sum, p) => sum + num(p.amount), 0);
+  // Ledger rows are the current server page, already filtered
+  // server-side; summary numbers are server aggregates over all
+  // branch-scoped payments (due now still from enrollments).
+  const rows = state.paymentPage.data || [];
+  const pageSummary = state.paymentPage.summary || {};
+  const collectedMonth = num(pageSummary.collectedThisMonth);
   const dueNowTotal = (state.enrollments || [])
     .filter(e => ['Active', 'Suspended'].includes(e.status))
     .reduce((sum, e) => sum + Math.max(0, num(e.dueNowAmount)), 0);
-  const voided = state.payments.filter(p => p.isVoided).length;
+  const voided = num(pageSummary.voidedCount);
   const summary = [['Collected this month', money(collectedMonth)], ['Due now', money(dueNowTotal)],
-    ['Payments', num(state.payments.length)], ['Voided', voided]];
+    ['Payments', num(pageSummary.totalPayments)], ['Voided', voided]];
   const tabs = `<div class="tabs-row"><span class="tabs" role="tablist" aria-label="Payments views">
     ${[['ledger', 'Ledger'], ['monthly', 'Monthly tracking']].map(([tab, label]) =>
       `<button type="button" role="tab" aria-selected="${ui.paymentTab === tab}" class="tab"
@@ -4656,7 +4893,7 @@ function renderPayments() {
           onchange: 'ui.monthlyCourse=this.value;loadMonthlyLedgers()' })}</div>
       <div style="min-width:200px">${comboInput('monthlyIntake',
         [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], ui.monthlyIntake,
-        { placeholder: 'Select batch', onchange: 'ui.monthlyIntake=this.value;ui.intakeScope=this.value;loadMonthlyLedgers()' })}</div>
+        { placeholder: 'Select batch', onchange: 'setIntakeScope(this.value)' })}</div>
       <div style="min-width:170px">${comboInput('monthlyMonthFilter',
         monthFilterOptions('All months'), ui.monthlyMonth,
         { placeholder: 'Month', onchange: 'ui.monthlyMonth=this.value;renderCurrentView()' })}</div>
@@ -4667,36 +4904,39 @@ function renderPayments() {
   }
   return tabs + summaryStrip + `
     <div class="toolbar">
-      ${searchBox(ui.paymentSearch, "ui.paymentSearch=this.value;renderCurrentViewKeepFocus(this)", 'Search receipt or student…')}
+      ${searchBox(ui.paymentSearch, "onPaymentSearch(this)", 'Search receipt or student…')}
       <div style="min-width:230px">${comboInput('paymentCourse',
         courseComponentFilterOptions('All courses & components'), ui.paymentCourse,
         { placeholder: 'Course / component', forceCombo: true,
-          onchange: 'ui.paymentCourse=this.value;renderCurrentView()' })}</div>
+          onchange: 'ui.paymentCourse=this.value;refreshPayments()' })}</div>
       <div style="min-width:170px">${comboInput('paymentMonthFilter',
         monthFilterOptions('All months'), ui.paymentMonth,
-        { placeholder: 'Month', onchange: 'ui.paymentMonth=this.value;renderCurrentView()' })}</div>
+        { placeholder: 'Month', onchange: 'ui.paymentMonth=this.value;refreshPayments()' })}</div>
       <div style="min-width:180px">${comboInput('paymentIntake',
         [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)], ui.paymentIntake,
-        { placeholder: 'Select batch', onchange: 'ui.paymentIntake=this.value;ui.intakeScope=this.value;renderCurrentView()' })}</div>
+        { placeholder: 'Select batch', onchange: 'setIntakeScope(this.value)' })}</div>
       <span class="fk-toolbar-control">${field('From', dateInput('paymentFrom', ui.paymentFrom, '',
-        { ariaLabel: 'From date', onchange: 'ui.paymentFrom=this.value;renderCurrentView()' }))}</span>
+        { ariaLabel: 'From date', onchange: 'ui.paymentFrom=this.value;refreshPayments()' }))}</span>
       <span class="fk-toolbar-control">${field('To', dateInput('paymentTo', ui.paymentTo, '',
-        { ariaLabel: 'To date', onchange: 'ui.paymentTo=this.value;renderCurrentView()' }))}</span>
+        { ariaLabel: 'To date', onchange: 'ui.paymentTo=this.value;refreshPayments()' }))}</span>
       ${filterControl('paymentMethodFilter', 'Method', ui.paymentMethod,
         [['', 'Method'], ...PAYMENT_METHODS.map(m => [m, m])],
-        'ui.paymentMethod=this.value;renderCurrentView()')}
-      <span class="text-sm" style="color:var(--text-2)">${plural(rows.length, 'payment')}</span>
+        'ui.paymentMethod=this.value;refreshPayments()')}
+      <span class="text-sm" style="color:var(--text-2)">${plural(state.paymentPage.total, 'payment')}${state.paymentPage.loading || !state.paymentPage.loaded ? ' · Loading…' : ''}</span>
     </div>
     ${filterChips([
       { label: 'Course', value: courseComponentFilterLabel(ui.paymentCourse),
-        clear: "ui.paymentCourse='';renderCurrentView()" },
+        clear: "ui.paymentCourse='';refreshPayments()" },
       { label: 'Month', value: ui.paymentMonth ? formatFeeMonth(ui.paymentMonth) : '',
-        clear: "ui.paymentMonth='';renderCurrentView()" },
-      { label: 'Method', value: ui.paymentMethod, clear: "ui.paymentMethod='';renderCurrentView()" },
-      { label: 'From', value: ui.paymentFrom ? fmtDate(ui.paymentFrom) : '', clear: "ui.paymentFrom='';renderCurrentView()" },
-      { label: 'To', value: ui.paymentTo ? fmtDate(ui.paymentTo) : '', clear: "ui.paymentTo='';renderCurrentView()" }
+        clear: "ui.paymentMonth='';refreshPayments()" },
+      { label: 'Method', value: ui.paymentMethod, clear: "ui.paymentMethod='';refreshPayments()" },
+      { label: 'From', value: ui.paymentFrom ? fmtDate(ui.paymentFrom) : '', clear: "ui.paymentFrom='';refreshPayments()" },
+      { label: 'To', value: ui.paymentTo ? fmtDate(ui.paymentTo) : '', clear: "ui.paymentTo='';refreshPayments()" }
     ])}
-    ${rows.length ? tableWrap(['Receipt', 'Student', 'Course / Intake', 'Fee month', 'Branch', 'Date', 'Method', 'Amount', ''],
+    ${!state.paymentPage.loaded && !rows.length ? skeletonRows(5)
+    : state.paymentPage.error && !rows.length
+      ? errorState(state.paymentPage.error, "state.paymentPage.loaded=false;renderCurrentView()")
+    : rows.length ? tableWrap(['Receipt', 'Student', 'Course / Intake', 'Fee month', 'Branch', 'Date', 'Method', 'Amount', ''],
       rows.map(p => `<tr class="${p.isVoided ? 'opacity-60' : ''}">
         <td class="mono nowrap font-semibold">${esc(p.receiptNumber)}${p.isVoided ? ' ' + statusBadge('Voided') : ''}</td>
         <td class="nowrap"><span class="font-semibold">${esc(titleCase(p.studentName))}</span>
@@ -4710,9 +4950,10 @@ function renderPayments() {
         <td class="num font-semibold ${p.isVoided ? 'line-through' : ''}" ${p.isVoided ? '' : 'style="color:var(--success)"'}>${money(p.amount)}</td>
         <td class="num nowrap">${btn('Receipt', `showReceiptModal('${esc(p.receiptNumber)}')`, 'secondary')}
           ${rowMenu([isManager() && !p.isVoided
-            ? { label: 'Void payment', icon: 'fa-ban', danger: true, onclick: `voidPayment(${p.id})` } : null])}</td></tr>`).join(''))
+            ? { label: 'Void payment', icon: 'fa-ban', danger: true, onclick: `voidPayment(${p.id})` } : null])}</td></tr>`).join(''), { serverPaged: true })
     : emptyState('fa-wallet', 'No payments found', 'Record a payment or clear the filters.',
-        `<div class="mt-4">${primaryBtn('Record payment', 'openPaymentForm()', 'fa-dollar-sign')}</div>`)}`;
+        `<div class="mt-4">${primaryBtn('Record payment', 'openPaymentForm()', 'fa-dollar-sign')}</div>`)}
+    ${serverPager(state.paymentPage, 'payment', 'goPaymentPage')}`;
 }
 
 function payableEnrollments() {

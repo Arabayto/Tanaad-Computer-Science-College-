@@ -848,6 +848,24 @@ namespace TanaadCollege.Api.Data
                 "CREATE INDEX IF NOT EXISTS \"IX_Enrollments_BranchId\" ON \"Enrollments\" (\"BranchId\")",
                 "CREATE INDEX IF NOT EXISTS \"IX_Payments_BranchId\" ON \"Payments\" (\"BranchId\")",
                 "CREATE INDEX IF NOT EXISTS \"IX_BranchTransfers_StudentId\" ON \"BranchTransfers\" (\"StudentId\")",
+                // Pagination/search indexes for the Students and Payments
+                // lists (2026-12-19). Real columns only: there is no
+                // students.class_id (class is via Enrollments) and no
+                // payments.term/status (term = FeeMonth, status = IsVoided).
+                // Substring search (lower(...) LIKE '%term%') cannot use a
+                // plain btree on FullName/Phone; Phone is indexed for
+                // exact/prefix phone lookups only.
+                "CREATE INDEX IF NOT EXISTS \"IX_Students_BranchId_Status\" ON \"Students\" (\"BranchId\", \"Status\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Students_RegistrationDate_Id\" ON \"Students\" (\"RegistrationDate\", \"Id\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Students_Phone\" ON \"Students\" (\"Phone\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Enrollments_StudentId_Status\" ON \"Enrollments\" (\"StudentId\", \"Status\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Enrollments_CourseId\" ON \"Enrollments\" (\"CourseId\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Enrollments_IntakeId\" ON \"Enrollments\" (\"IntakeId\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Payments_StudentId_PaymentDate\" ON \"Payments\" (\"StudentId\", \"PaymentDate\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Payments_EnrollmentId_PaymentDate\" ON \"Payments\" (\"EnrollmentId\", \"PaymentDate\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Payments_BranchId_IsVoided_PaymentDate\" ON \"Payments\" (\"BranchId\", \"IsVoided\", \"PaymentDate\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Payments_PaymentDate_Id\" ON \"Payments\" (\"PaymentDate\", \"Id\")",
+                "CREATE INDEX IF NOT EXISTS \"IX_Payments_FeeMonth\" ON \"Payments\" (\"FeeMonth\")",
                 // Backfill: everything that predates branches belongs to
                 // the first branch. Courses/intakes stay null = shared.
                 // Manager users stay null = all branches.

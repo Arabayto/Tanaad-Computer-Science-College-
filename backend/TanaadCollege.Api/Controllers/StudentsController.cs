@@ -37,14 +37,47 @@ namespace TanaadCollege.Api.Controllers
             _conflictService = conflictService;
         }
 
+        // Server-side paged student list. Simple filters page in SQL
+        // (COUNT + LIMIT/OFFSET via Skip/Take); the derived filters
+        // (paymentStatus / fee month paid-or-missing) first resolve the
+        // matching student IDs in batch (one enrollments query, one
+        // batched ledger build, one payments query -- never per student),
+        // then page those IDs. Response envelope:
+        // { data, total, page, totalPages, limit } with totalPages = 0
+        // when total = 0. A page beyond the end returns empty data with
+        // the correct total/totalPages so the client can step back.
         [HttpGet]
         public async Task<IActionResult> GetStudents(
             [FromQuery] string? search,
             [FromQuery] string? status,
             [FromQuery] int? intakeId,
             [FromQuery] int? courseId,
-            [FromQuery] int? branchId = null)
+            [FromQuery] int? branchId = null,
+            [FromQuery] int? moduleId = null,
+            [FromQuery] string? paymentStatus = null,
+            [FromQuery] string? month = null,
+            [FromQuery] string? monthStatus = null,
+            [FromQuery] int page = 1,
+            [FromQuery] int limit = 25)
         {
+            page = Math.Max(1, page);
+            limit = Math.Clamp(limit, 1, 100);
+
+            if (!string.IsNullOrWhiteSpace(month) && !MonthlyLedgerService.IsValidFeeMonth(month))
+                return BadRequest(new { message = "Month must be in yyyy-MM format." });
+
+            var wantedPaymentStatus = string.IsNullOrWhiteSpace(paymentStatus)
+                ? null
+                : Canonical(paymentStatus.Trim(), new[] { "Paid", "Partial", "Unpaid", "Overdue" });
+            if (!string.IsNullOrWhiteSpace(paymentStatus) && wantedPaymentStatus == null)
+                return BadRequest(new { message = "Payment status must be Paid, Partial, Unpaid or Overdue." });
+
+            var wantedMonthStatus = string.IsNullOrWhiteSpace(monthStatus)
+                ? null
+                : monthStatus.Trim().ToLowerInvariant();
+            if (wantedMonthStatus != null && wantedMonthStatus != "paid" && wantedMonthStatus != "missing")
+                return BadRequest(new { message = "Month status must be paid or missing." });
+
             var scope = await _branchScope.GetAsync(User);
             var query = _db.Students.AsNoTracking().AsQueryable();
 
@@ -85,46 +118,183 @@ namespace TanaadCollege.Api.Controllers
                 query = query.Where(s => s.Enrollments.Any(e => e.CourseId == courseId.Value));
             }
 
-            var rows = await query
+            if (moduleId.HasValue)
+            {
+                query = query.Where(s => s.Enrollments.Any(e =>
+                    e.PrimarySection != null && e.PrimarySection.ModuleId == moduleId.Value));
+            }
+
+            var ordered = query
                 .OrderByDescending(s => s.RegistrationDate)
-                .ThenByDescending(s => s.Id)
-                .Select(s => new StudentSummaryRow
-                {
-                    Id = s.Id,
-                    StudentId = s.StudentId,
-                    FullName = s.FullName,
-                    Gender = s.Gender,
-                    Phone = s.Phone,
-                    City = s.City,
-                    RegistrationDate = s.RegistrationDate,
-                    Status = s.Status,
-                    PhotoUrl = s.PhotoUrl,
-                    CreatedAt = s.CreatedAt,
-                    BranchId = s.BranchId,
-                    OriginalBranchId = s.OriginalBranchId,
-                    ActiveEnrollmentsCount = s.Enrollments.Count(e => e.Status == "Active"),
-                    TotalEnrollmentsCount = s.Enrollments.Count,
-                    TotalFeesPaid = s.Enrollments
-                        .SelectMany(e => e.Payments)
-                        .Where(p => !p.IsVoided)
-                        .Sum(p => p.Amount),
-                    LatestCourse = s.Enrollments
-                        .OrderByDescending(e => e.StartDate)
-                        .ThenByDescending(e => e.Id)
-                        .Select(e => e.Course != null ? e.Course.Name : "")
-                        .FirstOrDefault(),
-                    LatestIntake = s.Enrollments
-                        .OrderByDescending(e => e.StartDate)
-                        .ThenByDescending(e => e.Id)
-                        .Select(e => e.Intake != null ? e.Intake.Name : "")
-                        .FirstOrDefault()
-                })
-                .ToListAsync();
+                .ThenByDescending(s => s.Id);
+
+            int total;
+            List<StudentSummaryRow> rows;
+            var hasDerivedFilter = wantedPaymentStatus != null
+                                   || !string.IsNullOrWhiteSpace(month)
+                                   || wantedMonthStatus != null;
+            if (!hasDerivedFilter)
+            {
+                total = await query.CountAsync();
+                rows = await ProjectStudentSummaries(ordered
+                        .Skip((page - 1) * limit)
+                        .Take(limit))
+                    .ToListAsync();
+            }
+            else
+            {
+                var candidateIds = await ordered.Select(s => s.Id).ToListAsync();
+                var matchingIds = await FilterStudentIdsByDerivedAsync(
+                    candidateIds, wantedPaymentStatus,
+                    string.IsNullOrWhiteSpace(month) ? null : month.Trim(),
+                    wantedMonthStatus);
+                total = matchingIds.Count;
+                var pageIds = matchingIds.Skip((page - 1) * limit).Take(limit).ToList();
+                rows = pageIds.Count == 0
+                    ? new List<StudentSummaryRow>()
+                    : await ProjectStudentSummaries(_db.Students.AsNoTracking()
+                            .Where(s => pageIds.Contains(s.Id)))
+                        .ToListAsync();
+                var orderById = pageIds
+                    .Select((id, index) => (id, index))
+                    .ToDictionary(x => x.id, x => x.index);
+                rows = rows.OrderBy(r => orderById[r.Id]).ToList();
+            }
 
             await ApplyLatestSectionLabelsAsync(rows);
             var branchNames = await _branchScope.BranchNamesAsync();
-            return Ok(rows.Select(row => MapStudentSummary(row, branchNames)).ToList());
+            return Ok(new
+            {
+                data = rows.Select(row => MapStudentSummary(row, branchNames)).ToList(),
+                total,
+                page,
+                totalPages = total == 0 ? 0 : (int)Math.Ceiling(total / (double)limit),
+                limit
+            });
         }
+
+        // Derived-filter pass over candidate student IDs (already in
+        // list order): payment status from due-now/paid-so-far across
+        // all of the student's enrollments (same derivation as the row
+        // DTO), fee-month state paid-wins-over-missing (same precedence
+        // as the old client filter). Batched: one enrollments query,
+        // one ledger build for all candidate enrollments, and at most
+        // one payments query for paid-in-month. No per-student queries.
+        private async Task<List<int>> FilterStudentIdsByDerivedAsync(
+            List<int> candidateIds,
+            string? wantedPaymentStatus,
+            string? month,
+            string? wantedMonthStatus)
+        {
+            if (candidateIds.Count == 0) return new List<int>();
+
+            var enrollmentRows = await _db.Enrollments.AsNoTracking()
+                .Where(e => candidateIds.Contains(e.StudentId))
+                .Select(e => new { e.Id, e.StudentId })
+                .ToListAsync();
+            var ledgers = await _monthlyLedger.BuildManyAsync(
+                enrollmentRows.Select(e => e.Id).ToList());
+
+            var dueByStudent = ledgers
+                .GroupBy(l => l.StudentId)
+                .ToDictionary(g => g.Key, g => g.Sum(l => l.DueNowAmount));
+            var paidByStudent = ledgers
+                .GroupBy(l => l.StudentId)
+                .ToDictionary(g => g.Key, g => g.Sum(l => l.TotalPaid));
+
+            var effectiveMonth = month
+                ?? (wantedMonthStatus != null
+                    ? DateTime.UtcNow.ToString("yyyy-MM",
+                        System.Globalization.CultureInfo.InvariantCulture)
+                    : null);
+            var paidInMonth = new HashSet<int>();
+            var missingInMonth = new HashSet<int>();
+            if (effectiveMonth != null)
+            {
+                var monthStartUtc = DateTime.SpecifyKind(
+                    DateTime.ParseExact(effectiveMonth + "-01", "yyyy-MM-dd",
+                        System.Globalization.CultureInfo.InvariantCulture),
+                    DateTimeKind.Utc);
+                var nextMonthUtc = monthStartUtc.AddMonths(1);
+                var feeMonth = effectiveMonth;
+                paidInMonth = (await _db.Payments.AsNoTracking()
+                        .Where(p => candidateIds.Contains(p.StudentId)
+                                    && !p.IsVoided
+                                    && (p.FeeMonth == feeMonth
+                                        || ((p.FeeMonth == null || p.FeeMonth == "")
+                                            && p.PaymentDate >= monthStartUtc
+                                            && p.PaymentDate < nextMonthUtc)))
+                        .Select(p => p.StudentId)
+                        .Distinct()
+                        .ToListAsync())
+                    .ToHashSet();
+                missingInMonth = ledgers
+                    .Where(l => l.MissingMonths.Any(m => m.Month == effectiveMonth))
+                    .Select(l => l.StudentId)
+                    .ToHashSet();
+            }
+
+            return candidateIds.Where(id =>
+            {
+                if (wantedPaymentStatus != null)
+                {
+                    var due = dueByStudent.TryGetValue(id, out var d) ? d : 0m;
+                    var paid = paidByStudent.TryGetValue(id, out var p) ? p : 0m;
+                    // "Overdue" is listed in the UI but never derived,
+                    // matching the old client filter: it matches nobody.
+                    if (PaymentStatus(due, paid) != wantedPaymentStatus)
+                        return false;
+                }
+                if (effectiveMonth != null)
+                {
+                    var monthState = paidInMonth.Contains(id) ? "paid"
+                        : missingInMonth.Contains(id) ? "missing" : "";
+                    if (wantedMonthStatus != null)
+                    {
+                        if (monthState != wantedMonthStatus) return false;
+                    }
+                    else if (monthState == "")
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }).ToList();
+        }
+
+        private static IQueryable<StudentSummaryRow> ProjectStudentSummaries(
+            IQueryable<Student> query) =>
+            query.Select(s => new StudentSummaryRow
+            {
+                Id = s.Id,
+                StudentId = s.StudentId,
+                FullName = s.FullName,
+                Gender = s.Gender,
+                Phone = s.Phone,
+                City = s.City,
+                RegistrationDate = s.RegistrationDate,
+                Status = s.Status,
+                PhotoUrl = s.PhotoUrl,
+                CreatedAt = s.CreatedAt,
+                BranchId = s.BranchId,
+                OriginalBranchId = s.OriginalBranchId,
+                ActiveEnrollmentsCount = s.Enrollments.Count(e => e.Status == "Active"),
+                TotalEnrollmentsCount = s.Enrollments.Count,
+                TotalFeesPaid = s.Enrollments
+                    .SelectMany(e => e.Payments)
+                    .Where(p => !p.IsVoided)
+                    .Sum(p => p.Amount),
+                LatestCourse = s.Enrollments
+                    .OrderByDescending(e => e.StartDate)
+                    .ThenByDescending(e => e.Id)
+                    .Select(e => e.Course != null ? e.Course.Name : "")
+                    .FirstOrDefault(),
+                LatestIntake = s.Enrollments
+                    .OrderByDescending(e => e.StartDate)
+                    .ThenByDescending(e => e.Id)
+                    .Select(e => e.Intake != null ? e.Intake.Name : "")
+                    .FirstOrDefault()
+            });
 
         [HttpGet("{id}")]
         public async Task<IActionResult> GetStudentById(int id)
@@ -1262,40 +1432,9 @@ namespace TanaadCollege.Api.Controllers
 
         private async Task<object?> BuildStudentDtoAsync(int id, BranchScope? scope = null)
         {
-            var row = await _db.Students
-                .AsNoTracking()
-                .Where(s => s.Id == id)
-                .Select(s => new StudentSummaryRow
-                {
-                    Id = s.Id,
-                    StudentId = s.StudentId,
-                    FullName = s.FullName,
-                    Gender = s.Gender,
-                    Phone = s.Phone,
-                    City = s.City,
-                    RegistrationDate = s.RegistrationDate,
-                    Status = s.Status,
-                    PhotoUrl = s.PhotoUrl,
-                    CreatedAt = s.CreatedAt,
-                    BranchId = s.BranchId,
-                    OriginalBranchId = s.OriginalBranchId,
-                    ActiveEnrollmentsCount = s.Enrollments.Count(e => e.Status == "Active"),
-                    TotalEnrollmentsCount = s.Enrollments.Count,
-                    TotalFeesPaid = s.Enrollments
-                        .SelectMany(e => e.Payments)
-                        .Where(p => !p.IsVoided)
-                        .Sum(p => p.Amount),
-                    LatestCourse = s.Enrollments
-                        .OrderByDescending(e => e.StartDate)
-                        .ThenByDescending(e => e.Id)
-                        .Select(e => e.Course != null ? e.Course.Name : "")
-                        .FirstOrDefault(),
-                    LatestIntake = s.Enrollments
-                        .OrderByDescending(e => e.StartDate)
-                        .ThenByDescending(e => e.Id)
-                        .Select(e => e.Intake != null ? e.Intake.Name : "")
-                        .FirstOrDefault()
-                })
+            var row = await ProjectStudentSummaries(_db.Students
+                    .AsNoTracking()
+                    .Where(s => s.Id == id))
                 .FirstOrDefaultAsync();
 
             if (row == null) return null;

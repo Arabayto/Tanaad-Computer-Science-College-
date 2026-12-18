@@ -39,6 +39,18 @@ namespace TanaadCollege.Api.Controllers
         private async Task<Dictionary<int, string>> BranchNamesAsync() =>
             await _branchScope.BranchNamesAsync();
 
+        // Server-side paged payment ledger. COUNT + LIMIT/OFFSET
+        // (Skip/Take) for the page; the summary strip numbers are
+        // branch-scoped aggregate queries (Count/Sum), never loaded
+        // rows. Response envelope: { data, total, page, totalPages,
+        // limit, summary: { collectedThisMonth, totalPayments,
+        // voidedCount, filteredCollected } } with totalPages = 0 when
+        // total = 0. summary.collectedThisMonth/totalPayments/
+        // voidedCount ignore the list filters (matching the old
+        // summary strip, which scanned every payment); collectedThisMonth
+        // is non-voided payments whose PaymentDate falls in the current
+        // UTC month. filteredCollected is the non-voided sum over the
+        // current filter set (used for monthly-tab cash collected).
         [HttpGet]
         public async Task<IActionResult> GetPayments(
             [FromQuery] int? studentId,
@@ -51,32 +63,33 @@ namespace TanaadCollege.Api.Controllers
             [FromQuery] DateTime? from,
             [FromQuery] DateTime? to,
             [FromQuery] bool includeVoided = true,
-            [FromQuery] string? month = null)
+            [FromQuery] string? month = null,
+            [FromQuery] int page = 1,
+            [FromQuery] int limit = 25)
         {
             if (!string.IsNullOrWhiteSpace(month) && !MonthlyLedgerService.IsValidFeeMonth(month))
                 return BadRequest(new { message = "Month must be in yyyy-MM format." });
 
-            var scope = await _branchScope.GetAsync(User);
-            var query = _db.Payments
-                .Include(p => p.Student)
-                .Include(p => p.Enrollment)
-                    .ThenInclude(e => e!.Course)
-                .Include(p => p.Enrollment)
-                    .ThenInclude(e => e!.Intake)
-                .Include(p => p.Enrollment)
-                    .ThenInclude(e => e!.PrimarySection)
-                        .ThenInclude(cs => cs!.Module)
-                .AsQueryable();
+            page = Math.Max(1, page);
+            limit = Math.Clamp(limit, 1, 100);
 
-            if (!scope.IsManager)
+            var scope = await _branchScope.GetAsync(User);
+
+            // Branch scope exactly as before: payment branch, falling
+            // back to the student's branch, plus legacy null rows for
+            // the branch that owns them.
+            IQueryable<Payment> ApplyScope(IQueryable<Payment> q)
             {
+                if (scope.IsManager) return q;
                 var ownBranchId = scope.BranchId;
                 var includeLegacy = scope.IncludesLegacyNullBranch;
-                query = query.Where(p =>
+                return q.Where(p =>
                     (p.BranchId ?? (p.Student != null ? p.Student.BranchId : null)) == ownBranchId
                     || (includeLegacy && p.BranchId == null
                         && (p.Student == null || p.Student.BranchId == null)));
             }
+
+            var query = ApplyScope(_db.Payments.AsNoTracking());
 
             if (!string.IsNullOrWhiteSpace(month))
             {
@@ -132,13 +145,56 @@ namespace TanaadCollege.Api.Controllers
                     : query.Where(p => p.PaymentDate <= toUtc);
             }
 
+            var total = await query.CountAsync();
+            var filteredCollected = await query
+                .Where(p => !p.IsVoided)
+                .SumAsync(p => (decimal?)p.Amount) ?? 0m;
+
+            // Unfiltered, branch-scoped summary aggregates.
+            var scoped = ApplyScope(_db.Payments.AsNoTracking());
+            var nowUtc = DateTime.UtcNow;
+            var thisMonthStartUtc = new DateTime(nowUtc.Year, nowUtc.Month, 1,
+                0, 0, 0, DateTimeKind.Utc);
+            var nextMonthStartUtc = thisMonthStartUtc.AddMonths(1);
+            var collectedThisMonth = await scoped
+                .Where(p => !p.IsVoided
+                            && p.PaymentDate >= thisMonthStartUtc
+                            && p.PaymentDate < nextMonthStartUtc)
+                .SumAsync(p => (decimal?)p.Amount) ?? 0m;
+            var totalPayments = await scoped.CountAsync();
+            var voidedCount = await scoped.CountAsync(p => p.IsVoided);
+
             var list = await query
+                .Include(p => p.Student)
+                .Include(p => p.Enrollment)
+                    .ThenInclude(e => e!.Course)
+                .Include(p => p.Enrollment)
+                    .ThenInclude(e => e!.Intake)
+                .Include(p => p.Enrollment)
+                    .ThenInclude(e => e!.PrimarySection)
+                        .ThenInclude(cs => cs!.Module)
                 .OrderByDescending(p => p.PaymentDate)
                 .ThenByDescending(p => p.Id)
+                .Skip((page - 1) * limit)
+                .Take(limit)
                 .ToListAsync();
 
             var branchNames = await BranchNamesAsync();
-            return Ok(list.Select(p => PaymentDto(p, branchNames)).ToList());
+            return Ok(new
+            {
+                data = list.Select(p => PaymentDto(p, branchNames)).ToList(),
+                total,
+                page,
+                totalPages = total == 0 ? 0 : (int)Math.Ceiling(total / (double)limit),
+                limit,
+                summary = new
+                {
+                    collectedThisMonth,
+                    totalPayments,
+                    voidedCount,
+                    filteredCollected
+                }
+            });
         }
 
         // Monthly fee ledgers: one row per enrollment with the exact
