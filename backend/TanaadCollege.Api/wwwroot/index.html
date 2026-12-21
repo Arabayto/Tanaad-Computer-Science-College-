@@ -162,6 +162,13 @@
     .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
     .avatar{width:36px;height:36px;border-radius:999px;background:var(--brand-50);color:var(--brand-700);
       display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0}
+    .row-actions{display:inline-flex;align-items:center;gap:2px;justify-content:flex-end}
+    .row-action-btn{position:relative;width:38px;height:38px;min-width:38px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;color:var(--text-2);background:none;border:0;cursor:pointer;font-size:15px}
+    .row-action-btn:hover{background:var(--bg);color:var(--text)}
+    .row-action-danger:hover{color:var(--danger)}
+    .row-action-btn::after{content:attr(data-tooltip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;font-size:12px;font-weight:600;padding:4px 8px;border-radius:6px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s;z-index:60}
+    .row-action-btn:hover::after,.row-action-btn:focus-visible::after{opacity:1}
+    @media(max-width:767px){.row-action-btn{width:42px;height:42px;min-width:42px}.row-menu-list button{min-height:46px}}
     .row-menu{position:relative;display:inline-block}
     .row-menu-list{position:absolute;right:0;top:calc(100% + 4px);z-index:40;background:#fff;border:1px solid var(--border);
       border-radius:8px;min-width:180px;padding:4px;box-shadow:0 8px 24px rgba(15,23,42,.12)!important}
@@ -1115,6 +1122,6 @@
   <div id="print-area" aria-hidden="true"></div>
 
   <!-- Application Logic -->
-  <script src="/js/app.js?v=a3306acc"></script>
+  <script src="/js/app.js?v=20261221-actions"></script>
 </body>
 </html>
