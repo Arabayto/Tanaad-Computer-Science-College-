@@ -804,13 +804,18 @@
     body{background:var(--bg);font-family:Inter,ui-sans-system,system-ui,-apple-system,"Segoe UI",sans-serif}
     #app-shell{background:var(--bg)}
     #sidebar{width:252px;background:#fff;border-right:1px solid var(--border)}
-    #sidebar>div:first-child{padding:20px 18px 14px;border-bottom:0}
-    .sidebar-brand-full img{width:44px!important;height:44px!important;border:0!important;border-radius:14px!important}
+    #sidebar>div:first-child{padding:11px 18px 8px;border-bottom:0;flex:none}
+    .sidebar-brand-full img{width:36px!important;height:36px!important;border:0!important;border-radius:14px!important}
     .sidebar-brand-full .text-sm{font-size:19px!important;letter-spacing:.02em;color:#2a165e!important}
     .sidebar-brand-full p{color:#8a86a3!important;letter-spacing:.12em}
-    #sidebar nav{padding:6px 14px 14px}
-    .sidebar-heading{padding:18px 12px 6px;color:#a39ec0}
-    .nav-link{border-radius:12px;padding:11px 13px;color:#5d5878;font-weight:550;gap:13px}
+    #sidebar nav{padding:2px 14px 2px;overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#d8d2f0 transparent}
+    #sidebar>div:last-child{padding:6px 12px}
+    .sidebar-profile-full{padding:7px 10px!important}
+    #sidebar nav>*+*{margin-top:2px!important}#sidebar .sidebar-divider{display:none}
+    #sidebar nav::-webkit-scrollbar{width:5px}#sidebar nav::-webkit-scrollbar-thumb{background:#d8d2f0;border-radius:99px}
+    .sidebar-heading{padding:5px 12px 1px;font-size:11px;color:#a39ec0}
+    .nav-link{border-radius:11px;padding:4px 12px;color:#5d5878;font-weight:550;gap:12px;font-size:14px;line-height:20px}
+    .nav-link svg{width:19px;height:19px}
     .nav-link svg,.nav-link i{color:#8a86a3}
     .nav-link:hover{background:#f6f3ff;color:#2a165e}
     .nav-link.nav-active{background:linear-gradient(90deg,#ede9fe,#f5f3ff);color:#5b21b6;font-weight:700}
@@ -843,12 +848,12 @@
     .ds-table-scroll{overflow-x:hidden}
     .ds-table{width:100%;min-width:0;table-layout:auto;font-size:14px}
     .ds-table thead th{background:#faf9fe;color:#8a86a3;font-size:11px;letter-spacing:.07em;
-      padding:14px 14px;white-space:normal}
-    .ds-table tbody td{padding:14px;border-top:1px solid #f0eef8;vertical-align:middle;
-      overflow-wrap:anywhere;min-width:0}
+      padding:13px 12px;white-space:normal;overflow-wrap:break-word}
+    .ds-table tbody td{padding:13px 12px;border-top:1px solid #f0eef8;vertical-align:middle;
+      overflow-wrap:break-word;word-break:normal;min-width:0}
     .ds-table tbody tr{height:auto}
     .ds-table tbody tr:hover{background:#faf8ff}
-    .ds-table .nowrap{white-space:normal}
+    .ds-table .nowrap{white-space:nowrap}
     .ds-table td.num,.ds-table th.num{white-space:nowrap}
     .row-action-btn{width:36px;height:36px;min-width:36px;border-radius:10px;color:#8a86a3}
     .row-action-btn:hover{background:#ede9fe;color:#6d28d9}
@@ -893,12 +898,18 @@
 
     .bg-emerald-50{background:#ede9fe!important}.text-emerald-700,.text-emerald-600{color:#6d28d9!important}
     .border-emerald-400{border-color:#ddd6f3!important}
-    @media(min-width:1024px){.ds-table td:nth-child(2){min-width:175px}}
+    .ds-table.tbl-fixed{table-layout:fixed}
+    .ds-table.tbl-fixed td,.ds-table.tbl-fixed th{overflow:hidden}
+    .ds-table.tbl-fixed td .block{overflow-wrap:break-word;white-space:normal}
+    .ds-table .progress{min-width:70px}
     @media(max-width:1100px){#main-view{padding:20px}.ds-table tbody td,.ds-table thead th{padding:11px 10px}}
     @media(max-width:639px){
       #main-view{padding:14px!important}
       .card{border-radius:16px;padding:16px}
       .ds-table-wrap{border-radius:16px}
+      .ds-table.tbl-fixed{table-layout:auto}
+      .ds-table.tbl-fixed col{display:none}
+      .ds-table.tbl-fixed td,.ds-table.tbl-fixed th{overflow:visible}
       .ds-table tbody tr{padding:10px 4px}
       .ds-table tbody td{padding:5px 14px}
       .swal-card{border-radius:22px;padding:26px 22px 22px}
@@ -1234,6 +1245,6 @@
   <div id="print-area" aria-hidden="true"></div>
 
   <!-- Application Logic -->
-  <script src="/js/app.js?v=20261226-coursify-schoooli"></script>
+  <script src="/js/app.js?v=20261227-squeeze-fix"></script>
 </body>
 </html>

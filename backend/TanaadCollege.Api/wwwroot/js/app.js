@@ -2173,7 +2173,8 @@ function tableWrap(headers, rowsHtml, options = {}) {
   // pager and no page-only header sorting; mobile card labels are
   // still applied by enhanceTables. The server pager renders below.
   if (options.serverPaged) {
-    return `<div class="ds-table-wrap"><div class="ds-table-scroll"><table class="ds-table" data-server-paged="1">
+    const cols = options.colWidths ? `<colgroup>${options.colWidths.map(w => `<col style="width:${w}%">`).join('')}</colgroup>` : '';
+    return `<div class="ds-table-wrap"><div class="ds-table-scroll"><table class="ds-table ${options.className || ''}" data-server-paged="1">${cols}
       <thead><tr>${headers.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead>
       <tbody>${rowsHtml}</tbody></table></div></div>`;
   }
@@ -2480,7 +2481,7 @@ function renderStudents() {
           { label: 'Transfer branch', icon: 'fa-arrow-right-arrow-left', onclick: `openTransferBranch(${s.id})` },
           isManager() ? { label: 'Delete', icon: 'fa-trash', danger: true, onclick: `deleteStudent(${s.id})` } : null
         ])}</td></tr>`;
-      }).join(''), { serverPaged: true })
+      }).join(''), { serverPaged: true, className: 'tbl-fixed', colWidths: [3.5,19.5,10,17,8.5,13.5,9,6.5,7.5,5] })
     : emptyState('fa-graduation-cap', 'No students found', 'Register the first student or clear the filters.',
         `<div class="mt-4">${primaryBtn('Register student', 'openStudentForm()', 'fa-user-plus')}</div>`)}
     ${serverPager(state.studentPage, 'student', 'goStudentPage')}`;
@@ -5072,7 +5073,7 @@ function renderPayments() {
         <td class="nowrap">${esc(p.paymentMethod)}</td>
         <td class="num font-semibold ${p.isVoided ? 'line-through' : ''}" ${p.isVoided ? '' : 'style="color:var(--success)"'}>${money(p.amount)}</td>
         <td class="num nowrap">${rowActions([{label:'Receipt',icon:'fa-eye',onclick:`showReceiptModal('${esc(p.receiptNumber)}')`},
-            isManager() && !p.isVoided ? {label:'Void payment',icon:'fa-ban',danger:true,onclick:`voidPayment(${p.id})`} : null])}</td></tr>`).join(''), { serverPaged: true })
+            isManager() && !p.isVoided ? {label:'Void payment',icon:'fa-ban',danger:true,onclick:`voidPayment(${p.id})`} : null])}</td></tr>`).join(''), { serverPaged: true, className: 'tbl-fixed', colWidths: [9,20,17,9,9,11,10,9,6] })
     : emptyState('fa-wallet', 'No payments found', 'Record a payment or clear the filters.',
         `<div class="mt-4">${primaryBtn('Record payment', 'openPaymentForm()', 'fa-dollar-sign')}</div>`)}
     ${serverPager(state.paymentPage, 'payment', 'goPaymentPage')}`;
