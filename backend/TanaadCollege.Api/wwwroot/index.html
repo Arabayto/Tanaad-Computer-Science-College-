@@ -792,6 +792,118 @@
       .att-sheet .att-student{min-width:132px;max-width:150px;padding:7px 8px}
       .att-date{min-width:52px}.att-cell{min-width:52px;height:46px}
     }
+
+    /* ===== 2026-12-26 Coursify + Schoooli system (original) =====
+       Relaxed violet school SaaS: soft lavender canvas, white rounded
+       cards, pill nav, fit-width lists. Applies to every view/form. */
+    :root{--brand:#6d28d9;--brand-hover:#5b21b6;--brand-50:#f3efff;--brand-700:#6d28d9;
+      --text:#191433;--text-2:#5d5878;--text-3:#8a86a3;--border:#e8e4f5;--bg:#f6f5fb;
+      --success:#15803d;--success-bg:#dcfce7;--warning:#b45309;--warning-bg:#fef3c7;
+      --danger:#dc2626;--danger-bg:#fee2e2;--info:#2563eb;--info-bg:#dbeafe;--neutral-bg:#efedf7}
+    html,body{overflow-x:hidden}
+    body{background:var(--bg);font-family:Inter,ui-sans-system,system-ui,-apple-system,"Segoe UI",sans-serif}
+    #app-shell{background:var(--bg)}
+    #sidebar{width:252px;background:#fff;border-right:1px solid var(--border)}
+    #sidebar>div:first-child{padding:20px 18px 14px;border-bottom:0}
+    .sidebar-brand-full img{width:44px!important;height:44px!important;border:0!important;border-radius:14px!important}
+    .sidebar-brand-full .text-sm{font-size:19px!important;letter-spacing:.02em;color:#2a165e!important}
+    .sidebar-brand-full p{color:#8a86a3!important;letter-spacing:.12em}
+    #sidebar nav{padding:6px 14px 14px}
+    .sidebar-heading{padding:18px 12px 6px;color:#a39ec0}
+    .nav-link{border-radius:12px;padding:11px 13px;color:#5d5878;font-weight:550;gap:13px}
+    .nav-link svg,.nav-link i{color:#8a86a3}
+    .nav-link:hover{background:#f6f3ff;color:#2a165e}
+    .nav-link.nav-active{background:linear-gradient(90deg,#ede9fe,#f5f3ff);color:#5b21b6;font-weight:700}
+    .nav-link.nav-active::before{display:none}
+    .nav-link.nav-active svg,.nav-link.nav-active i{color:#6d28d9}
+    .topbar{background:rgba(255,255,255,.92);border-bottom:1px solid var(--border);backdrop-filter:blur(8px)}
+    #page-title{font-size:27px;font-weight:750;letter-spacing:-.02em;color:#21154d}
+    #page-subtitle{color:var(--text-3)}
+    #main-view{padding:28px;max-width:1560px;margin:0 auto;width:100%}
+    .card{background:#fff;border:1px solid var(--border);border-radius:18px;padding:20px;
+      box-shadow:0 2px 10px rgba(76,29,149,.04)!important}
+    .btn{border-radius:11px;min-height:42px;padding:9px 16px;font-weight:650}
+    .btn-primary{background:linear-gradient(135deg,#7c3aed,#6d28d9);box-shadow:0 6px 16px rgba(109,40,217,.22)}
+    .btn-primary:hover{background:linear-gradient(135deg,#6d28d9,#5b21b6)}
+    .btn-secondary{border-color:#ddd6f3;color:#3b2a6d;background:#fff}
+    .btn-secondary:hover{background:#f6f3ff}
+    .btn-destructive{background:#dc2626}
+    .badge{padding:3px 10px;font-weight:700}
+    .avatar{background:#ede9fe;color:#6d28d9;width:40px;height:40px;font-size:13px}
+    .toolbar{gap:10px;margin-bottom:18px}
+    .tabs{background:#eceaf6;border-radius:12px;padding:4px}
+    .tab{border-radius:9px}
+    .tab[aria-selected=true]{background:#6d28d9}
+    .tab[aria-selected=true]::before{content:''}
+    .seg{background:#eceaf6;border-radius:12px;padding:4px}
+    .section-chip[aria-pressed=true]{background:#6d28d9;border-color:#6d28d9}
+    /* Lists: fit the screen at 100% zoom — no min-width squeeze */
+    .ds-table-wrap{border:1px solid var(--border);border-radius:18px;background:#fff;
+      box-shadow:0 2px 10px rgba(76,29,149,.04);overflow:hidden}
+    .ds-table-scroll{overflow-x:hidden}
+    .ds-table{width:100%;min-width:0;table-layout:auto;font-size:14px}
+    .ds-table thead th{background:#faf9fe;color:#8a86a3;font-size:11px;letter-spacing:.07em;
+      padding:14px 14px;white-space:normal}
+    .ds-table tbody td{padding:14px;border-top:1px solid #f0eef8;vertical-align:middle;
+      overflow-wrap:anywhere;min-width:0}
+    .ds-table tbody tr{height:auto}
+    .ds-table tbody tr:hover{background:#faf8ff}
+    .ds-table .nowrap{white-space:normal}
+    .ds-table td.num,.ds-table th.num{white-space:nowrap}
+    .row-action-btn{width:36px;height:36px;min-width:36px;border-radius:10px;color:#8a86a3}
+    .row-action-btn:hover{background:#ede9fe;color:#6d28d9}
+    .row-action-danger:hover{background:#fee2e2;color:#dc2626}
+    .row-menu-list{border-radius:14px;border-color:var(--border);padding:6px;
+      box-shadow:0 16px 40px rgba(42,22,94,.16)!important}
+    .row-menu-list button{border-radius:9px;padding:10px 12px}
+    .row-menu-list button:hover{background:#f6f3ff}
+    /* Forms + modals */
+    #modal-container{border-radius:22px!important;border:1px solid var(--border);
+      box-shadow:0 28px 70px rgba(42,22,94,.22)!important;overflow:hidden}
+    .fk-modal-head{padding:20px 24px 6px;border-bottom:0}
+    .fk-modal-title{font-size:21px;font-weight:750;color:#21154d;letter-spacing:-.01em}
+    .fk-modal-body{padding:18px 24px 24px}
+    .fk-control{height:46px;min-height:46px;border-radius:12px;border-color:#ddd6f3;background:#fff}
+    .fk-control:focus{border-color:#7c3aed;box-shadow:0 0 0 3px #ede9fe;outline:none}
+    .fk-label{font-weight:650;color:#3b2a6d}
+    .fk-info-row{background:#f6f3ff;border:1px solid #e9e2fb;border-radius:14px;padding:13px 15px}
+    .combo-option.combo-active{background:#f3efff}
+    /* Delete / confirm dialog — custom, not SweetAlert-basic */
+    .swal-backdrop{background:rgba(33,21,77,.48);backdrop-filter:blur(4px)}
+    .swal-card{border-radius:24px;max-width:430px;padding:32px 28px 26px;text-align:left;
+      box-shadow:0 32px 80px rgba(33,21,77,.35)!important}
+    .swal-icon{width:56px;height:56px;margin:0 0 18px;border-radius:18px;font-size:22px}
+    .swal-title{font-size:21px;font-weight:750;color:#21154d}
+    .swal-message{color:#5d5878;font-size:14.5px;line-height:22px}
+    .swal-actions .btn{min-height:50px;border-radius:13px}
+    /* Login */
+    #login-overlay,#auth-boot{background:linear-gradient(150deg,#ede9fe 0%,#f6f5fb 55%,#e0e7ff 100%)}
+    .login-card{border-radius:26px;border:1px solid #e9e2fb;box-shadow:0 28px 70px rgba(76,29,149,.16)!important}
+    .login-logo{border-radius:24px}
+    .login-title{color:#21154d;font-weight:800}
+    #login-overlay .fk-control{border-radius:14px}
+    #login-overlay .login-submit{background:linear-gradient(135deg,#7c3aed,#6d28d9);border-radius:14px}
+    /* Attendance / exams keep grids but in-system */
+    .att-wrap{border-color:var(--border);border-radius:18px}
+    .att-sheet thead th{background:#faf9fe}
+    .att-cell:hover{outline-color:#7c3aed}
+    .progress>div{background:#6d28d9}
+    .bottom-nav{background:#fff;border-top:1px solid var(--border)}
+    .bn-active{color:#6d28d9!important}
+
+    .bg-emerald-50{background:#ede9fe!important}.text-emerald-700,.text-emerald-600{color:#6d28d9!important}
+    .border-emerald-400{border-color:#ddd6f3!important}
+    @media(min-width:1024px){.ds-table td:nth-child(2){min-width:175px}}
+    @media(max-width:1100px){#main-view{padding:20px}.ds-table tbody td,.ds-table thead th{padding:11px 10px}}
+    @media(max-width:639px){
+      #main-view{padding:14px!important}
+      .card{border-radius:16px;padding:16px}
+      .ds-table-wrap{border-radius:16px}
+      .ds-table tbody tr{padding:10px 4px}
+      .ds-table tbody td{padding:5px 14px}
+      .swal-card{border-radius:22px;padding:26px 22px 22px}
+      .fk-modal-body{padding:14px 16px 20px}
+    }
   </style>
 </head>
 <body class="h-full font-sans antialiased flex flex-col auth-pending">
@@ -1122,6 +1234,6 @@
   <div id="print-area" aria-hidden="true"></div>
 
   <!-- Application Logic -->
-  <script src="/js/app.js?v=20261221-actions"></script>
+  <script src="/js/app.js?v=20261226-coursify-schoooli"></script>
 </body>
 </html>

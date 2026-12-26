@@ -2799,11 +2799,45 @@ const BULK_HEADER_ALIASES = {
   phone: 'phone', phonenumber: 'phone', mobile: 'phone',
   mobilenumber: 'phone', contact: 'phone', telephone: 'phone',
   gender: 'gender', sex: 'gender',
+  course: 'course', coursename: 'course', program: 'course',
+  classtime: 'classTime', time: 'classTime', classtimeslot: 'classTime',
   firstpayment: 'firstPayment', payment: 'firstPayment',
   amount: 'firstPayment', paid: 'firstPayment', amountpaid: 'firstPayment',
   paymentmethod: 'paymentMethod', method: 'paymentMethod',
   discount: 'discount'
 };
+const bulkNorm = v => String(v||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+function resolveBulkCourse(raw){
+  const parts=String(raw||'').split(/\s[-–—/]\s/).map(x=>x.trim()).filter(Boolean);
+  const coursePart=parts[0]||'', modulePart=parts.slice(1).join(' - ');
+  const aliases={diplomaict:'diploma',diplomainict:'diploma',ict:'diploma',basic:'basic',basiccomputer:'basic',basiccomputerapplication:'basic'};
+  const key=aliases[bulkNorm(coursePart)]||bulkNorm(coursePart);
+  const course=(state.courses||[]).filter(c=>c.isActive!==false).find(c=>
+    bulkNorm(c.name)===bulkNorm(coursePart)||bulkNorm(c.code)===bulkNorm(coursePart)||
+    (key==='diploma'&&/diploma/i.test(c.name))||(key==='basic'&&/^basic/i.test(c.name)));
+  if(!course) return {error:`Course "${raw}" not found. Use the exact course name.`};
+  const modules=(course.modules||[]).filter(m=>m.isActive!==false);
+  let module=null;
+  if(modules.length){
+    if(modulePart) module=modules.find(m=>bulkNorm(m.name)===bulkNorm(modulePart)||bulkNorm(m.name).includes(bulkNorm(modulePart)));
+    if(!module) return {course,error:`Course "${course.name}" needs its component, e.g. "${course.name} - ${modules[0].name}".`};
+  }
+  return {course,module};
+}
+function resolveBulkTime(raw){
+  const norm=v=>String(v||'').toLowerCase().replace(/\s+/g,'').replace(/^0/,'');
+  return sortedSlots().find(t=>[slotLabel(t),t.name,fmtTime(t.startTime),t.startTime].some(v=>norm(v)===norm(raw)))||null;
+}
+function bulkDefaultIntake(){
+  const list=[...(state.intakes||[])];
+  return list.filter(i=>i.registrationOpen).sort((a,b)=>String(b.startDate).localeCompare(String(a.startDate)))[0]
+    ||list.sort((a,b)=>String(b.startDate).localeCompare(String(a.startDate)))[0]||null;
+}
+function bulkDefaultBranch(){
+  const u=currentUser();
+  if(u.branchId) return (state.branches||[]).find(b=>b.id===num(u.branchId))||{id:u.branchId};
+  return (state.branches||[]).find(b=>/campus one/i.test(b.name))||(state.branches||[])[0]||null;
+}
 // Parses + validates file rows. existingPhones = normalized phones
 // already enrolled in the chosen course + batch (may be empty before a
 // course/batch is chosen). Row numbers are spreadsheet rows (header=1).
@@ -2817,9 +2851,9 @@ function parseBulkCsv(text, existingPhones = new Set()) {
     const fieldName = BULK_HEADER_ALIASES[key];
     if (fieldName && columns[fieldName] === undefined) columns[fieldName] = index;
   });
-  if (columns.fullName === undefined || columns.phone === undefined) {
+  if (columns.fullName === undefined || columns.phone === undefined || columns.course === undefined || columns.classTime === undefined) {
     return {
-      error: 'The file needs FullName and Phone columns. Download the template to see the format.',
+      error: 'The file needs FullName, Phone, Course and ClassTime columns. Download the template to see the format.',
       rows: []
     };
   }
@@ -2836,6 +2870,8 @@ function parseBulkCsv(text, existingPhones = new Set()) {
       phone: cell(row, 'phone'),
       gender: canonicalBulkGender(cell(row, 'gender')),
       genderRaw: cell(row, 'gender'),
+      courseRaw: cell(row, 'course'), classTimeRaw: cell(row, 'classTime'),
+      courseId: null, moduleId: null, timeSlotId: null, courseLabel: '',
       firstPayment: null, paymentMethod: 'Cash', discount: null,
       status: 'valid', reason: ''
     };
@@ -2856,16 +2892,26 @@ function parseBulkCsv(text, existingPhones = new Set()) {
     else if (!entry.paymentMethod)
       fail(`Payment method "${cell(row, 'paymentMethod')}" is not known. Use Cash, Zaad, E-Dahab, Bank Transfer, Card or Other.`);
     else {
-      const normalized = normalizeBulkPhone(entry.phone);
-      if (seenPhones.has(normalized)) {
-        entry.status = 'duplicate';
-        entry.reason = `Duplicate phone in file (first on row ${seenPhones.get(normalized)}).`;
-      } else if (existingPhones.has(normalized)) {
-        entry.status = 'duplicate';
-        entry.reason = 'Phone already enrolled in this course and batch.';
-        seenPhones.set(normalized, entry.rowIndex);
-      } else {
-        seenPhones.set(normalized, entry.rowIndex);
+      const resolved = resolveBulkCourse(entry.courseRaw);
+      const slot = resolveBulkTime(entry.classTimeRaw);
+      if (!entry.courseRaw) fail('Course is missing.');
+      else if (resolved.error) fail(resolved.error);
+      else if (!entry.classTimeRaw) fail('ClassTime is missing.');
+      else if (!slot) fail(`ClassTime "${entry.classTimeRaw}" not found. Use a class time like 8:00 AM.`);
+      else {
+        entry.courseId = resolved.course.id;
+        entry.moduleId = resolved.module?.id || null;
+        entry.courseLabel = resolved.course.name + (resolved.module ? ' - ' + resolved.module.name : '');
+        entry.timeSlotId = slot.id;
+        const normalized = normalizeBulkPhone(entry.phone) + ':' + entry.courseId;
+        if (seenPhones.has(normalized)) {
+          entry.status = 'duplicate';
+          entry.reason = `Duplicate phone in file (first on row ${seenPhones.get(normalized)}).`;
+        } else if (existingPhones.has(normalized)) {
+          entry.status = 'duplicate';
+          entry.reason = 'Phone already enrolled in this course and batch.';
+          seenPhones.set(normalized, entry.rowIndex);
+        } else seenPhones.set(normalized, entry.rowIndex);
       }
     }
     parsed.push(entry);
@@ -2878,9 +2924,10 @@ function bulkCsvEscape(value) {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 function bulkRowsToCsv(rows) {
-  const lines = ['Row,FullName,Phone,Gender,FirstPayment,PaymentMethod,Discount,Problem'];
+  const lines = ['Row,FullName,Phone,Gender,Course,ClassTime,FirstPayment,PaymentMethod,Discount,Problem'];
   rows.forEach(r => lines.push([
     r.rowIndex, r.fullName, r.phone, r.gender || r.genderRaw || '',
+    r.courseRaw || r.courseLabel || '', r.classTimeRaw || '',
     r.firstPayment ?? '', r.paymentMethod || '', r.discount ?? '',
     r.reason || ''
   ].map(bulkCsvEscape).join(',')));
@@ -2900,51 +2947,35 @@ function downloadBulkCsv(filename, csvText) {
 }
 function downloadBulkTemplate() {
   downloadBulkCsv('tanaad-students-template.csv',
-    'FullName,Phone,Gender,FirstPayment,PaymentMethod,Discount\r\n' +
-    'Amina Ali,0634222001,Female,10,Zaad,0\r\n' +
-    'Bilal Omar,0634222002,Male,10,Cash,0\r\n');
+    'FullName,Phone,Gender,Course,ClassTime,FirstPayment\r\n' +
+    'Amina Ali,0634222001,Female,Basic Computer Application,8:00 AM,10\r\n' +
+    'Bilal Omar,0634222002,Male,Basic Computer Application,10:00 AM,10\r\n');
 }
-function bulkExistingPhones(courseId, intakeId) {
+function bulkExistingPhones(intakeId) {
   const phones = new Set();
-  if (!courseId || !intakeId) return phones;
+  if (!intakeId) return phones;
   (state.enrollments || [])
-    .filter(e => String(e.courseId) === String(courseId) &&
-      String(e.intakeId) === String(intakeId) &&
+    .filter(e => String(e.intakeId) === String(intakeId) &&
       (e.status === 'Active' || e.status === 'Suspended'))
     .forEach(e => {
       const normalized = normalizeBulkPhone(e.studentPhone);
-      if (normalized) phones.add(normalized);
+      if (normalized) phones.add(normalized + ':' + e.courseId);
     });
   return phones;
 }
 function openBulkUpload() {
   bulkImport = null;
-  const user = currentUser();
-  const branchLocked = !!(user.branchId && !isAllBranches());
-  const sortedIntakes = [...state.intakes].sort((a, b) =>
-    (b.registrationOpen ? 1 : 0) - (a.registrationOpen ? 1 : 0));
+  const intake = bulkDefaultIntake(), branch = bulkDefaultBranch();
   openModal(modalShell('Bulk upload students', `
     <form id="bulk-upload-form" class="fk-form-grid">
-      ${formSection('Class for every student in the file')}
-      ${field('Branch *', selectInput('branchId', branchOptions(null),
-        branchLocked ? user.branchId : '',
-        `${branchLocked ? 'required disabled' : 'required'} onchange="refreshStudentSectionInfo(this.form)"`,
-        { placeholder: 'Select branch', required: true }),
-        branchLocked ? 'Your branch.' : '', { prefilled: branchLocked })}
-      ${field('Course *', comboInput('courseId',
-        courseComboOptions(state.courses.filter(c => c.isActive), true), '',
-        { placeholder: 'Select course', required: true, onchange: 'refreshBulkCourse(this.form)' }))}
-      <div id="bulk-module-wrap" class="contents">${moduleField('', '', 'refreshStudentSectionInfo(this.form)')}</div>
-      ${field('Batch *', comboInput('intakeId', batchComboOptions(sortedIntakes), '',
-        { placeholder: 'Select batch', required: true,
-          onchange: 'refreshStudentSectionInfo(this.form);refreshBulkPreview()' }))}
-      ${studentTimeField()}
-      ${formSection('Student file (CSV)')}
-      <div class="fk-span-2">${field('CSV file *',
+      <div class="fk-span-2 fk-info-row"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+        <span>No selections. The file carries everything — columns:
+        <strong>FullName, Phone, Gender, Course, ClassTime, FirstPayment</strong>.
+        Students go to ${esc(branch?.name || 'your branch')} · ${esc(intake?.name || 'current batch')}.</span></div>
+      <div class="fk-span-2">${field('Student file (CSV) *',
         fileInput('csvFile', 'accept=".csv,text/csv" required onchange="onBulkFileChosen(this)"',
           { ariaLabel: 'CSV file' }),
-        'Columns: FullName, Phone, Gender, FirstPayment, PaymentMethod, Discount. ' +
-        'In Excel or Google Sheets use Save As / Download as CSV.')}</div>
+        'In Excel or Google Sheets use Save As / Download as CSV. Course example: Basic Computer Application. ClassTime example: 8:00 AM.')}</div>
       <div class="fk-span-2 flex flex-wrap gap-2">
         ${btn('Download template', 'downloadBulkTemplate()', 'secondary', 'fa-download')}
       </div>
@@ -2953,20 +2984,11 @@ function openBulkUpload() {
       ${formButtons('Import students')}
     </form>`), 'lg');
   const form = document.getElementById('bulk-upload-form');
-  refreshStudentSectionInfo(form);
   refreshBulkPreview();
   form.addEventListener('submit', event => {
     event.preventDefault();
     runBulkImport(form);
   });
-}
-function refreshBulkCourse(form) {
-  const wrap = document.getElementById('bulk-module-wrap');
-  if (wrap) wrap.innerHTML = moduleField(
-    form.querySelector('[name="courseId"]')?.value || '', '',
-    'refreshStudentSectionInfo(this.form)');
-  refreshStudentSectionInfo(form);
-  refreshBulkPreview();
 }
 async function onBulkFileChosen(input) {
   const file = input.files?.[0];
@@ -2979,16 +3001,6 @@ async function onBulkFileChosen(input) {
   }
   refreshBulkPreview();
 }
-function bulkFormChoices(form) {
-  const value = name => form?.querySelector(`[name="${name}"]`)?.value || '';
-  return {
-    branchId: value('branchId') || (currentUser().branchId ? String(currentUser().branchId) : ''),
-    courseId: value('courseId'),
-    moduleId: value('moduleId'),
-    intakeId: value('intakeId'),
-    timeSlotId: value('timeSlotId')
-  };
-}
 function refreshBulkPreview() {
   const box = document.getElementById('bulk-preview');
   const form = document.getElementById('bulk-upload-form');
@@ -2999,13 +3011,12 @@ function refreshBulkPreview() {
   };
   if (!bulkImport) {
     box.innerHTML = `<div class="fk-info-row"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>
-      <span>Choose the class, then pick the CSV file. You will see a preview before anything is imported.</span></div>`;
+      <span>Pick the CSV file. You will see a preview before anything is imported.</span></div>`;
     setSubmit(false, 'Import students');
     return;
   }
-  const choices = bulkFormChoices(form);
   const parsed = parseBulkCsv(bulkImport.text,
-    bulkExistingPhones(choices.courseId, choices.intakeId));
+    bulkExistingPhones(bulkDefaultIntake()?.id));
   bulkImport.rows = parsed.rows;
   bulkImport.error = parsed.error;
   if (parsed.error) {
@@ -3028,12 +3039,12 @@ function refreshBulkPreview() {
     </div>
     ${problems.length ? `<div class="flex flex-wrap gap-2" style="margin-bottom:12px">
       ${btn('Download problem rows', 'downloadBulkProblems()', 'secondary', 'fa-download')}</div>` : ''}
-    ${tableWrap(['Row', 'Student', 'Phone', 'Gender', 'First payment', 'Result'],
+    ${tableWrap(['Row', 'Student', 'Course', 'Class time', 'First payment', 'Result'],
       previewRows.map(r => `<tr>
         <td class="num">${r.rowIndex}</td>
         <td class="nowrap"><span class="font-semibold">${esc(titleCase(r.fullName) || '—')}</span></td>
-        <td class="nowrap">${esc(r.phone || '—')}</td>
-        <td>${esc(r.gender || r.genderRaw || '—')}</td>
+        <td>${esc(r.courseLabel || r.courseRaw || '—')}</td>
+        <td class="nowrap">${esc(r.classTimeRaw || '—')}</td>
         <td class="num">${r.firstPayment ? money(r.firstPayment) + ' · ' + esc(r.paymentMethod) : '—'}</td>
         <td>${r.status === 'valid' ? badge('Ready', 'success')
           : r.status === 'duplicate' ? badge('Duplicate', 'amber') + ` <span class="text-xs">${esc(r.reason)}</span>`
@@ -3042,9 +3053,7 @@ function refreshBulkPreview() {
     ${parsed.rows.length > previewRows.length
       ? `<p class="text-xs mt-2" style="color:var(--text-3)">Showing first ${previewRows.length} of ${parsed.rows.length} rows. All ready rows will import.</p>` : ''}`;
   enhanceTables(box);
-  const choicesReady = choices.branchId && choices.courseId && choices.intakeId && choices.timeSlotId &&
-    (!form.querySelector('[name="moduleId"]') || choices.moduleId);
-  setSubmit(valid.length > 0 && !!choicesReady,
+  setSubmit(valid.length > 0 && !!bulkDefaultIntake() && !!bulkDefaultBranch(),
     valid.length ? `Import ${plural(valid.length, 'student')}` : 'Import students');
 }
 function downloadBulkProblems() {
@@ -3054,7 +3063,7 @@ function downloadBulkProblems() {
 async function runBulkImport(form) {
   if (bulkImporting || !bulkImport?.rows?.length) return;
   if (!fkValidateForm(form)) return;
-  const choices = bulkFormChoices(form);
+  const intake = bulkDefaultIntake(), branch = bulkDefaultBranch();
   const valid = bulkImport.rows.filter(r => r.status === 'valid');
   if (!valid.length) { showToast('No ready rows to import.', 'error'); return; }
   const clientSkipped = bulkImport.rows.filter(r => r.status === 'duplicate');
@@ -3078,15 +3087,23 @@ async function runBulkImport(form) {
   };
   showProgress();
   try {
-    for (let at = 0; at < valid.length; at += 500) {
-      const chunk = valid.slice(at, at + 500);
+    const groups = new Map();
+    valid.forEach(r => {
+      const key = [r.courseId, r.moduleId || '', r.timeSlotId].join(':');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(r);
+    });
+    for (const groupRows of groups.values()) {
+     for (let at = 0; at < groupRows.length; at += 500) {
+      const chunk = groupRows.slice(at, at + 500);
+      const first = chunk[0];
       const response = await apiJson('/api/students/bulk-import', 'POST', {
         importId,
-        branchId: num(choices.branchId),
-        courseId: num(choices.courseId),
-        moduleId: choices.moduleId ? num(choices.moduleId) : null,
-        intakeId: num(choices.intakeId),
-        timeSlotId: num(choices.timeSlotId),
+        branchId: num(branch.id),
+        courseId: num(first.courseId),
+        moduleId: first.moduleId ? num(first.moduleId) : null,
+        intakeId: num(intake.id),
+        timeSlotId: num(first.timeSlotId),
         rows: chunk.map(r => ({
           rowIndex: r.rowIndex, fullName: r.fullName, phone: r.phone,
           gender: r.gender, firstPayment: r.firstPayment,
@@ -3099,6 +3116,7 @@ async function runBulkImport(form) {
       (response.results || []).forEach(r => serverResults.push(r));
       done += chunk.length;
       showProgress();
+     }
     }
   } catch (err) {
     bulkImporting = false;
@@ -3118,7 +3136,7 @@ async function runBulkImport(form) {
       .map(r => ({ ...r, gender: '', firstPayment: null, paymentMethod: '', discount: null }))
   ].sort((a, b) => a.rowIndex - b.rowIndex);
   bulkImport.resultProblems = problems;
-  bulkImport.resultIntakeId = choices.intakeId;
+  bulkImport.resultIntakeId = intake.id;
   showToast(`Bulk upload done: ${totals.created} created, ${totals.skipped} skipped, ${totals.failed} failed.`,
     totals.failed ? 'info' : 'success');
   const container = document.getElementById('modal-container');
