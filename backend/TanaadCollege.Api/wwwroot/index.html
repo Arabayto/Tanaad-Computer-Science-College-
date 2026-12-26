@@ -803,24 +803,24 @@
     html,body{overflow-x:hidden}
     body{background:var(--bg);font-family:Inter,ui-sans-system,system-ui,-apple-system,"Segoe UI",sans-serif}
     #app-shell{background:var(--bg)}
-    #sidebar{width:252px;background:#fff;border-right:1px solid var(--border)}
+    #sidebar{width:252px;background:#fff;border-right:1px solid #e8e4f5}
     #sidebar>div:first-child{padding:11px 18px 8px;border-bottom:0;flex:none}
     .sidebar-brand-full img{width:36px!important;height:36px!important;border:0!important;border-radius:14px!important}
-    .sidebar-brand-full .text-sm{font-size:19px!important;letter-spacing:.02em;color:#120960!important}
-    .sidebar-brand-full p{color:#77739b!important;letter-spacing:.12em}
-    #sidebar nav{padding:2px 14px 2px;overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#c3c0ea transparent}
+    .sidebar-brand-full .text-sm{font-size:19px!important;letter-spacing:.02em;color:#2a165e!important}
+    .sidebar-brand-full p{color:#8a86a3!important;letter-spacing:.12em}
+    #sidebar nav{padding:2px 14px 2px;overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#d8d2f0 transparent}
     #sidebar>div:last-child{padding:6px 12px}
     .sidebar-profile-full{padding:7px 10px!important}
     #sidebar nav>*+*{margin-top:2px!important}#sidebar .sidebar-divider{display:none}
-    #sidebar nav::-webkit-scrollbar{width:5px}#sidebar nav::-webkit-scrollbar-thumb{background:#c3c0ea;border-radius:99px}
-    .sidebar-heading{padding:5px 12px 1px;font-size:11px;color:#9a97bd}
-    .nav-link{border-radius:11px;padding:4px 12px;color:#4c4a6b;font-weight:550;gap:12px;font-size:14px;line-height:20px}
+    #sidebar nav::-webkit-scrollbar{width:5px}#sidebar nav::-webkit-scrollbar-thumb{background:#d8d2f0;border-radius:99px}
+    .sidebar-heading{padding:5px 12px 1px;font-size:11px;color:#a39ec0}
+    .nav-link{border-radius:11px;padding:4px 12px;color:#5d5878;font-weight:550;gap:12px;font-size:14px;line-height:20px}
     .nav-link svg{width:19px;height:19px}
-    .nav-link svg,.nav-link i{color:#77739b}
-    .nav-link:hover{background:#f0effc;color:#120960}
-    .nav-link.nav-active{background:linear-gradient(90deg,#e9e8fb,#f0effc);color:#0d0470;font-weight:700}
+    .nav-link svg,.nav-link i{color:#8a86a3}
+    .nav-link:hover{background:#f6f3ff;color:#2a165e}
+    .nav-link.nav-active{background:linear-gradient(90deg,#ede9fe,#f5f3ff);color:#5b21b6;font-weight:700}
     .nav-link.nav-active::before{display:none}
-    .nav-link.nav-active svg,.nav-link.nav-active i{color:#13069a}
+    .nav-link.nav-active svg,.nav-link.nav-active i{color:#6d28d9}
     .topbar{background:rgba(255,255,255,.92);border-bottom:1px solid var(--border);backdrop-filter:blur(8px)}
     #page-title{font-size:27px;font-weight:750;letter-spacing:-.02em;color:#120960}
     #page-subtitle{color:var(--text-3)}
@@ -927,19 +927,8 @@
       .fk-modal-body{padding:14px 16px 20px}
     }
 
-    /* ===== TANAAD logo colours: blue #13069A, green #07D906, white ===== */
+    /* ===== TANAAD logo colours: blue #13069A, green #07D906, white (sidebar restored to pre-recolour style) ===== */
     :root{--brand:#13069a;--brand-hover:#0d0470;--brand-50:#eeedfc;--brand-700:#13069a;--accent:#07d906;--accent-dark:#047a03;--accent-bg:#e4fbe3}
-    #sidebar{background:linear-gradient(180deg,#120960 0%,#13069a 58%,#0d0470 100%);border-right:0;color:#fff}
-    .sidebar-brand-full .text-sm{color:#fff!important}.sidebar-brand-full p{color:#07d906!important}
-    .sidebar-brand-full img{border:2px solid #07d906!important;background:#fff}
-    #sidebar button{color:#cfccf5}#sidebar button:hover{background:rgba(255,255,255,.12);color:#fff}
-    .sidebar-heading{color:#a9a5e8}
-    .nav-link{color:#d8d5f7}.nav-link svg,.nav-link i{color:#a9a5e8}
-    .nav-link:hover{background:rgba(255,255,255,.1);color:#fff}.nav-link:hover svg,.nav-link:hover i{color:#07d906}
-    .nav-link.nav-active{background:#07d906;color:#120960;font-weight:800}
-    .nav-link.nav-active svg,.nav-link.nav-active i{color:#120960}
-    #sidebar>div:last-child{border-top:1px solid rgba(255,255,255,.16)}
-    .sidebar-profile-full{color:#fff}.sidebar-profile-full *{color:inherit}
     .btn-primary{background:linear-gradient(135deg,#1b0cb8,#13069a);box-shadow:0 6px 16px rgba(19,6,154,.25)}
     .btn-primary:hover{background:linear-gradient(135deg,#13069a,#0d0470)}
     .tab[aria-selected=true],.section-chip[aria-pressed=true],.exam-tab.is-active{background:#13069a;border-color:#13069a;color:#fff}
@@ -1286,6 +1275,6 @@
   <div id="print-area" aria-hidden="true"></div>
 
   <!-- Application Logic -->
-  <script src="/js/app.js?v=20261227-logo-colors"></script>
+  <script src="/js/app.js?v=20261227-sidebar-restored"></script>
 </body>
 </html>
