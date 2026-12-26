@@ -858,6 +858,17 @@
     .row-action-btn{width:36px;height:36px;min-width:36px;border-radius:10px;color:#8a86a3}
     .row-action-btn:hover{background:#ede9fe;color:#6d28d9}
     .row-action-danger:hover{background:#fee2e2;color:#dc2626}
+    /* Pro row actions: three clean line icons + one menu (reference) */
+    .row-actions{display:inline-flex;align-items:center;gap:10px;justify-content:flex-end;white-space:nowrap}
+    .row-action-btn{width:34px;height:34px;min-width:34px;padding:0;border:0;background:none;border-radius:9px;
+      display:inline-flex;align-items:center;justify-content:center;color:#3f3a5c;cursor:pointer}
+    .row-action-btn svg{width:20px;height:20px;flex:none}
+    .row-action-btn:hover{background:#ede9fe;color:#6d28d9}
+    .row-action-danger:hover{background:#fee2e2;color:#dc2626}
+    .row-action-disabled{opacity:.3;cursor:not-allowed}
+    .row-action-disabled:hover{background:none;color:#3f3a5c}
+    .ds-table td:last-child .row-actions{min-width:150px}
+    @media(max-width:767px){.row-actions{gap:8px}.row-action-btn{width:42px;height:42px;min-width:42px}.row-action-btn svg{width:21px;height:21px}}
     .row-menu-list{border-radius:14px;border-color:var(--border);padding:6px;
       box-shadow:0 16px 40px rgba(42,22,94,.16)!important}
     .row-menu-list button{border-radius:9px;padding:10px 12px}
@@ -1245,6 +1256,6 @@
   <div id="print-area" aria-hidden="true"></div>
 
   <!-- Application Logic -->
-  <script src="/js/app.js?v=20261227-squeeze-fix"></script>
+  <script src="/js/app.js?v=20261227-pro-actions"></script>
 </body>
 </html>

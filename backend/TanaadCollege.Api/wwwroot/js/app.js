@@ -2045,7 +2045,17 @@ function primaryBtn(label, onclick, icon = '') {
   return `<button type="button" onclick="${onclick}" class="btn btn-primary">${icon ? `<i class="fa-solid ${icon}"></i>` : ''}${esc(label)}</button>`;
 }
 
-function rowActions(items) {
+const ROW_ICONS = {
+  view: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3.5a2.8 2.8 0 1 1 4 4L8.5 20 3 21.5 4.5 16Z"/><path d="m14.5 6 3.5 3.5"/></svg>',
+  delete: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>'
+};
+// Pro row actions (reference): exactly three line icons + one menu, always
+// visible — eye (view), pencil (edit), trash (delete/void/revoke), then ⋯
+// for everything else. A slot the role cannot use stays visible but disabled
+// with the reason as its tooltip, so the pattern never collapses or hides.
+function rowActions(items, opts = {}) {
   const all = items.filter(Boolean);
   const slot = item => {
     const l = item.label.toLowerCase();
@@ -2054,19 +2064,28 @@ function rowActions(items) {
     if (/^(delete|revoke|void|clear)/.test(l)) return 'delete';
     return 'more';
   };
-  const icons = { view: 'fa-eye', edit: 'fa-pen', delete: 'fa-trash' };
-  const visible = [], overflow = [], used = new Set();
+  const bySlot = {}, overflow = [];
   for (const item of all) {
     const k = slot(item);
-    if (k !== 'more' && !used.has(k)) { used.add(k); visible.push({ ...item, slot: k }); }
+    if (k !== 'more' && !bySlot[k]) bySlot[k] = item;
     else overflow.push(item);
   }
-  visible.sort((a, b) => ['view','edit','delete'].indexOf(a.slot) - ['view','edit','delete'].indexOf(b.slot));
-  const btns = visible.map(item =>
-    `<button type="button" class="row-action-btn${item.danger || item.slot === 'delete' ? ' row-action-danger' : ''}"
+  const defaults = { view: 'View', edit: 'Edit', delete: 'Delete' };
+  const btns = ['view', 'edit', 'delete'].map(k => {
+    const item = bySlot[k];
+    if (!item) {
+      const reason = (opts.disabled || {})[k] || `${defaults[k]} not available`;
+      return `<button type="button" class="row-action-btn row-action-disabled" disabled
+        title="${esc(reason)}" aria-label="${esc(reason)}" data-tooltip="${esc(reason)}">${ROW_ICONS[k]}</button>`;
+    }
+    return `<button type="button" class="row-action-btn${item.danger || k === 'delete' ? ' row-action-danger' : ''}"
       title="${esc(item.label)}" aria-label="${esc(item.label)}" data-tooltip="${esc(item.label)}"
-      onclick="event.stopPropagation();${item.onclick}"><i class="fa-solid ${item.icon || icons[item.slot]}" aria-hidden="true"></i></button>`).join('');
-  return `<span class="row-actions">${btns}${overflow.length ? rowMenu(overflow) : ''}</span>`;
+      onclick="event.stopPropagation();${item.onclick}">${ROW_ICONS[k]}</button>`;
+  }).join('');
+  // Menu always present: overflow actions, or the labelled row actions when
+  // there is nothing extra (same handlers, readable on touch).
+  const menuItems = overflow.length ? overflow : all;
+  return `<span class="row-actions">${btns}${rowMenu(menuItems)}</span>`;
 }
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && document.querySelector('.row-menu-list:not(.hidden)')) {
@@ -2079,8 +2098,8 @@ function rowMenu(items) {
   const id = 'menu-' + (++menuSeq);
   const visible = items.filter(Boolean);
   if (!visible.length) return '';
-  return `<span class="row-menu"><button type="button" class="btn btn-ghost btn-sm row-action-btn" title="More actions" data-tooltip="More actions" aria-haspopup="menu"
-      aria-expanded="false" aria-label="More actions" onclick="toggleRowMenu(event, '${id}')">⋯</button>
+  return `<span class="row-menu"><button type="button" class="row-action-btn" title="More actions" data-tooltip="More actions" aria-haspopup="menu"
+      aria-expanded="false" aria-label="More actions" onclick="toggleRowMenu(event, '${id}')">${ROW_ICONS.more}</button>
     <span id="${id}" class="row-menu-list hidden" role="menu">${visible.map(item =>
       `<button type="button" role="menuitem" class="${item.danger ? 'menu-danger' : ''}"
         onclick="closeRowMenus();${item.onclick}">${item.icon ? `<i class="fa-solid ${item.icon}"></i>` : ''}${esc(item.label)}</button>`).join('')}
@@ -2349,7 +2368,7 @@ function renderDashboard() {
             <td class="px-4 py-3">${esc(s.phone || '—')}</td>
             <td class="px-4 py-3">${fmtDate(s.registrationDate)}</td>
             <td class="px-4 py-3">${statusBadge(s.status)}</td>
-            <td class="px-4 py-3 text-right">${s.id ? rowActions([{label:'View',icon:'fa-eye',onclick:`viewStudent(${num(s.id)})`}]) : ''}</td>
+            <td class="px-4 py-3 text-right">${s.id ? rowActions([{label:'View profile',icon:'fa-eye',onclick:`viewStudent(${num(s.id)})`},{label:'Edit',icon:'fa-pen',onclick:`openStudentForm(${num(s.id)})`},{label:'Transfer branch',icon:'fa-arrow-right-arrow-left',onclick:`openTransferBranch(${num(s.id)})`},isManager() ? {label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteStudent(${num(s.id)})`} : null], { disabled: { delete: 'Delete — Manager only' } }) : ''}</td>
           </tr>`).join(''))
         : '<p class="text-sm text-slate-500">No students registered yet.</p>'}
       </section>
@@ -2442,7 +2461,7 @@ function renderStudents() {
     ${!state.studentPage.loaded && !rows.length ? skeletonRows(5)
     : state.studentPage.error && !rows.length
       ? errorState(state.studentPage.error, "state.studentPage.loaded=false;renderCurrentView()")
-    : rows.length ? tableWrap(['', 'Student', 'Contact', 'Course & intake', 'Branch', 'Paid so far', 'Due now', 'Status', 'Payment', ''],
+    : rows.length ? tableWrap(['', 'Student', 'Contact', 'Course & intake', 'Branch', 'Paid so far', 'Due now', 'Status', 'Payment', 'Actions'],
       rows.map(s => {
         const e = primaryEnrollmentForStudent(s);
         const courseName = s.latestCourse || e?.courseName || '';
@@ -2480,8 +2499,8 @@ function renderStudents() {
           { label: 'Edit', icon: 'fa-pen', onclick: `openStudentForm(${s.id})` },
           { label: 'Transfer branch', icon: 'fa-arrow-right-arrow-left', onclick: `openTransferBranch(${s.id})` },
           isManager() ? { label: 'Delete', icon: 'fa-trash', danger: true, onclick: `deleteStudent(${s.id})` } : null
-        ])}</td></tr>`;
-      }).join(''), { serverPaged: true, className: 'tbl-fixed', colWidths: [3.5,19.5,10,17,8.5,13.5,9,6.5,7.5,5] })
+        ], { disabled: { delete: 'Delete — Manager only' } })}</td></tr>`;
+      }).join(''), { serverPaged: true, className: 'tbl-fixed', colWidths: [3,16,9.5,14.5,9,10,8,6.5,7,16.5] })
     : emptyState('fa-graduation-cap', 'No students found', 'Register the first student or clear the filters.',
         `<div class="mt-4">${primaryBtn('Register student', 'openStudentForm()', 'fa-user-plus')}</div>`)}
     ${serverPager(state.studentPage, 'student', 'goStudentPage')}`;
@@ -4648,8 +4667,7 @@ function renderCourses() {
       <div class="flex items-center gap-2 mt-4" style="margin-top:auto;padding-top:16px">
         <span class="text-sm" style="color:var(--text-2)">${plural(num(c.totalEnrollments), 'student')}</span>
         <span style="flex:1"></span>
-        ${isManager() ? rowActions([{label:'Edit',icon:'fa-pen',onclick:`openCourseForm(${c.id})`},
-          {label:'Delete course',icon:'fa-trash',danger:true,onclick:`deleteCourse(${c.id})`}]) : ''}
+        ${rowActions(isManager() ? [{label:'Edit',icon:'fa-pen',onclick:`openCourseForm(${c.id})`},{label:'Delete course',icon:'fa-trash',danger:true,onclick:`deleteCourse(${c.id})`}] : [], { disabled: { view: 'No course view page', edit: 'Edit — Manager only', delete: 'Delete — Manager only' } })}
       </div>
     </section>`;
   return `<div class="toolbar">
@@ -4668,9 +4686,9 @@ function renderCourses() {
           <span class="text-xs mono" style="color:var(--text-3)">${esc(cat.code)}</span>
           <span class="text-sm" style="color:var(--text-2)">${esc(cat.defaultDays || '')}${cat.hasExams ? ' · Exams' : ' · No exams'}</span>
           <span style="flex:1"></span>
-          ${isManager() ? rowActions([
+          ${rowActions(isManager() ? [
             { label: 'Edit category', icon: 'fa-pen', onclick: `openCategoryForm(${cat.id})` },
-            { label: 'Delete category', icon: 'fa-trash', danger: true, onclick: `deleteCategory(${cat.id})` }]) : ''}
+            { label: 'Delete category', icon: 'fa-trash', danger: true, onclick: `deleteCategory(${cat.id})` }] : [], { disabled: { view: 'No view page', edit: 'Edit — Manager only', delete: 'Delete — Manager only' } })}
         </div>
         ${inCat.length ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">${inCat.map(courseCard).join('')}</div>`
           : '<p class="text-sm" style="color:var(--text-2)">No courses in this category yet.</p>'}
@@ -5060,7 +5078,7 @@ function renderPayments() {
     ${!state.paymentPage.loaded && !rows.length ? skeletonRows(5)
     : state.paymentPage.error && !rows.length
       ? errorState(state.paymentPage.error, "state.paymentPage.loaded=false;renderCurrentView()")
-    : rows.length ? tableWrap(['Receipt', 'Student', 'Course / Intake', 'Fee month', 'Branch', 'Date', 'Method', 'Amount', ''],
+    : rows.length ? tableWrap(['Receipt', 'Student', 'Course / Intake', 'Fee month', 'Branch', 'Date', 'Method', 'Amount', 'Actions'],
       rows.map(p => `<tr class="${p.isVoided ? 'opacity-60' : ''}">
         <td class="mono nowrap font-semibold">${esc(p.receiptNumber)}${p.isVoided ? ' ' + statusBadge('Voided') : ''}</td>
         <td class="nowrap"><span class="font-semibold">${esc(titleCase(p.studentName))}</span>
@@ -5073,7 +5091,7 @@ function renderPayments() {
         <td class="nowrap">${esc(p.paymentMethod)}</td>
         <td class="num font-semibold ${p.isVoided ? 'line-through' : ''}" ${p.isVoided ? '' : 'style="color:var(--success)"'}>${money(p.amount)}</td>
         <td class="num nowrap">${rowActions([{label:'Receipt',icon:'fa-eye',onclick:`showReceiptModal('${esc(p.receiptNumber)}')`},
-            isManager() && !p.isVoided ? {label:'Void payment',icon:'fa-ban',danger:true,onclick:`voidPayment(${p.id})`} : null])}</td></tr>`).join(''), { serverPaged: true, className: 'tbl-fixed', colWidths: [9,20,17,9,9,11,10,9,6] })
+            isManager() && !p.isVoided ? {label:'Void payment',icon:'fa-ban',danger:true,onclick:`voidPayment(${p.id})`} : null], { disabled: { edit: 'Payments are not edited — void instead', delete: p.isVoided ? 'Already voided' : 'Void payment — Manager only' } })}</td></tr>`).join(''), { serverPaged: true, className: 'tbl-fixed', colWidths: [8.5,17,14.5,8,8.5,10,8,8,17.5] })
     : emptyState('fa-wallet', 'No payments found', 'Record a payment or clear the filters.',
         `<div class="mt-4">${primaryBtn('Record payment', 'openPaymentForm()', 'fa-dollar-sign')}</div>`)}
     ${serverPager(state.paymentPage, 'payment', 'goPaymentPage')}`;
@@ -5661,7 +5679,7 @@ function renderBranches() {
         ${b.code ? `<p class="text-xs font-bold text-emerald-700 mt-1">${esc(b.code)}</p>` : ''}
         ${b.address ? `<p class="text-sm text-slate-500 mt-2">${esc(b.address)}</p>` : ''}
         ${b.phone ? `<p class="text-xs text-slate-400 mt-1">${esc(b.phone)}</p>` : ''}
-        ${isManager() ? `<div class="flex gap-2 mt-4">${rowActions([{label:'Edit',icon:'fa-pen',onclick:`openBranchForm(${b.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteBranch(${b.id})`}])}</div>` : ''}
+        <div class="flex gap-2 mt-4">${rowActions(isManager() ? [{label:'Edit',icon:'fa-pen',onclick:`openBranchForm(${b.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteBranch(${b.id})`}] : [], { disabled: { view: 'No view page', edit: 'Edit — Manager only', delete: 'Delete — Manager only' } })}</div>
       </section>`).join('')}</div>`
     : emptyState('fa-building', 'No branches yet', isManager() ? 'Add your first branch to get started.' : 'No branches have been added yet.') +
       (isManager() ? `<div class="mt-4">${primaryBtn('Add branch', 'openBranchForm()', 'fa-plus')}</div>` : ''));
@@ -5710,7 +5728,7 @@ function renderRooms() {
         <div class="flex items-start justify-between"><h5 class="font-semibold text-slate-900">${esc(r.name)}</h5>${statusBadge(r.status)}</div>
         <p class="text-sm text-slate-500 mt-2">${num(r.capacity)} seats · ${num(r.scheduledClassesCount)} scheduled classes/week</p>
         ${r.notes ? `<p class="text-xs text-slate-400 mt-1">${esc(r.notes)}</p>` : ''}
-        ${isManager() ? `<div class="flex gap-2 mt-4">${rowActions([{label:'Edit',icon:'fa-pen',onclick:`openRoomForm(${r.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteRoom(${r.id})`}])}</div>` : ''}
+        <div class="flex gap-2 mt-4">${rowActions(isManager() ? [{label:'Edit',icon:'fa-pen',onclick:`openRoomForm(${r.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteRoom(${r.id})`}] : [], { disabled: { view: 'No view page', edit: 'Edit — Manager only', delete: 'Delete — Manager only' } })}</div>
       </section>`).join('')}</div>`
     : '<p class="text-sm text-slate-500 mb-8">No rooms yet.</p>'}
     <h4 class="font-semibold text-slate-900 mb-3">Instructors</h4>
@@ -5720,7 +5738,7 @@ function renderRooms() {
         <p class="text-sm text-slate-500 mt-2">${esc(i.specialization || '')}</p>
         <p class="text-xs text-slate-400 mt-1">${esc(i.phone || '')} ${esc(i.email || '')}</p>
         <p class="text-xs text-slate-400">${num(i.scheduledClassesCount)} scheduled classes/week</p>
-        ${isManager() ? `<div class="flex gap-2 mt-4">${rowActions([{label:'Edit',icon:'fa-pen',onclick:`openInstructorForm(${i.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteInstructor(${i.id})`}])}</div>` : ''}
+        <div class="flex gap-2 mt-4">${rowActions(isManager() ? [{label:'Edit',icon:'fa-pen',onclick:`openInstructorForm(${i.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteInstructor(${i.id})`}] : [], { disabled: { view: 'No view page', edit: 'Edit — Manager only', delete: 'Delete — Manager only' } })}</div>
       </section>`).join('')}</div>`
     : '<p class="text-sm text-slate-500 mb-8">No instructors yet.</p>'}
     <h4 class="font-semibold text-slate-900 mb-3">Time Slots</h4>
@@ -5730,7 +5748,7 @@ function renderRooms() {
         <td class="px-4 py-3">${badge(t.sessionType, 'slate')}</td>
         <td class="px-4 py-3">${statusBadge(t.isActive ? 'Active' : 'Inactive')}</td>
         <td class="px-4 py-3"><div class="flex gap-1.5 justify-end">
-          ${isManager() ? rowActions([{label:'Edit',icon:'fa-pen',onclick:`openTimeSlotForm(${t.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteTimeSlot(${t.id})`}]) : ''}
+          ${rowActions(isManager() ? [{label:'Edit',icon:'fa-pen',onclick:`openTimeSlotForm(${t.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteTimeSlot(${t.id})`}] : [], { disabled: { view: 'No view page', edit: 'Edit — Manager only', delete: 'Delete — Manager only' } })}
         </div></td></tr>`).join(''))
     : '<p class="text-sm text-slate-500">No time slots yet.</p>'}`;
 }
@@ -6047,7 +6065,7 @@ function renderSettings() {
             <td class="px-4 py-3">${num(g.gradePoint).toFixed(2)}</td>
             <td class="px-4 py-3">${esc(g.description || '')}</td>
             <td class="px-4 py-3"><div class="flex gap-1.5 justify-end">
-              ${isManager() ? rowActions([{label:'Edit',icon:'fa-pen',onclick:`openGradeScaleForm(${g.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteGradeScale(${g.id})`}]) : ''}
+              ${rowActions(isManager() ? [{label:'Edit',icon:'fa-pen',onclick:`openGradeScaleForm(${g.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteGradeScale(${g.id})`}] : [], { disabled: { view: 'No view page', edit: 'Edit — Manager only', delete: 'Delete — Manager only' } })}
             </div></td></tr>`).join(''))
         : '<p class="text-sm text-slate-500">No grade scales configured. Built-in A+–F grading is used.</p>'}
       </section>
@@ -6075,7 +6093,7 @@ function renderSettings() {
             ($65). Edit this fee structure to change the Certificate Fee if it ever changes.
             ${(f.items || []).some(item => item.isCertificate || /certificate/i.test(item.itemName || ''))
               ? '' : '<strong class="text-rose-600">No Certificate Fee item yet — add one named “Certificate Fee”.</strong>'}</p>` : ''}
-          ${isManager() ? `<div class="flex gap-2 mt-4">${rowActions([{label:'Edit',icon:'fa-pen',onclick:`openFeeStructureForm(${f.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteFeeStructure(${f.id})`}])}</div>` : ''}
+          <div class="flex gap-2 mt-4">${rowActions(isManager() ? [{label:'Edit',icon:'fa-pen',onclick:`openFeeStructureForm(${f.id})`},{label:'Delete',icon:'fa-trash',danger:true,onclick:`deleteFeeStructure(${f.id})`}] : [], { disabled: { view: 'No view page', edit: 'Edit — Manager only', delete: 'Delete — Manager only' } })}</div>
         </div>`).join('')}</div>`
       : '<p class="text-sm text-slate-500">No fee structures yet.</p>'}
     </section>
