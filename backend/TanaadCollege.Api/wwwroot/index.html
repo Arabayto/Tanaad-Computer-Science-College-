@@ -946,7 +946,7 @@
     .border-emerald-400{border-color:#07d906!important}
     .att-cell:hover{outline-color:#07d906}
 
-    /* ===== Login panel: graduates photo + card (2026-12-27) ===== */
+    /* ===== Login panel: graduate illustration art + card (2026-12-27) ===== */
     #login-overlay{background:
       radial-gradient(520px 360px at 8% 0%,rgba(7,217,6,.20),rgba(7,217,6,0) 62%),
       radial-gradient(640px 460px at 100% 100%,rgba(19,6,154,.20),rgba(19,6,154,0) 62%),
@@ -956,14 +956,8 @@
       display:grid;grid-template-columns:minmax(0,1.35fr) minmax(340px,.75fr);gap:28px;padding:28px;box-sizing:border-box;position:relative;overflow:hidden}
     .login-panel::before{content:"";position:absolute;right:22px;top:18px;width:104px;height:52px;opacity:.16;
       background-image:radial-gradient(#13069a 3px,transparent 3.5px);background-size:18px 18px}
-    .login-visual{position:relative;border-radius:30px;overflow:hidden;min-height:584px;background:#e9e8fb}
-    .login-visual img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 28%}
-    .login-visual-shade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 52%,rgba(18,9,96,.72) 100%)}
-    .login-visual-caption{position:absolute;left:26px;right:26px;bottom:24px;color:#fff;display:grid;gap:3px}
-    .login-visual-caption span{justify-self:start;background:#07d906;color:#063b05;font-weight:800;font-size:12px;
-      letter-spacing:.06em;text-transform:uppercase;padding:6px 10px;border-radius:999px}
-    .login-visual-caption strong{font-size:34px;line-height:38px;letter-spacing:-.02em}
-    .login-visual-caption small{font-size:14px;color:rgba(255,255,255,.86)}
+    .login-visual{position:relative;border-radius:30px;overflow:hidden;min-height:584px;background:#fff}
+    .login-visual img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:38% center}
     .login-card{margin:0;max-width:none;align-self:center;border:0;border-radius:30px;padding:38px 34px 30px;color:#fff;
       background:linear-gradient(160deg,#1b0cb8 0%,#13069a 58%,#0d0470 100%);box-shadow:0 26px 54px rgba(19,6,154,.34)!important;position:relative;z-index:1}
     .login-logo{width:82px;height:82px;border-radius:50%;border:3px solid #07d906;box-shadow:0 0 0 6px rgba(7,217,6,.16)}
@@ -982,8 +976,8 @@
     @media(max-width:860px){
       #login-overlay{padding:16px}
       .login-panel{grid-template-columns:1fr;min-height:0;gap:16px;padding:16px;border-radius:30px}
-      .login-visual{min-height:205px;height:205px;border-radius:24px}
-      .login-visual-caption{left:18px;bottom:16px}.login-visual-caption strong{font-size:25px;line-height:29px}
+      .login-visual{min-height:240px;height:240px;border-radius:24px}
+      .login-visual img{object-position:center 30%}
       .login-card{padding:28px 22px 24px;border-radius:24px}
       .login-logo{width:70px;height:70px}.login-title{font-size:24px}
     }
@@ -1317,6 +1311,6 @@
   <div id="print-area" aria-hidden="true"></div>
 
   <!-- Application Logic -->
-  <script src="/js/app.js?v=20261227-login-graduates"></script>
+  <script src="/js/app.js?v=20261227-login-art"></script>
 </body>
 </html>
