@@ -945,42 +945,6 @@
     .bg-emerald-50{background:#e4fbe3!important}.text-emerald-700,.text-emerald-600{color:#047a03!important}
     .border-emerald-400{border-color:#07d906!important}
     .att-cell:hover{outline-color:#07d906}
-
-    /* ===== Login panel: graduate illustration art + card (2026-12-27) ===== */
-    #login-overlay{background:
-      radial-gradient(520px 360px at 8% 0%,rgba(7,217,6,.20),rgba(7,217,6,0) 62%),
-      radial-gradient(640px 460px at 100% 100%,rgba(19,6,154,.20),rgba(19,6,154,0) 62%),
-      linear-gradient(145deg,#f3f1ff 0%,#ffffff 48%,#eaffea 100%);padding:34px}
-    .login-panel{margin:auto;width:100%;max-width:1180px;min-height:640px;background:#fff;border-radius:38px;
-      box-shadow:0 36px 90px rgba(19,6,154,.20),0 6px 22px rgba(19,6,154,.08);
-      display:grid;grid-template-columns:minmax(0,1.35fr) minmax(340px,.75fr);gap:28px;padding:28px;box-sizing:border-box;position:relative;overflow:hidden}
-    .login-panel::before{content:"";position:absolute;right:22px;top:18px;width:104px;height:52px;opacity:.16;
-      background-image:radial-gradient(#13069a 3px,transparent 3.5px);background-size:18px 18px}
-    .login-visual{position:relative;border-radius:30px;overflow:hidden;min-height:584px;background:#fff}
-    .login-visual img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:38% center}
-    .login-card{margin:0;max-width:none;align-self:center;border:0;border-radius:30px;padding:38px 34px 30px;color:#fff;
-      background:linear-gradient(160deg,#1b0cb8 0%,#13069a 58%,#0d0470 100%);box-shadow:0 26px 54px rgba(19,6,154,.34)!important;position:relative;z-index:1}
-    .login-logo{width:82px;height:82px;border-radius:50%;border:3px solid #07d906;box-shadow:0 0 0 6px rgba(7,217,6,.16)}
-    .login-title{color:#fff;font-size:28px}.login-subtitle{color:rgba(255,255,255,.78)}
-    #login-overlay .fk-label{color:#fff}
-    #login-overlay .fk-control{text-align:left!important;background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.28);color:#fff;border-radius:999px}
-    #login-overlay .fk-control::placeholder{color:rgba(255,255,255,.66)}
-    #login-overlay .fk-control:focus{background:rgba(255,255,255,.20);border-color:#07d906;box-shadow:0 0 0 3px rgba(7,217,6,.28)}
-    .login-input-icon,.login-eye-btn{color:rgba(255,255,255,.78)}
-    .login-eye-btn:hover{background:rgba(255,255,255,.14);color:#fff}
-    #login-overlay .login-submit{background:linear-gradient(135deg,#07d906,#04a804);color:#fff;border-radius:999px;
-      box-shadow:0 14px 28px rgba(7,217,6,.30)}
-    #login-overlay .login-submit:hover{filter:brightness(1.05)}
-    .login-footer{color:rgba(255,255,255,.76)}
-    .login-error{background:rgba(255,241,242,.96)}
-    @media(max-width:860px){
-      #login-overlay{padding:16px}
-      .login-panel{grid-template-columns:1fr;min-height:0;gap:16px;padding:16px;border-radius:30px}
-      .login-visual{min-height:240px;height:240px;border-radius:24px}
-      .login-visual img{object-position:center 30%}
-      .login-card{padding:28px 22px 24px;border-radius:24px}
-      .login-logo{width:70px;height:70px}.login-title{font-size:24px}
-    }
   </style>
 </head>
 <body class="h-full font-sans antialiased flex flex-col auth-pending">
@@ -1311,6 +1275,6 @@
   <div id="print-area" aria-hidden="true"></div>
 
   <!-- Application Logic -->
-  <script src="/js/app.js?v=20261227-login-art"></script>
+  <script src="/js/app.js?v=20261227-login-restored"></script>
 </body>
 </html>

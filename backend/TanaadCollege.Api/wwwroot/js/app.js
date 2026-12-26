@@ -191,10 +191,6 @@ function showLoginPage(errorMsg = '') {
   overlay.id = 'login-overlay';
   overlay.className = 'login-overlay';
   overlay.innerHTML = `
-    <div class="login-panel">
-      <div class="login-visual" aria-hidden="true">
-        <img src="/images/login-art.webp" alt="">
-      </div>
     <div class="login-card">
       <div class="login-head">
         <img src="/images/tanaad-logo.jpg" alt="Tanaad College" class="login-logo">
@@ -209,7 +205,6 @@ function showLoginPage(errorMsg = '') {
         <button id="login-submit" type="submit" class="btn btn-primary login-submit">Sign In</button>
       </form>
       <p class="login-footer"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Authorised users only</p>
-    </div>
     </div>`;
   document.body.appendChild(overlay);
   const errorEl = overlay.querySelector('#login-error-msg');
