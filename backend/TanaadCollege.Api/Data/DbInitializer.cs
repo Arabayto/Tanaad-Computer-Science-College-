@@ -46,6 +46,13 @@ namespace TanaadCollege.Api.Data
             // Only the two password hashes + token versions change;
             // college data is never touched.
             PasswordRotation.ApplyIfRequested(context);
+
+            // One-time real-use wipe, gated by the TANAAD_REAL_USE_WIPE
+            // env token (see Services/RealUseWipe.cs). No token = no
+            // wipe. Erases only students/payments/attendance and their
+            // linked records; courses, times, exams, intakes, sections
+            // and users are kept.
+            RealUseWipe.ApplyIfRequested(context);
             EnsureTimeSlots(context);
             EnsureRooms(context);
             EnsureInstructors(context);
