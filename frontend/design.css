@@ -7,18 +7,22 @@
 }
 
 :root {
-  --brand: #116789;
-  --brand-700: #105875;
-  --brand-hover: #0c526e;
-  --brand-50: #e4f5fb;
+  --brand: #15723c;
+  --brand-700: #14552f;
+  --brand-hover: #115c30;
+  --brand-50: #edf8ef;
   --text: #162738;
   --text-2: #44596a;
   --text-3: #637789;
   --border: #dfe8ed;
   --bg: #f5f8fa;
-  --accent: #14a59b;
-  --accent-bg: #def7ef;
-  --accent-dark: #086454;
+  --accent: #298849;
+  --accent-bg: #e4f6e7;
+  --accent-dark: #14552f;
+  --brand-selected: #dff3e4;
+  --brand-border: #cde6d3;
+  --info: #302982;
+  --info-bg: #eeedfa;
   --danger: #c13046;
   --radius: 14px;
 }
@@ -37,7 +41,7 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 summary:focus-visible {
-  outline: 3px solid #318bad;
+  outline: 3px solid var(--brand);
   outline-offset: 2px;
 }
 #main-view {
@@ -59,11 +63,11 @@ summary:focus-visible {
   border-radius: 8px;
 }
 #sidebar .nav-link:hover {
-  background: #f1f7fa;
+  background: var(--brand-50);
 }
 #sidebar .nav-active {
-  color: #0c4964;
-  background: #c8edfb;
+  color: var(--brand-700);
+  background: var(--brand-selected);
   font-weight: 700;
 }
 #sidebar .nav-active::before {
@@ -153,7 +157,7 @@ summary:focus-visible {
 }
 .fk-control:focus {
   border-color: var(--brand);
-  box-shadow: 0 0 0 3px #cceef9;
+  box-shadow: 0 0 0 3px var(--brand-selected);
 }
 .fk-modal-title {
   font-weight: 700;
@@ -165,8 +169,8 @@ summary:focus-visible {
 }
 .avatar,
 .portrait {
-  background: #dff5fb;
-  color: #126182;
+  background: var(--brand-50);
+  color: var(--brand-700);
 }
 .tab[aria-selected='true'],
 .section-chip[aria-pressed='true'],
@@ -205,8 +209,8 @@ summary:focus-visible {
 .ds-table thead th,
 .att-sheet thead th,
 .directory-head {
-  background: #eaf7fb;
-  color: #395566;
+  background: var(--brand-50);
+  color: var(--brand-700);
   text-transform: none;
   letter-spacing: 0;
   font-size: 12px;
@@ -224,7 +228,7 @@ summary:focus-visible {
 }
 .ds-table tbody tr:hover,
 .directory-row:hover {
-  background: #f6fbfe;
+  background: #f6faf6;
 }
 .ds-table .row-actions {
   gap: 2px;
@@ -252,6 +256,7 @@ summary:focus-visible {
     display: none;
   }
   .ds-table tbody tr {
+    height: auto;
     padding: 12px;
     border-bottom: 1px solid var(--border);
   }
@@ -641,8 +646,8 @@ summary:focus-visible {
   font-weight: 900;
 }
 .metrics article:first-child {
-  background: #d8f3fd;
-  border-color: #ccebf6;
+  background: var(--brand-50);
+  border-color: var(--brand-border);
   align-items: center;
 }
 .metrics article:first-child > span {
@@ -658,7 +663,7 @@ summary:focus-visible {
   height: 62px;
   font-size: 13px;
   font-weight: 750;
-  color: #096789;
+  color: var(--brand-700);
 }
 .active-share svg {
   position: absolute;

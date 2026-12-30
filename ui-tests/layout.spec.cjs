@@ -143,3 +143,113 @@ test('branch dialog submits values and returns to the branch list', async ({ pag
   expect((await request).postDataJSON()).toMatchObject({ name: 'New campus', isActive: true })
   await expect(page.locator('#modal-container')).toBeHidden()
 })
+
+test('grade scales fit narrow panels and mobile screens', async ({ page }) => {
+  await page.route('**/api/settings/grade-scales', (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 1,
+          grade: 'A+',
+          minPercentage: 90,
+          maxPercentage: 100,
+          gradePoint: 4,
+          description: 'Excellent',
+        },
+        {
+          id: 2,
+          grade: 'A',
+          minPercentage: 80,
+          maxPercentage: 89.99,
+          gradePoint: 3.75,
+          description: 'Very good',
+        },
+      ],
+    }),
+  )
+  await page.goto('/#settings')
+  const rows = page.locator('.ds-table tbody tr')
+  await expect(rows).toHaveCount(2)
+  for (const width of [390, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [first, second] = await rows.evaluateAll((elements) =>
+      elements.map((row) => ({
+        top: row.getBoundingClientRect().top,
+        bottom: row.getBoundingClientRect().bottom,
+        lastCellBottom: Math.max(...Array.from(row.cells, (cell) => cell.getBoundingClientRect().bottom)),
+      })),
+    )
+    expect(first.lastCellBottom).toBeLessThanOrEqual(first.bottom + 1)
+    expect(first.bottom).toBeLessThanOrEqual(second.top + 1)
+  }
+})
+
+test('creating a section offers saved evening time slots', async ({ page }) => {
+  await page.route('**/api/courses?includeInactive=true', (route) =>
+    route.fulfill({ json: [{ id: 1, name: 'Diploma in ICT', isActive: true }] }),
+  )
+  await page.route('**/api/intakes', (route) => route.fulfill({ json: [{ id: 1, name: 'December Batch' }] }))
+  await page.route('**/api/timetable/slots', (route) =>
+    route.fulfill({
+      json: [{ id: 19, startTime: '18:30', endTime: '19:30', sessionType: 'Evening', isActive: true }],
+    }),
+  )
+  let section
+  await page.route('**/api/classsections', async (route) => {
+    if (route.request().method() === 'POST') {
+      const request = route.request().postDataJSON()
+      expect(request.initialTimeSlotId).toBe(19)
+      expect(request.initialScheduleDay).toBe('Saturday')
+      section = {
+        id: 1,
+        sectionName: request.sectionName,
+        courseName: 'Diploma in ICT',
+        status: 'Active',
+        schedules: [{ dayOfWeek: 'Saturday', timeSlotId: 19 }],
+      }
+      return route.fulfill({ status: 201, json: section })
+    }
+    return route.fulfill({ json: section ? [section] : [] })
+  })
+  await page.goto('/#classes')
+  await page.getByRole('button', { name: 'Add section' }).first().click()
+  const form = page.locator('#section-form')
+  await form.locator('[name=sectionName]').fill('Diploma Evening A')
+  await form.locator('[name=courseId]').selectOption('1')
+  await form.locator('[name=intakeId]').selectOption('1')
+  await form.locator('[name=initialScheduleDay]').selectOption('Saturday')
+  await form.locator('[name=initialTimeSlotId]').selectOption({ label: '6:30 PM – 7:30 PM' })
+  await form.locator('button[type=submit]').click()
+  await expect(page.getByRole('heading', { name: '6:30 PM – 7:30 PM' })).toBeVisible()
+  await expect(page.getByText('Saturday · 6:30 PM – 7:30 PM')).toBeVisible()
+})
+
+test('grade preview respects configured ranges and reports gaps', async ({ page }) => {
+  await page.route('**/api/courses?includeInactive=true', (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 1,
+          name: 'Diploma in ICT',
+          isActive: true,
+          modules: [{ id: 1, name: 'Networking', examRequired: true }],
+        },
+      ],
+    }),
+  )
+  await page.route('**/api/enrollments', (route) =>
+    route.fulfill({
+      json: [{ id: 1, studentId: 1, courseId: 1, studentName: 'Hodan Ali', status: 'Active' }],
+    }),
+  )
+  await page.route('**/api/settings/grade-scales', (route) =>
+    route.fulfill({ json: [{ grade: 'Merit', minPercentage: 80, maxPercentage: 89.99 }] }),
+  )
+  await page.goto('/#exams')
+  await page.getByRole('button', { name: /Hodan Ali/ }).click()
+  await page.getByRole('spinbutton', { name: 'Mark for Networking' }).fill('89.99')
+  await expect(page.locator('[data-grade-preview]')).toContainText('Merit')
+  await expect(page.locator('[data-grade-preview]')).toContainText('89.99%')
+  await page.getByRole('spinbutton', { name: 'Mark for Networking' }).fill('90')
+  await expect(page.locator('[data-grade-preview]')).toContainText('No grade scale covers 90%')
+})

@@ -573,6 +573,19 @@ namespace TanaadCollege.Api.Controllers
                 BranchId = validation.BranchId
             };
 
+            if (request.InitialTimeSlotId.HasValue || !string.IsNullOrWhiteSpace(request.InitialScheduleDay))
+            {
+                var day = SchedulingConflictService.CanonicalizeDay(request.InitialScheduleDay);
+                if (!request.InitialTimeSlotId.HasValue || day == null)
+                    return BadRequest(new { message = "Select both a day and a time slot for the initial schedule." });
+
+                var conflict = await _conflictService.CheckScheduleConflictsAsync(
+                    section, day, request.InitialTimeSlotId.Value, roomId: null, instructorId: null);
+                if (conflict.HasConflict) return ConflictError(conflict);
+
+                section.Schedules.Add(new ClassSchedule { DayOfWeek = day, TimeSlotId = request.InitialTimeSlotId.Value });
+            }
+
             _db.ClassSections.Add(section);
             await _db.SaveChangesAsync();
 

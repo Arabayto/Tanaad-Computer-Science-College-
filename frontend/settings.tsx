@@ -92,7 +92,7 @@ function renderSettings() {
                   [...state.gradeScales]
                     .sort((a, b) => num(b.minPercentage) - num(a.minPercentage))
                     .map((g) => (
-                      <tr>
+                      <tr key={g.id}>
                         <td className="px-4 py-3 font-semibold">{g.grade}</td>
                         <td className="px-4 py-3">
                           {num(g.minPercentage)}–{num(g.maxPercentage)}%
@@ -318,7 +318,14 @@ function openGradeScaleForm(scaleId: number | null = null) {
   )
 }
 async function deleteGradeScale(scaleId) {
-  if (!(await confirmAction('Delete Grade Scale', 'Delete this grade scale?', 'Delete'))) return
+  if (
+    !(await confirmAction(
+      'Delete Grade Scale',
+      `Delete the ${state.gradeScales.find((scale) => scale.id === scaleId)?.grade || ''} grade scale? Future grading requires a scale covering the full percentage range.`,
+      'Delete',
+    ))
+  )
+    return
   try {
     await apiJson(`/api/settings/grade-scales/${scaleId}`, 'DELETE')
     showToast('Grade scale deleted.', 'success')

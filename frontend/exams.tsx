@@ -111,10 +111,16 @@ function examGradePreview(marks, isAbsent, maxMarks = 100, passMarks = 50) {
         Not marked
       </span>
     )
-  const pct = num(maxMarks) > 0 ? (num(marks) / num(maxMarks)) * 100 : 0
-  const scale = [...(state.gradeScales || [])]
+  if (num(marks) < 0 || num(marks) > num(maxMarks))
+    return badge(`Enter a mark from 0 to ${maxMarks}`, 'warning')
+
+  const rawPercentage = num(maxMarks) > 0 ? (num(marks) / num(maxMarks)) * 100 : 0
+  const pct = Math.round((rawPercentage + Number.EPSILON * rawPercentage) * 100) / 100
+  const scales = state.gradeScales || []
+  const scale = [...scales]
     .sort((a, b) => num(b.minPercentage) - num(a.minPercentage))
     .find((g) => pct >= num(g.minPercentage) && pct <= num(g.maxPercentage))
+  if (scales.length && !scale) return badge(`No grade scale covers ${pct}%`, 'warning')
   const grade =
     scale?.grade ||
     (pct >= 90 ? 'A+' : pct >= 80 ? 'A' : pct >= 70 ? 'B' : pct >= 60 ? 'C' : pct >= 50 ? 'D' : 'F')
@@ -123,7 +129,7 @@ function examGradePreview(marks, isAbsent, maxMarks = 100, passMarks = 50) {
     <>
       <strong>{grade}</strong>{' '}
       <span className="text-xs" style={{ color: 'var(--text-3)' }}>
-        {pct.toFixed(0)}%
+        {pct}%
       </span>{' '}
       {badge(pass ? 'Passed' : 'Failed', pass ? 'success' : 'danger')}
     </>
@@ -141,7 +147,7 @@ function updateTranscriptRow(row) {
       absent ? '' : input.value,
       absent,
       num(row.dataset.maxMarks) || 100,
-      num(row.dataset.passMarks) || 50,
+      num(row.dataset.passMarks ?? 50),
     ),
   )
 }
@@ -217,7 +223,7 @@ function transcriptContent(enrollment, course) {
       {t.rows.map(({ group, result }) => {
         const exam = result ? (state.exams || []).find((e) => num(e.id) === num(result.examId)) : null
         const maxMarks = num(exam?.maxMarks ?? result?.maxMarks) || 100
-        const passMarks = num(exam?.passMarks) || 50
+        const passMarks = num(exam?.passMarks ?? 50)
         const draft = examMarkDrafts.get(markDraftKey(enrollment.id, group.key))
         const absent = draft ? draft.isAbsent : !!result?.isAbsent
         const marksValue = draft ? draft.marks : result && !result.isAbsent ? num(result.marksObtained) : ''
@@ -295,7 +301,7 @@ function transcriptContent(enrollment, course) {
                 <>
                   <strong>{result.grade}</strong>{' '}
                   <span className="text-xs" style={{ color: 'var(--text-3)' }}>
-                    {num(result.percentage).toFixed(0)}%
+                    {num(result.percentage)}%
                   </span>{' '}
                   {result.isAbsent
                     ? ''

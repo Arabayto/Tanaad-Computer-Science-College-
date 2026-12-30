@@ -393,6 +393,41 @@ namespace TanaadCollege.Tests
         }
 
         [Fact]
+        public async Task CreateSection_WithEveningSlot_SavesScheduleAndRejectsConflictingRoom()
+        {
+            var diploma = await DiplomaAsync();
+            var intake = await IntakeAsync();
+            var slot = await _db.TimeSlots.FirstAsync(t =>
+                t.StartTime == new TimeSpan(18, 30, 0) && t.EndTime == new TimeSpan(19, 30, 0));
+            var room = await _db.Rooms.FirstAsync(r => r.Status == "Available");
+            var controller = new ClassSectionsController(_db,
+                new SchedulingConflictService(_db), new BranchScopeService(_db))
+            { ControllerContext = await ContextForAsync("manager") };
+
+            var request = new CreateClassSectionRequest
+            {
+                SectionName = "Diploma Evening A",
+                CourseId = diploma.Id,
+                IntakeId = intake.Id,
+                RoomId = room.Id,
+                MaxCapacity = room.Capacity,
+                InitialTimeSlotId = slot.Id,
+                InitialScheduleDay = "Saturday"
+            };
+            var created = Assert.IsType<CreatedAtActionResult>(await controller.CreateSection(request));
+            Assert.Equal("6:30 PM–7:30 PM",
+                created.Value!.GetType().GetProperty("ClassTimeLabel")!.GetValue(created.Value));
+            var sectionId = Assert.IsType<int>(created.RouteValues!["id"]);
+            var schedule = await _db.ClassSchedules.SingleAsync(s => s.ClassSectionId == sectionId);
+            Assert.Equal(slot.Id, schedule.TimeSlotId);
+            Assert.Equal("Saturday", schedule.DayOfWeek);
+
+            request.SectionName = "Diploma Evening B";
+            Assert.IsType<ConflictObjectResult>(await controller.CreateSection(request));
+            Assert.False(await _db.ClassSections.AnyAsync(s => s.SectionName == request.SectionName));
+        }
+
+        [Fact]
         public async Task BulkAssignTime_Shares_Section_And_Attendance_Grid_Range()
         {
             var diploma = await DiplomaAsync();

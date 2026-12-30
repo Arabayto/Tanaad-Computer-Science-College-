@@ -18,6 +18,7 @@ namespace TanaadCollege.Api.Services
     public interface ISchedulingConflictService
     {
         Task<ConflictResult> CheckScheduleConflictsAsync(int classSectionId, string dayOfWeek, int timeSlotId, int? roomId, int? instructorId, int? excludeScheduleId = null);
+        Task<ConflictResult> CheckScheduleConflictsAsync(ClassSection section, string dayOfWeek, int timeSlotId, int? roomId, int? instructorId, int? excludeScheduleId = null);
         Task<ConflictResult> CheckStudentEnrollmentConflictAsync(int studentId, int classSectionId);
     }
 
@@ -85,12 +86,6 @@ namespace TanaadCollege.Api.Services
             int? instructorId,
             int? excludeScheduleId = null)
         {
-            var canonicalDay = CanonicalizeDay(dayOfWeek);
-            if (canonicalDay == null)
-            {
-                return Invalid("Invalid day of week. Use a full day name: Saturday, Sunday, Monday, Tuesday, Wednesday, Thursday, or Friday.");
-            }
-
             if (classSectionId <= 0)
                 return Invalid("A valid class section is required.");
 
@@ -104,10 +99,28 @@ namespace TanaadCollege.Api.Services
             if (section == null)
                 return Invalid("Class section does not exist.");
 
+            return await CheckScheduleConflictsAsync(section, dayOfWeek, timeSlotId, roomId, instructorId, excludeScheduleId);
+        }
+
+        public async Task<ConflictResult> CheckScheduleConflictsAsync(
+            ClassSection section,
+            string dayOfWeek,
+            int timeSlotId,
+            int? roomId,
+            int? instructorId,
+            int? excludeScheduleId = null)
+        {
+            var canonicalDay = CanonicalizeDay(dayOfWeek);
+            if (canonicalDay == null)
+            {
+                return Invalid("Invalid day of week. Use a full day name: Saturday, Sunday, Monday, Tuesday, Wednesday, Thursday, or Friday.");
+            }
+
             if (!StatusIs(section.Status, "Active"))
                 return Invalid($"Class section '{section.SectionName}' is not active (status: {section.Status}), so it cannot be scheduled.");
 
-            if (section.Intake == null)
+            var intake = section.Intake ?? await _db.Intakes.FindAsync(section.IntakeId);
+            if (intake == null)
                 return Invalid("Class section has no intake, so schedule conflicts cannot be checked.");
 
             if (timeSlotId <= 0)
@@ -190,7 +203,7 @@ namespace TanaadCollege.Api.Services
                 .Where(s => s.TimeSlot != null)
                 .Where(s => CanonicalizeDay(s.DayOfWeek) == canonicalDay)
                 .Where(s => TimesOverlap(targetSlot, s.TimeSlot!))
-                .Where(s => IntakesOverlap(section.Intake, s.ClassSection?.Intake))
+                .Where(s => IntakesOverlap(intake, s.ClassSection?.Intake))
                 .OrderBy(s => s.TimeSlot!.StartTime)
                 .ThenBy(s => s.TimeSlot!.EndTime)
                 .ThenBy(s => s.Id)
@@ -200,7 +213,7 @@ namespace TanaadCollege.Api.Services
             //    regardless of room or instructor.
             foreach (var schedule in candidates)
             {
-                if (schedule.ClassSectionId != classSectionId) continue;
+                if (schedule.ClassSectionId != section.Id) continue;
                 return new ConflictResult
                 {
                     HasConflict = true,

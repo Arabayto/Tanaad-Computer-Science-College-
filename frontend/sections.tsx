@@ -36,7 +36,7 @@ function groupClassSections(sections) {
   for (const sec of sections || []) {
     const parts = sectionDisplayParts(sec)
     const key = [
-      parts.time,
+      parts.time || `unscheduled:${sec.id}`,
       parts.component || parts.course,
       parts.batch,
       parts.branch,
@@ -147,13 +147,11 @@ function renderClasses() {
                 const merged = group.sections.length > 1
                 const ids = group.sections.map((x) => x.id).join(',')
                 return (
-                  <section
-                    className={`bg-white rounded-2xl border ${group.enrolledCount === 0 ? 'border-amber-300' : 'border-slate-200'} p-5`}
-                  >
+                  <section key={group.key} className="card p-5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <h4 className="font-semibold text-slate-900 text-lg leading-tight">
-                          {parts.time || 'No time set'}
+                          {parts.time || sec.sectionName}
                         </h4>
                         <p className="text-sm font-bold text-slate-700">
                           {parts.component || parts.course || sec.sectionName}
@@ -174,7 +172,7 @@ function renderClasses() {
                                 `${group.enrolledCount} student${group.enrolledCount === 1 ? '' : 's'}`,
                                 'green',
                               )
-                            : badge('No students assigned yet', 'warning')}
+                            : badge('No students assigned yet', 'neutral')}
                           {merged ? badge(`${group.sections.length} duplicate sections merged`, 'blue') : ''}
                           {parts.branch ? branchBadge(parts.branch) : ''}
                         </p>
@@ -192,7 +190,7 @@ function renderClasses() {
                         </div>
                         <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
                           <div
-                            className="h-full bg-emerald-500"
+                            className="h-full bg-[var(--brand)]"
                             style={{
                               width: `${Math.min(100, (group.enrolledCount / group.maxCapacity) * 100)}%`,
                             }}
@@ -210,7 +208,16 @@ function renderClasses() {
                           </div>
                         ))
                       ) : (
-                        <p className="text-sm text-slate-500">No schedule yet.</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm text-slate-500">No schedule yet.</p>
+                          {isManager() &&
+                            btn(
+                              'Add schedule',
+                              () => openScheduleForm(sec.id),
+                              'secondary',
+                              'fa-calendar-plus',
+                            )}
+                        </div>
                       )}
                     </div>
                     <div className="flex flex-wrap gap-2 mt-4">
@@ -231,7 +238,7 @@ function renderClasses() {
                               },
                             }
                           : null,
-                        !merged && isManager()
+                        !merged && group.schedules.length > 0 && isManager()
                           ? {
                               label: 'Add Schedule',
                               icon: 'fa-calendar-plus',
@@ -365,10 +372,16 @@ function openSectionForm(sectionId: number | null = null) {
               branchId: fd.get('branchId') ? num(fd.get('branchId')) : null,
             }
             if (s) await apiJson(`/api/classsections/${s.id}`, 'PUT', body)
-            else await apiJson('/api/classsections', 'POST', body)
+            else {
+              const initialTimeSlotId = num(fd.get('initialTimeSlotId')) || null
+              const initialScheduleDay = String(fd.get('initialScheduleDay') || '') || null
+              if (Boolean(initialTimeSlotId) !== Boolean(initialScheduleDay))
+                throw new Error('Select both a day and a time slot for the initial schedule.')
+              await apiJson('/api/classsections', 'POST', { ...body, initialTimeSlotId, initialScheduleDay })
+            }
             closeModal()
             showToast(s ? 'Section updated.' : 'Section created.', 'success')
-            await reload(['sections', 'timetable', 'enrollments'])
+            await reload(['sections', 'timetable', 'enrollments', 'dashboard'])
             renderCurrentView()
           })
         }
@@ -381,7 +394,7 @@ function openSectionForm(sectionId: number | null = null) {
           textInput('sectionName', s?.sectionName || '', {
             required: true,
             maxLength: 80,
-            placeholder: 'e.g. 2pm Afternoon',
+            placeholder: 'e.g. Diploma Evening A',
           }),
         )}
         {field(
@@ -408,6 +421,19 @@ function openSectionForm(sectionId: number | null = null) {
             placeholder: 'Select batch',
             required: true,
           }),
+        )}
+        {!s && (
+          <>
+            {formSection('First class meeting (optional)')}
+            {field('Day', selectInput('initialScheduleDay', DAYS, '', {}, { placeholder: 'Select day' }))}
+            {field(
+              'Time slot',
+              comboInput('initialTimeSlotId', timeSlotComboOptions(), '', {
+                placeholder: 'Select time slot',
+              }),
+              'Manage time slots in Rooms & Faculty.',
+            )}
+          </>
         )}
         {formSection('Capacity & location')}
         {field(

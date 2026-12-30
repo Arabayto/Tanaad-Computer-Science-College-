@@ -153,6 +153,8 @@ namespace TanaadCollege.Api.DTOs
         // it must never fail validation as a missing required field.
         [StringLength(30)] public string? Status { get; set; } = "Active";
         public int? BranchId { get; set; }
+        [Range(1, int.MaxValue)] public int? InitialTimeSlotId { get; set; }
+        [StringLength(20)] public string? InitialScheduleDay { get; set; }
     }
     public class CreateScheduleRequest
     {

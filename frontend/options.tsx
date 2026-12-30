@@ -231,7 +231,8 @@ function scheduleTimeLabel(sc) {
   if (sc.startTime || sc.endTime) {
     return [fmtTime(sc.startTime), fmtTime(sc.endTime)].filter(Boolean).join(' – ')
   }
-  return String(sc.timeSlot || '').trim()
+  const slot = state.slots.find((item) => item.id === num(sc.timeSlotId))
+  return slotLabel(slot) || String(sc.timeSlotName || sc.timeSlot || '').trim()
 }
 function timeLabelForSection(sec) {
   if (!sec) return ''
@@ -285,7 +286,7 @@ function sectionDisplayParts(sec) {
 function sectionDisplayLabel(sec, includeRoomTeacher = false) {
   if (!sec) return ''
   const p = sectionDisplayParts(sec)
-  const parts = [p.time || 'No time set', p.component || p.course, p.batch, p.branch]
+  const parts = [p.time || sec.sectionName || 'No time set', p.component || p.course, p.batch, p.branch]
   if (includeRoomTeacher) parts.push(p.room, p.teacher)
   const seen = new Set()
   const label = parts
