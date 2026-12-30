@@ -10,7 +10,7 @@
 - **Auth:** JWT bearer tokens, `Admin` / `Staff` roles, PBKDF2 password hashing,
   login rate limiting, and session revocation (logout, password change, admin
   reset, role change and deactivation all invalidate old tokens immediately)
-- **Frontend:** single-page dashboard (HTML, Tailwind CSS, vanilla JS) served
+- **Frontend:** single-page dashboard (React 19, TypeScript, Radix UI and Tailwind CSS) served
   by the same container as the API — one deployable unit
 
 ## Modules
@@ -112,3 +112,18 @@ idempotent seeding.
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for hosting options and the
 Docker Compose / VM setup, including nightly backups (`backup.sh`).
+
+## Frontend development
+
+From the repository root with Node 24, run `npm ci` and `npm run build`.
+The ASP.NET app serves the checked-in Vite output under `wwwroot/ui`.
+Run `npm run watch` for component work and run the build again before committing
+to refresh asset versions in index.html. Keep the generated output with its sources.
+The entry point is `frontend/main.tsx`. `Shell.tsx` contains navigation and layout,
+`navigation.tsx` maps routes to feature components, and `session.tsx` handles API
+authentication. The build checks TypeScript, compiles Tailwind and Vite, and
+updates cache versions in `wwwroot/index.html`. Hosting requires no Node server.
+
+Run `npx playwright install chromium` and `npm test` for the responsive layout
+checks. Alternatively set CHROMIUM_PATH to an existing Chromium executable.
+The suite uses Python 3 to serve static assets and runs with fixture data.

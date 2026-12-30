@@ -1,0 +1,145 @@
+const { test, expect } = require('@playwright/test')
+test.beforeEach(async ({ page }) => {
+  await page.route('https://**', (route) => route.abort())
+  page.on('pageerror', (error) => {
+    throw error
+  })
+  const students = ['Hodan Ali', 'Abdirahman Mohamed Abdullahi', 'Hassan Yusuf', 'Fatima Aden'].map(
+    (fullName, i) => ({
+      id: i + 1,
+      fullName,
+      studentId: 'STU-2026-000' + i,
+      phone: '+252 63 1234567',
+      latestCourse: 'Diploma in Information and Communication Technology',
+      latestIntake: 'September 2026',
+      branchName: 'Main campus',
+      totalFeesPaid: 105.25,
+      status: 'Active',
+      paymentStatus: 'Partial',
+      dueNowAmount: 120,
+    }),
+  )
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    const responses = {
+      '/api/auth/me': { role: 'Manager', fullName: 'Test Manager', id: 1 },
+      '/api/students': { data: students, total: 4, page: 1, totalPages: 1, limit: 25 },
+      '/api/dashboard': { totalStudents: 4, activeStudents: 4, recentRegistrations: students },
+      '/api/enrollments': [{ studentId: 1, id: 9, status: 'Active', totalPaid: 120 }],
+    }
+    return route.fulfill({ json: responses[path] || [] })
+  })
+  await page.addInitScript(() => {
+    const token = 'fixture.' + btoa(JSON.stringify({ exp: 4000000000 })) + '.fixture'
+    localStorage.setItem('tanaad_auth_v1', JSON.stringify({ token }))
+  })
+  await page.goto('/#students')
+  await expect(page.locator('.directory-row')).toHaveCount(4)
+})
+for (const width of [320, 390, 768, 1024, 1280, 1366, 1600]) {
+  test('directory fits ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await page.evaluate(() => document.fonts.ready)
+    for (const expanded of [false, true]) {
+      if (expanded) await page.locator('.directory-toolbar .filters-toggle').click()
+      const overflow = await page
+        .locator('#main-view,.directory-row,.directory,.directory-toolbar,.topbar,.directory-row>*')
+        .evaluateAll((nodes) =>
+          nodes
+            .filter((el) => el.scrollWidth > el.clientWidth + 1)
+            .map((el) => [el.className, el.scrollWidth, el.clientWidth]),
+        )
+      expect(overflow).toEqual([])
+    }
+    await page.locator('.directory-toolbar .filters-toggle').click()
+    if (process.env.CAPTURE) await page.screenshot({ path: '/tmp/students' + width + '.png' })
+  })
+}
+test('bulk selection, keyboard cancellation and dashboard navigation', async ({ page }) => {
+  await page.getByLabel('Select Hodan Ali').check()
+  await expect(page.locator('#selection-summary')).toContainText('1 selected')
+  const button = page.getByTitle('Delete student').first()
+  await button.click()
+  await expect(page.getByRole('alertdialog')).toContainText('Hodan Ali')
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(button).toBeFocused()
+  await page.locator('#nav-dashboard').click()
+  await expect(page.locator('.metrics article')).toHaveCount(6)
+})
+
+test('module shells fit phone and laptop widths', async ({ page }) => {
+  const views = await page.locator('a.nav-link').evaluateAll((els) => els.map((a) => a.id.slice(4)))
+  expect(views.length).toBe(15)
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const view of views) {
+      await page.locator('#nav-' + view).evaluate((a) => a.click())
+      await expect(page.locator('#nav-' + view)).toHaveAttribute('aria-current', 'page')
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+      const overflow = await page
+        .locator('#main-view,.topbar')
+        .evaluateAll((els) => els.map((el) => el.scrollWidth - el.clientWidth))
+      expect.soft(overflow, view + ' ' + width).toEqual([0, 0])
+    }
+  }
+})
+
+test('phone edit form and cashier permissions', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.route('**/api/auth/me', (route) => route.fulfill({ json: { role: 'Cashier', id: 2 } }))
+  await page.goto('/?role=cashier#students')
+  await expect(page.locator('.directory-row')).toHaveCount(4)
+  await expect(page.getByTitle('Delete student')).toHaveCount(0)
+  await page.getByTitle('Edit student').first().click()
+  await expect(page.locator('.fk-modal-title')).toContainText('Edit Student')
+  expect(await page.locator('.fk-modal-body').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+})
+
+test('confirm sends one delete request to the mock API', async ({ page }) => {
+  let deletes = 0
+  await page.route('**/api/students/1', async (route) => {
+    if (route.request().method() === 'DELETE') deletes++
+    await route.fulfill({ status: 409, json: { message: 'Student has enrollments' } })
+  })
+  await page.getByTitle('Delete student').first().click()
+  await page.getByRole('alertdialog').getByText('Delete student', { exact: true }).click()
+  await expect(page.locator('#toast-container')).toContainText('Student has enrollments')
+  expect(deletes).toBe(1)
+})
+
+test('quick add supports keyboard navigation and protects a dirty form', async ({ page }) => {
+  await page.locator('#quick-add-btn').focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('menuitem', { name: 'New student' }).click()
+  await page.locator('#student-form [name="fullName"]').fill('Unsaved draft')
+  await page.locator('.fk-modal-close').click()
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#student-form [name="fullName"]')).toHaveValue('Unsaved draft')
+})
+
+test('searchable filters refetch with the selected value', async ({ page }) => {
+  await page.locator('.filters-toggle').click()
+  const field = page
+    .locator('.directory-toolbar .combo')
+    .filter({ has: page.locator('[name="studentMonthFilter"]') })
+  await field.locator('.combo-text').click()
+  const request = page.waitForRequest((req) => new URL(req.url()).searchParams.has('month'))
+  await field.locator('.combo-option').nth(1).click()
+  expect(new URL((await request).url()).searchParams.get('month')).toMatch(/^\d{4}-\d{2}$/)
+})
+
+test('branch dialog submits values and returns to the branch list', async ({ page }) => {
+  await page.route('**/api/branches', (route) =>
+    route.fulfill({ json: route.request().method() === 'POST' ? { id: 2 } : [] }),
+  )
+  await page.locator('#nav-branches').evaluate((a) => a.click())
+  await page.locator('#main-view').getByRole('button', { name: 'Add branch' }).first().click()
+  await page.fill('#branch-form [name=name]', 'New campus')
+  const request = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/api/branches'))
+  await page.click('#branch-form [type=submit]')
+  expect((await request).postDataJSON()).toMatchObject({ name: 'New campus', isActive: true })
+  await expect(page.locator('#modal-container')).toBeHidden()
+})
