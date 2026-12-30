@@ -163,19 +163,6 @@ summary:focus-visible {
   border-radius: 17px;
   box-shadow: 0 20px 65px #11293d28;
 }
-#login-overlay,
-#auth-boot {
-  background: radial-gradient(ellipse at top left, #d7f3fc, transparent 62%), #eff3f9;
-}
-.login-card {
-  box-shadow: 0 20px 55px #28476612;
-  border: 1px solid white;
-  border-radius: 22px;
-}
-.login-title {
-  letter-spacing: -0.035em;
-  color: var(--text);
-}
 .avatar,
 .portrait {
   background: #dff5fb;

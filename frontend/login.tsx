@@ -63,7 +63,6 @@ function Login({ initialError }: { initialError: string }) {
                 'username',
                 '',
                 {
-                  autoFocus: true,
                   autoComplete: 'username',
                   required: true,
                   placeholder: 'Enter your username',
@@ -101,7 +100,7 @@ function Login({ initialError }: { initialError: string }) {
             {errorMsg}
           </p>
           <button disabled={busy} id="login-submit" type="submit" className="btn btn-primary login-submit">
-            {busy ? 'Signing in…' : 'Sign In'}
+            {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
         <p className="login-footer">
