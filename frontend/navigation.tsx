@@ -173,8 +173,13 @@ function renderCurrentView() {
   document.querySelectorAll('.nav-link').forEach((link) => {
     const active = link.id === 'nav-' + view
     link.classList.toggle('nav-active', active)
-    if (active) link.setAttribute('aria-current', 'page')
-    else link.removeAttribute('aria-current')
+    if (active) {
+      link.setAttribute('aria-current', 'page')
+      link
+        .closest('.sidebar-nav-group')
+        ?.querySelector('.sidebar-group-toggle')
+        ?.setAttribute('aria-expanded', 'true')
+    } else link.removeAttribute('aria-current')
   })
   toggleMobileSidebar(false)
   renderIntakeScope()

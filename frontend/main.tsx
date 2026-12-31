@@ -7,6 +7,7 @@ import './validation'
 import './dates'
 import './combobox'
 import './design.css'
+import './workspace.css'
 
 const root = createRoot(document.getElementById('root'))
 flushSync(() => root.render(<Shell />))

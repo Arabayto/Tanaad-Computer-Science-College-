@@ -106,6 +106,23 @@ namespace TanaadCollege.Api.Controllers
                 .Where(p => !p.IsVoided)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
+            // Use the same branch scope and Somalia calendar day as the revenue totals.
+            var collectionsStartUtc = todayStartUtc.AddDays(-29);
+            var recentCollections = await paymentsQuery
+                .Where(p => !p.IsVoided
+                            && p.PaymentDate >= collectionsStartUtc
+                            && p.PaymentDate < tomorrowStartUtc)
+                .Select(p => new { p.PaymentDate, p.Amount })
+                .ToListAsync();
+            var collectionsByDay = recentCollections
+                .GroupBy(p => p.PaymentDate.AddHours(3).Date)
+                .ToDictionary(group => group.Key, group => group.Sum(p => p.Amount));
+            var collectionsHistory = Enumerable.Range(0, 30).Select(offset =>
+            {
+                var date = somaliaNow.Date.AddDays(offset - 29);
+                return new { Date = date.ToString("yyyy-MM-dd"), Amount = collectionsByDay.GetValueOrDefault(date) };
+            }).ToList();
+
             // Due now = unpaid stages/months already due across
             // enrollments. Future stages are never counted, and there
             // is no expected grand total anywhere on the dashboard.
@@ -230,6 +247,7 @@ namespace TanaadCollege.Api.Controllers
                 CurrentIntake = currentIntake,
                 Stats = stats,
                 TodaysClasses = todaysClasses,
+                CollectionsHistory = collectionsHistory,
                 RecentPayments = recentPayments,
                 RecentRegistrations = recentRegistrations
             });

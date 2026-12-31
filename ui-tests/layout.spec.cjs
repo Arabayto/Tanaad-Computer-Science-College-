@@ -66,7 +66,7 @@ test('bulk selection, keyboard cancellation and dashboard navigation', async ({ 
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
   await expect(button).toBeFocused()
   await page.locator('#nav-dashboard').click()
-  await expect(page.locator('.metrics article')).toHaveCount(6)
+  await expect(page.locator('.metrics article')).toHaveCount(4)
 })
 
 test('module shells fit phone and laptop widths', async ({ page }) => {
@@ -290,3 +290,116 @@ for (const width of [390, 1280]) {
     await expect.poll(() => savedIntake).toMatchObject({ startDate: '2027-01-01', endDate: '2027-09-30' })
   })
 }
+
+test('dashboard uses scoped daily totals and adapts to phone and laptop widths', async ({ page }) => {
+  await page.route('**/api/dashboard', (route) =>
+    route.fulfill({
+      json: {
+        totalStudents: 486,
+        activeStudents: 425,
+        activeEnrollments: 392,
+        monthlyRevenue: 8460,
+        dueNowAmount: 1265,
+        stats: {
+          newRegistrationsThisMonth: 24,
+          todaysPayments: 290,
+          activeCourses: 8,
+          upcomingExams: 3,
+          currentIntake: { name: 'January 2027 Batch' },
+        },
+        collectionsHistory: Array.from({ length: 30 }, (_, index) => ({
+          date: `2026-12-${String(index + 1).padStart(2, '0')}`,
+          amount: index * 10,
+        })),
+        recentRegistrations: [
+          {
+            id: 1,
+            studentId: 'TC-2026-0486',
+            fullName: 'Hodan Ali',
+            phone: '063 444 2211',
+            registrationDate: '2026-12-28',
+            status: 'Active',
+          },
+          {
+            id: 2,
+            studentId: 'TC-2026-0485',
+            fullName: 'Mohamed Aden',
+            phone: '063 444 2212',
+            registrationDate: '2026-12-27',
+            status: 'Active',
+          },
+          {
+            id: 3,
+            studentId: 'TC-2026-0484',
+            fullName: 'Ayaan Hassan',
+            phone: '063 444 2213',
+            registrationDate: '2026-12-26',
+            status: 'Active',
+          },
+        ],
+        todaysClasses: [{ id: 1, moduleName: 'A+ Month 1', timeSlot: '6:30 PM–7:30 PM', room: 'Lab 1' }],
+        recentPayments: [
+          {
+            id: 1,
+            studentName: 'Hodan Ali',
+            amount: 15,
+            receiptNumber: 'TC-001',
+            paymentDate: '2026-12-28',
+            paymentMethod: 'Zaad',
+          },
+        ],
+      },
+    }),
+  )
+  await page.goto('/#dashboard')
+  await expect(page.locator('.collections-bars button')).toHaveCount(30)
+  await expect(page.locator('.collections-summary')).toContainText('$4,350.00')
+  await page.getByRole('button', { name: '7 days' }).click()
+  await expect(page.locator('.collections-bars button')).toHaveCount(7)
+  await expect(page.locator('.collections-summary')).toContainText('$1,820.00')
+  await page.locator('.collections-bars button').last().focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.locator('.collections-day-value')).toContainText('$280.00')
+  await page.getByRole('button', { name: '30 days' }).click()
+  for (const width of [320, 390, 1280, 1600]) {
+    await page.setViewportSize({ width, height: width === 1280 ? 1050 : 900 })
+    await expect(page.getByRole('heading', { name: 'Recent registrations' })).toBeVisible()
+    const overflow = await page
+      .locator('#main-view,.staff-dashboard,.collections-card')
+      .evaluateAll((elements) => elements.map((element) => element.scrollWidth - element.clientWidth))
+    expect(overflow).toEqual([0, 0, 0])
+    if (process.env.CAPTURE_DASHBOARD && (width === 390 || width === 1280))
+      await page.screenshot({ path: `/workspace/scratch/tanaad-dashboard-${width}.png` })
+  }
+})
+
+test('sidebar groups, icon rail and account menu keep navigation accessible', async ({ page }) => {
+  const navigation = page.getByRole('navigation', { name: 'Staff navigation' })
+  const finance = navigation.getByRole('button', { name: 'Finance' })
+  const payments = navigation.getByRole('link', { name: 'Payments Ledger' })
+  await expect(finance).toHaveAttribute('aria-expanded', 'false')
+  await expect(payments).toBeHidden()
+  await finance.click()
+  await expect(payments).toBeVisible()
+  await finance.click()
+
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await expect(payments).toBeVisible()
+  await payments.click()
+  await expect(payments).toHaveAttribute('aria-current', 'page')
+  await page.getByRole('button', { name: 'Expand sidebar' }).click()
+  await expect(finance).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Sign out' })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  await page.setViewportSize({ width: 390, height: 820 })
+  await expect(navigation).toBeHidden()
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await expect(payments).toBeVisible()
+  if (process.env.CAPTURE_DASHBOARD)
+    await page.screenshot({ path: '/workspace/scratch/tanaad-sidebar-390.png' })
+  await navigation.getByRole('link', { name: 'Dashboard' }).click()
+  await expect(navigation).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'College overview' })).toBeVisible()
+})

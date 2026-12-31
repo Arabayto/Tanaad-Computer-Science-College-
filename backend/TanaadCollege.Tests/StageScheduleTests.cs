@@ -5,6 +5,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.IO;
 using System.Linq;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -425,6 +426,59 @@ namespace TanaadCollege.Tests
             request.SectionName = "Diploma Evening B";
             Assert.IsType<ConflictObjectResult>(await controller.CreateSection(request));
             Assert.False(await _db.ClassSections.AnyAsync(s => s.SectionName == request.SectionName));
+        }
+
+        [Fact]
+        public async Task DashboardCollections_BucketsSomaliaDaysAndExcludesVoidsAndOtherBranches()
+        {
+            var diploma = await DiplomaAsync();
+            var intake = await IntakeAsync();
+            var branches = await _db.Branches.OrderBy(branch => branch.Id).ToListAsync();
+            var localDay = DateTime.UtcNow.AddHours(3).Date.AddDays(-1);
+            var dayStartUtc = localDay.AddHours(-3);
+
+            async Task AddPaymentAsync(int branchId, string receipt, DateTime date, decimal amount, bool voided = false)
+            {
+                var student = await SeedStudentAsync(branchId);
+                var enrollment = new Enrollment
+                {
+                    StudentId = student.Id, CourseId = diploma.Id, IntakeId = intake.Id,
+                    BranchId = branchId, StartDate = localDay, ExpectedEndDate = localDay.AddMonths(9),
+                    TuitionFee = 185m, TotalExpectedAmount = 185m, Status = "Active"
+                };
+                _db.Payments.Add(new Payment
+                {
+                    StudentId = student.Id, Enrollment = enrollment, BranchId = branchId,
+                    ReceiptNumber = receipt, PaymentDate = date, Amount = amount, IsVoided = voided
+                });
+                await _db.SaveChangesAsync();
+            }
+
+            await AddPaymentAsync(branches[0].Id, "DASH-01", dayStartUtc, 15m);
+            await AddPaymentAsync(branches[0].Id, "DASH-02", dayStartUtc.AddMinutes(-1), 20m);
+            await AddPaymentAsync(branches[0].Id, "DASH-03", dayStartUtc, 50m, voided: true);
+            await AddPaymentAsync(branches[1].Id, "DASH-04", dayStartUtc, 40m);
+            await AddPaymentAsync(branches[0].Id, "DASH-05", dayStartUtc.AddDays(-30), 60m);
+
+            async Task<JsonElement[]> GetHistoryAsync(string user)
+            {
+                var controller = new DashboardController(_db, new BranchScopeService(_db))
+                { ControllerContext = await ContextForAsync(user) };
+                var response = Assert.IsType<OkObjectResult>(await controller.GetDashboard());
+                return JsonSerializer.SerializeToElement(response.Value)
+                    .GetProperty("CollectionsHistory").EnumerateArray().ToArray();
+            }
+
+            var cashier = await GetHistoryAsync("cashier");
+            Assert.Equal(30, cashier.Length);
+            Assert.Equal(35m, cashier.Sum(day => day.GetProperty("Amount").GetDecimal()));
+            Assert.Equal(localDay.ToString("yyyy-MM-dd"), cashier[^2].GetProperty("Date").GetString());
+            Assert.Equal(15m, cashier[^2].GetProperty("Amount").GetDecimal());
+            Assert.Equal(20m, cashier[^3].GetProperty("Amount").GetDecimal());
+
+            var manager = await GetHistoryAsync("manager");
+            Assert.Equal(75m, manager.Sum(day => day.GetProperty("Amount").GetDecimal()));
+            Assert.Equal(55m, manager[^2].GetProperty("Amount").GetDecimal());
         }
 
         [Fact]

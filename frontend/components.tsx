@@ -1,18 +1,7 @@
 import '@fortawesome/fontawesome-free/css/fontawesome.min.css'
 import { createRoot } from 'react-dom/client'
 import * as Alert from '@radix-ui/react-alert-dialog'
-import {
-  Trash2,
-  Pencil,
-  ArrowLeftRight,
-  CircleAlert,
-  GraduationCap,
-  BookOpen,
-  CalendarDays,
-  Wallet,
-  Scale,
-  Users,
-} from 'lucide-react'
+import { Trash2, Pencil, ArrowLeftRight, CircleAlert } from 'lucide-react'
 import './design.css'
 
 type Student = {
@@ -136,50 +125,6 @@ export function studentDirectory(rows: Student[], actions: Actions) {
         {rows.map((s) => (
           <StudentRow key={s.id} s={s} actions={actions} />
         ))}
-      </section>
-    </div>
-  )
-}
-
-const icons = [GraduationCap, Users, Wallet, Scale, BookOpen, CalendarDays]
-export function dashboardOverview(metrics: [string, string, string | number, string][], active: number) {
-  const total = Number(metrics[0][2])
-  const share = total > 0 ? Math.round((active * 100) / total) : 0
-  return (
-    <div id="overview">
-      <section className="metrics" aria-label="College overview">
-        {metrics.map(([, label, value, hint], index) => {
-          const Icon = icons[index]
-          return (
-            <article key={label}>
-              <span>
-                <Icon size={21} />
-              </span>
-              <div>
-                <h3>{label}</h3>
-                <strong>{value}</strong>
-                <small>{hint}</small>
-              </div>
-              {index === 0 && total > 0 && (
-                <div className="active-share" aria-label={share + '% active'}>
-                  <svg viewBox="0 0 40 40" aria-hidden="true">
-                    <circle cx="20" cy="20" r="17" stroke="#fff" />
-                    <circle
-                      cx="20"
-                      cy="20"
-                      r="17"
-                      stroke="currentColor"
-                      pathLength="100"
-                      strokeDasharray={share + ' 100'}
-                      transform="rotate(-90 20 20)"
-                    />
-                  </svg>
-                  {share}%
-                </div>
-              )}
-            </article>
-          )
-        })}
       </section>
     </div>
   )
