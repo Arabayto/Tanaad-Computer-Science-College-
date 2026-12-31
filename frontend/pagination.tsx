@@ -196,6 +196,7 @@ function goPaymentPage(delta) {
   renderCurrentView()
 }
 function serverPager(pageState, noun, goFn) {
+  if (pageState.totalPages <= 1) return null
   const total = num(pageState.total)
   const start = total === 0 ? 0 : (pageState.page - 1) * pageState.limit + 1
   const end = Math.min(total, pageState.page * pageState.limit)

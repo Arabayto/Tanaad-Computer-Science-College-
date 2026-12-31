@@ -39,7 +39,7 @@ function toggleEnrollmentCheck(id, checked) {
 }
 function updateBulkCount() {
   const summary = document.getElementById('selection-summary')
-  if (summary) summary.textContent = `(${Object.keys(ui.enrollmentChecked).length} selected)`
+  if (summary) summary.textContent = `${Object.keys(ui.enrollmentChecked).length} selected`
   const el = document.getElementById('bulk-count')
   if (el) el.textContent = `${Object.keys(ui.enrollmentChecked).length} selected`
 }

@@ -1,9 +1,12 @@
-import { num, todayInput, fmtDate, titleCase, badge, emptyState, plural, initials } from './format'
+import { num, todayInput, fmtDate, titleCase, emptyState, plural } from './format'
 import { ui, state } from './store'
-import { sectionTimeSortKey, sectionDisplayLabel, sectionDisplayParts } from './options'
+import { sectionTimeSortKey, sectionDisplayLabel, sectionComboOption } from './options'
 import { scopedIntakeName, currentView, navigate } from './navigation'
 import { mount } from './runtime'
 import { dateInput } from './dates'
+import { comboInput } from './combobox'
+import { FeatureHead, RecordIdentity } from './records'
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Grid3X3 } from 'lucide-react'
 import { confirmAction } from './forms'
 import { api, apiJson } from './session'
 import { btn, primaryBtn } from './actions'
@@ -29,6 +32,7 @@ export { renderAttendance, loadAttendance }
 let attendanceSeq = 0
 let attModel = null // { section, dates, students, cells: Map }
 let attPendingMarkAll = false
+let attendanceSaving = false
 const ATT_STATUSES = ['Present', 'Absent', 'Late', 'Excused']
 const ATT_LETTER = { Present: 'P', Absent: 'A', Late: 'L', Excused: 'E' }
 const ATT_CELL_CLASS = {
@@ -245,12 +249,13 @@ function modelFromDailyGrids(gridsByDate, dates, markedCountByDate = {}) {
 function renderAttendance() {
   if (!ui.attendanceDate) ui.attendanceDate = todayInput()
   return (
-    <>
+    <div className="feature-workspace attendance-workspace">
+      <FeatureHead title="Class attendance" />
       <div id="attendance-toolbar">
         <div className="skeleton" style={{ height: '96px' }} aria-busy="true"></div>
       </div>
       <div id="attendance-grid"></div>
-    </>
+    </div>
   )
 }
 function attendanceVisibleSections() {
@@ -281,134 +286,114 @@ function renderAttendanceToolbar() {
   const sections = attendanceVisibleSections()
   const range = attendanceRange()
   const date = ui.attendanceDate || todayInput()
-  const scopeName = scopedIntakeName()
   mount(
     box,
-    <>
-      <div className="toolbar att-toolbar" style={{ marginBottom: '8px' }}>
-        <div className="seg att-view-seg" role="group" aria-label="Attendance view">
-          {[
-            ['roster', 'Roster'],
-            ['sheet', 'Sheet'],
-          ].map(([view, label]) => (
+    <section className="card attendance-controls" aria-label="Attendance controls">
+      <div className="attendance-section-picker">
+        <span className="record-avatar">
+          <CalendarDays size={17} aria-hidden="true" />
+        </span>
+        <div>
+          <span className="attendance-control-label">Class section</span>
+          {sections.length ? (
+            comboInput(
+              'attendanceSection',
+              sections.map((section) => ({
+                ...sectionComboOption(section),
+                value: section.sectionId ?? section.id,
+                label: sectionDisplayLabel(section, true),
+                allowDuplicateLabel: true,
+              })),
+              ui.attendanceSectionId,
+              {
+                placeholder: 'Find a class by time, course or branch',
+                ariaLabel: 'Class section',
+                forceCombo: true,
+                onChange: (event) => attendancePickSection(event.currentTarget.value),
+              },
+            )
+          ) : (
+            <p className="record-detail">No Diploma in ICT sections yet.</p>
+          )}
+        </div>
+      </div>
+      <div className="attendance-controls-bottom">
+        <div className="record-tabs" role="group" aria-label="Attendance view">
+          {(
+            [
+              ['roster', 'Daily roster', ClipboardList],
+              ['sheet', 'Attendance sheet', Grid3X3],
+            ] as const
+          ).map(([view, label, Icon]) => (
             <button
               type="button"
+              key={view}
+              className="tab"
               aria-pressed={ui.attendanceView === view}
-              className="seg-p"
-              onClick={() => {
-                attendanceSetView(view)
-              }}
+              onClick={() => attendanceSetView(view)}
             >
-              {label}
+              <Icon size={15} aria-hidden="true" /> {label}
             </button>
           ))}
         </div>
-        {ui.attendanceView === 'sheet' ? (
-          <div className="seg att-view-seg" role="group" aria-label="Sheet range">
-            {['week', 'month'].map((mode) => (
-              <button
-                type="button"
-                aria-pressed={ui.attendanceMode === mode}
-                className="seg-p"
-                onClick={() => {
-                  attendanceSetMode(mode)
-                }}
-              >
-                {mode === 'week' ? 'Week' : 'Month'}
-              </button>
-            ))}
-          </div>
-        ) : (
-          ''
-        )}
-        <span className="att-date-nav">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            aria-label="Previous"
-            onClick={() => {
-              attendanceShift(-1)
-            }}
-          >
-            <i className="fa-solid fa-chevron-left"></i>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              attendanceGoToday()
-            }}
-          >
-            Today
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            aria-label="Next"
-            onClick={() => {
-              attendanceShift(1)
-            }}
-          >
-            <i className="fa-solid fa-chevron-right"></i>
-          </button>
-        </span>
-        <strong className="att-date-label">
-          {ui.attendanceView === 'roster' ? friendlyDate(date) : range.label}
-        </strong>
-        <span className="fk-toolbar-control att-date-picker">
-          {dateInput(
-            'attendanceJump',
-            date,
-            {},
-            {
-              ariaLabel: 'Jump to date',
-              onChange: (event) => {
-                attendanceJumpToDate(event.currentTarget.value)
-              },
-            },
+        <div className="attendance-period">
+          {ui.attendanceView === 'sheet' && (
+            <div className="record-tabs" role="group" aria-label="Sheet range">
+              {['week', 'month'].map((mode) => (
+                <button
+                  type="button"
+                  key={mode}
+                  className="tab"
+                  aria-pressed={ui.attendanceMode === mode}
+                  onClick={() => attendanceSetMode(mode)}
+                >
+                  {mode === 'week' ? 'Week' : 'Month'}
+                </button>
+              ))}
+            </div>
           )}
-        </span>
+          <div className="attendance-date-tools">
+            <button
+              type="button"
+              className="btn btn-secondary attendance-arrow"
+              aria-label="Previous date or period"
+              onClick={() => attendanceShift(-1)}
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+            </button>
+            {dateInput(
+              'attendanceJump',
+              date,
+              {},
+              {
+                ariaLabel: 'Jump to date',
+                onChange: (event) => attendanceJumpToDate(event.currentTarget.value),
+              },
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary attendance-arrow"
+              aria-label="Next date or period"
+              onClick={() => attendanceShift(1)}
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+            {btn('Today', () => attendanceGoToday())}
+          </div>
+        </div>
       </div>
-      <div className="chip-row att-chip-row" role="group" aria-label="Class section">
-        {sections.length ? (
-          sections.map((sec) => {
-            const id = sec.sectionId ?? sec.id
-            const p = sectionDisplayParts(sec)
-            const count = num(sec.studentCount)
-            const otherIntake = scopeName && sec.intakeName && sec.intakeName !== scopeName
-            return (
-              <button
-                type="button"
-                className="section-chip"
-                aria-pressed={String(id) === String(ui.attendanceSectionId)}
-                title={sectionDisplayLabel(sec, true)}
-                onClick={() => {
-                  attendancePickSection(id)
-                }}
-              >
-                {p.time || 'No time'}
-                {p.branch ? ' · ' + titleCase(p.branch) : ''}
-                {count > 0 ? ` · ${count}` : ''}
-                {otherIntake ? badge(titleCase(sec.intakeName), 'neutral') : ''}
-              </button>
-            )
-          })
-        ) : (
-          <p className="text-sm" style={{ color: 'var(--text-2)' }}>
-            No Diploma in ICT sections yet.
-          </p>
-        )}
-      </div>
-    </>,
+      {ui.attendanceView === 'sheet' && <p className="attendance-range-label">{range.label}</p>}
+    </section>,
   )
 }
 async function attendanceSetView(view) {
-  if (ui.attendanceView === view) return
+  if (attendanceSaving || ui.attendanceView === view) return
   ui.attendanceView = view
   renderAttendanceToolbar()
   renderAttendanceSheet()
 }
 async function attendanceGuardUnsaved() {
+  if (attendanceSaving) return false
   if (!attDirtyCells(attModel).length) return true
   return confirmAction(
     'Unsaved attendance',
@@ -426,6 +411,7 @@ async function attendancePickSection(sectionId) {
     return
   }
   ui.attendanceSectionId = sectionId
+  renderAttendanceToolbar()
   loadAttendanceGrid()
 }
 async function attendanceSetMode(mode) {
@@ -617,12 +603,13 @@ function attCellContent(student, date) {
   const dirty = cell.status !== cell.original
   const isToday = date === todayInput()
   return (
-    <td className={`att-td ${isToday ? 'att-today-col' : ''}`}>
+    <td key={date} className={`att-td ${isToday ? 'att-today-col' : ''}`}>
       <button
         type="button"
         className={`att-cell ${ATT_CELL_CLASS[cell.status]} ${dirty ? 'att-dirty' : ''}`}
         data-student-id={student.studentId}
         data-date={date}
+        data-student-name={student.studentName}
         onClick={() => {
           attCycleCell(num(student.studentId), date)
         }}
@@ -696,14 +683,18 @@ function renderAttendanceSheet() {
           </button>
         </div>
       </div>
-      <p className="text-sm text-slate-600 bg-emerald-50 border border-emerald-100 rounded-xl px-3.5 py-2.5 mb-4">
-        <strong>How it works:</strong> click a cell to change it —
-        <strong className="text-emerald-700">P</strong> = Present,
-        <strong className="text-rose-700">A</strong> = Absent,
-        <strong className="text-amber-700">L</strong> = Late,
-        <strong className="text-blue-700">E</strong> = Excused. Blank = not marked yet. When you finish, press{' '}
-        <strong>Save</strong>. The % counts Present + Late out of the days marked.
-      </p>
+      <div className="attendance-legend" aria-label="Sheet legend">
+        {ATT_STATUSES.map((status) => (
+          <span key={status}>
+            <b className={ATT_CELL_CLASS[status]}>{ATT_LETTER[status]}</b>
+            {status}
+          </span>
+        ))}
+        <span>
+          <b className="att-blank">·</b> Not marked
+        </span>
+        <span className="record-detail">Select a cell to change its mark.</span>
+      </div>
     </>
   )
   if (!students.length) {
@@ -743,14 +734,17 @@ function renderAttendanceSheet() {
     <section className="bg-white rounded-2xl border border-slate-200 p-4 md:p-5 att-sheet-card">
       {header}
       <div className="att-wrap custom-scrollbar">
-        <table className="att-sheet">
+        <table
+          className={`att-sheet ${ui.attendanceMode === 'week' ? 'att-week' : ''}`}
+          aria-label="Attendance marks"
+        >
           <thead>
             <tr>
               <th className="att-student att-corner" scope="col">
                 Student
               </th>
               {attModel.dates.map((date) => (
-                <th scope="col" className={`att-date ${date === today ? 'att-today-head' : ''}`}>
+                <th scope="col" key={date} className={`att-date ${date === today ? 'att-today-head' : ''}`}>
                   <span
                     className={`block text-xs uppercase tracking-wide ${date === today ? 'text-amber-700' : 'text-slate-400'}`}
                   >
@@ -768,15 +762,12 @@ function renderAttendanceSheet() {
             </tr>
           </thead>
           <tbody>
-            {students.map((student, index) => (
-              <tr>
-                <td className="att-student">
-                  <span className="text-slate-300 font-semibold mr-1.5">{index + 1}</span>
-                  <span className="font-bold text-slate-900">{student.studentName || '—'}</span>
-                  <span className="block text-xs text-slate-400 font-mono ml-6">
-                    {student.studentCode || ''}
-                  </span>
-                </td>
+            {students.map((student) => (
+              <tr key={student.studentId}>
+                <th scope="row" className="att-student">
+                  <strong>{student.studentName || '—'}</strong>
+                  <small className="record-detail">{student.studentCode || ''}</small>
+                </th>
                 {attModel.dates.map((date) => attCellContent(student, date))}
                 {attTotalsContent(student)}
               </tr>
@@ -785,9 +776,7 @@ function renderAttendanceSheet() {
         </table>
       </div>
       <p className="text-xs text-slate-400 mt-3">
-        {range.label} · {students.length} students · scroll sideways to see{' '}
-        {ui.attendanceMode === 'month' ? 'the rest of the month' : 'all days'}; student names stay fixed on
-        the left.
+        {range.label} · {plural(students.length, 'student')}. Attendance % counts Present and Late marks.
       </p>
     </section>,
   )
@@ -828,18 +817,14 @@ function renderAttendanceRoster(section, students) {
   }
   mount(
     box,
-    <section className="card att-roster-card" style={{ padding: '0', overflow: 'hidden' }}>
-      <div style={{ padding: '16px 16px 8px' }} className="flex flex-wrap items-center gap-3 att-roster-head">
+    <section className="card att-roster-card">
+      <div className="att-roster-head">
         <div className="min-w-0">
-          <h2 className="font-semibold" style={{ fontSize: '16px', lineHeight: '24px' }}>
-            {sectionDisplayLabel(section, true) || 'Class'}
-          </h2>
-          <p className="text-sm" style={{ color: 'var(--text-2)' }}>
-            {plural(students.length, 'student')} · {friendlyDate(date)} · everyone starts Present, tap only
-            exceptions
+          <h2>{sectionDisplayLabel(section, true) || 'Class'}</h2>
+          <p className="record-detail">
+            {plural(students.length, 'student')} · {friendlyDate(date)}
           </p>
         </div>
-        <span className="spacer" style={{ flex: '1' }}></span>
         {btn(
           'Mark all present',
           () => {
@@ -849,23 +834,15 @@ function renderAttendanceRoster(section, students) {
           'fa-check-double',
         )}
       </div>
+      <p className="att-roster-hint">
+        Unmarked students will be saved as Present. Mark any exceptions before saving.
+      </p>
       <div className="att-roster-list">
         {students.map((student) => {
           const status = rosterStatus(student.studentId, date)
           return (
-            <div
-              className="flex flex-wrap items-center gap-3 att-student-row"
-              style={{ padding: '10px 16px', borderTop: '1px solid #f1f5f9' }}
-            >
-              <span className="avatar" aria-hidden="true">
-                {initials(student.studentName)}
-              </span>
-              <span className="min-w-0" style={{ flex: '1', minWidth: '160px' }}>
-                <span className="block font-semibold truncate">{titleCase(student.studentName || '—')}</span>
-                <span className="block text-xs mono" style={{ color: 'var(--text-3)' }}>
-                  {student.studentCode || ''}
-                </span>
-              </span>
+            <div className="att-student-row" key={student.studentId} data-roster-student={student.studentId}>
+              <RecordIdentity name={titleCase(student.studentName || '—')} detail={student.studentCode} />
               <span
                 className="seg att-status-seg"
                 role="group"
@@ -879,7 +856,9 @@ function renderAttendanceRoster(section, students) {
                 ].map(([label, cls]) => (
                   <button
                     type="button"
+                    key={label}
                     className={cls}
+                    data-roster-status={label}
                     aria-pressed={status === label}
                     onClick={() => {
                       rosterSetStatus(num(student.studentId), label)
@@ -894,9 +873,10 @@ function renderAttendanceRoster(section, students) {
         })}
       </div>
       <div className="sticky-save att-save-bar">
-        <span id="attendance-summary" className="text-sm font-semibold"></span>
-        <span style={{ flex: '1' }}></span>
-        <span id="attendance-unsaved" className="text-sm" style={{ color: 'var(--warning)' }}></span>
+        <div className="attendance-save-status" role="status">
+          <span id="attendance-summary"></span>
+          <span id="attendance-unsaved"></span>
+        </div>
         <button
           type="button"
           id="attendance-save"
@@ -914,19 +894,31 @@ function renderAttendanceRoster(section, students) {
   updateAttendanceSummary()
 }
 function rosterSetStatus(studentId, status) {
+  if (attendanceSaving) return
   const date = ui.attendanceDate || todayInput()
   const cell = attModel?.cells.get(attKey(studentId, date))
   if (!cell) return
   cell.status = status
-  renderAttendanceSheet()
+  refreshRosterRow(studentId, status)
+  updateAttendanceSummary()
+}
+function refreshRosterRow(studentId, status) {
+  document
+    .querySelectorAll<HTMLElement>(`[data-roster-student="${studentId}"] [data-roster-status]`)
+    .forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.rosterStatus === status))
+    })
 }
 function markAllPresentRoster() {
+  if (attendanceSaving || !attModel) return
   const date = ui.attendanceDate || todayInput()
   for (const student of attModel.students) {
     const cell = attModel.cells.get(attKey(student.studentId, date))
-    if (cell) cell.status = 'Present'
+    if (!cell) continue
+    cell.status = 'Present'
+    refreshRosterRow(student.studentId, 'Present')
   }
-  renderAttendanceSheet()
+  updateAttendanceSummary()
 }
 function updateAttendanceSummary() {
   const el = document.getElementById('attendance-summary')
@@ -943,7 +935,8 @@ function updateAttendanceSummary() {
           : 'Save'
   const unsaved = document.getElementById('attendance-unsaved')
   if (unsaved) unsaved.textContent = dirtyCount ? plural(dirtyCount, 'unsaved change') : ''
-  if (saveButton) saveButton.classList.toggle('opacity-60', dirtyCount === 0)
+  if (saveButton)
+    saveButton.classList.toggle('opacity-60', dirtyCount === 0 && ui.attendanceView !== 'roster')
   if (!el) return
   const today = ui.attendanceView === 'roster' ? ui.attendanceDate || todayInput() : todayInput()
   const counts = { Present: 0, Absent: 0, Late: 0, Excused: 0, blank: 0 }
@@ -968,10 +961,15 @@ function updateAttendanceSummary() {
   }
 }
 function refreshAttCellButton(studentId, date) {
-  const button = document.querySelector(`.att-cell[data-student-id="${studentId}"][data-date="${date}"]`)
+  const button = document.querySelector<HTMLButtonElement>(
+    `.att-cell[data-student-id="${studentId}"][data-date="${date}"]`,
+  )
   const cell = attModel?.cells.get(attKey(studentId, date))
   if (!button || !cell) return
+  const status = cell.status || 'not marked'
   button.textContent = ATT_LETTER[cell.status] || ''
+  button.setAttribute('aria-label', `${button.dataset.studentName}, ${fmtDate(date)}, ${status}`)
+  button.title = `${button.dataset.studentName} · ${fmtDate(date)}: ${status} — click to change`
   button.className = `att-cell ${ATT_CELL_CLASS[cell.status]} ${cell.status !== cell.original ? 'att-dirty' : ''}`
 }
 function refreshAttRowTotals(studentId) {
@@ -980,6 +978,7 @@ function refreshAttRowTotals(studentId) {
   if (cell && student) mount(cell, attTotalsContent(student).props.children)
 }
 function attCycleCell(studentId, date) {
+  if (attendanceSaving) return
   const cell = attModel?.cells.get(attKey(studentId, date))
   if (!cell) return
   // Blank -> P -> A -> L -> E -> back to P. A cell that was blank when
@@ -993,7 +992,7 @@ function attCycleCell(studentId, date) {
   updateAttendanceSummary()
 }
 async function markAllPresentToday() {
-  if (!attModel) return
+  if (attendanceSaving || !attModel) return
   const today = todayInput()
   if (!attModel.dates.includes(today)) {
     if (!(await attendanceGuardUnsaved())) return
@@ -1015,6 +1014,7 @@ async function markAllPresentToday() {
   showToast('Everyone marked Present for today. Press Save to keep it.', 'info')
 }
 async function saveAttendance() {
+  if (attendanceSaving) return
   if (!attModel || !ui.attendanceSectionId) {
     showToast('Nothing to save.', 'error')
     return
@@ -1040,29 +1040,35 @@ async function saveAttendance() {
       status: cell.status,
     })
   }
-  const saveButton = document.getElementById('attendance-save')
-  if (saveButton) (saveButton as HTMLButtonElement).disabled = true
+  const model = attModel
+  const classSectionId = num(ui.attendanceSectionId)
+  attendanceSaving = true
+  const saveButton = document.querySelector<HTMLButtonElement>('#attendance-save')
+  if (saveButton) saveButton.disabled = true
+  const label = document.getElementById('attendance-save-label')
+  if (label) label.textContent = 'Saving…'
   let savedCount = 0
   const failures: any[] = []
   for (const [date, marks] of [...byDate.entries()].sort()) {
     try {
       await apiJson('/api/attendance/mark', 'POST', {
-        classSectionId: num(ui.attendanceSectionId),
+        classSectionId,
         date,
         marks,
       })
       savedCount += marks.length
       for (const mark of marks) {
-        const cell = attModel.cells.get(attKey(mark.studentId, date))
-        if (cell) cell.original = cell.status
-        refreshAttCellButton(mark.studentId, date)
+        const cell = model.cells.get(attKey(mark.studentId, date))
+        if (cell) cell.original = mark.status
+        if (model === attModel) refreshAttCellButton(mark.studentId, date)
       }
     } catch (err) {
       failures.push(`${fmtDate(date)}: ${err.message}`)
     }
   }
-  if (saveButton) (saveButton as HTMLButtonElement).disabled = false
-  updateAttendanceSummary()
+  attendanceSaving = false
+  if (saveButton) saveButton.disabled = false
+  if (model === attModel) updateAttendanceSummary()
   if (failures.length) {
     showToast(`Saved ${savedCount} mark(s), but some failed — ${failures.join('; ')}`, 'error')
     return
@@ -1072,7 +1078,7 @@ async function saveAttendance() {
   try {
     const data = await api(`/api/attendance/sections?date=${encodeURIComponent(todayInput())}`)
     state.attendanceSections = Array.isArray(data) ? data : data?.sections || state.attendanceSections
-    renderAttendanceToolbar()
+    if (currentView() === 'attendance') renderAttendanceToolbar()
   } catch {
     /* counts refresh is best-effort; the marks are saved */
   }

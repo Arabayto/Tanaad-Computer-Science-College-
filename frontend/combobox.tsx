@@ -12,6 +12,7 @@ type Choice = {
 }
 type Config = {
   placeholder?: string
+  ariaLabel?: string
   required?: boolean
   disabled?: boolean
   forceCombo?: boolean
@@ -55,6 +56,7 @@ export function comboInput(
     const attrs = { required: opts.required, disabled: opts.disabled, onChange: opts.onChange }
     return selectInput(name, normalized, selected, attrs, {
       placeholder: opts.placeholder || 'Select…',
+      ariaLabel: opts.ariaLabel,
       required: !!opts.required,
     })
   }
@@ -107,6 +109,7 @@ function Combo({
         ref={input}
         type="text"
         role="combobox"
+        aria-label={config.ariaLabel}
         className={'combo-text ' + inputCls}
         disabled={config.disabled}
         autoComplete="off"

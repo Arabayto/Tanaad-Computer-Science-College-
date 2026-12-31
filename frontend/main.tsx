@@ -8,6 +8,7 @@ import './dates'
 import './combobox'
 import './design.css'
 import './workspace.css'
+import './records.css'
 
 const root = createRoot(document.getElementById('root'))
 flushSync(() => root.render(<Shell />))

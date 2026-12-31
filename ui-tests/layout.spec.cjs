@@ -52,14 +52,16 @@ for (const width of [320, 390, 768, 1024, 1280, 1366, 1600]) {
       expect(overflow).toEqual([])
     }
     await page.locator('.directory-toolbar .filters-toggle').click()
-    if (process.env.CAPTURE) await page.screenshot({ path: '/tmp/students' + width + '.png' })
+    if (process.env.CAPTURE_RECORDS && (width === 390 || width === 1280))
+      await page.screenshot({ path: `/workspace/scratch/tanaad-students-${width}.png`, animations: 'disabled' })
   })
 }
 test('bulk selection, keyboard cancellation and dashboard navigation', async ({ page }) => {
   await page.getByLabel('Select Hodan Ali').check()
   await expect(page.locator('#selection-summary')).toContainText('1 selected')
-  const button = page.getByTitle('Delete student').first()
+  const button = page.getByRole('button', { name: 'Actions for Hodan Ali' })
   await button.click()
+  await page.getByRole('menuitem', { name: 'Delete student' }).click()
   await expect(page.getByRole('alertdialog')).toContainText('Hodan Ali')
   await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
   await page.keyboard.press('Escape')
@@ -91,7 +93,10 @@ test('phone edit form and cashier permissions', async ({ page }) => {
   await page.route('**/api/auth/me', (route) => route.fulfill({ json: { role: 'Cashier', id: 2 } }))
   await page.goto('/?role=cashier#students')
   await expect(page.locator('.directory-row')).toHaveCount(4)
-  await expect(page.getByTitle('Delete student')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Actions for Hodan Ali' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Transfer branch' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Delete student' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await page.getByTitle('Edit student').first().click()
   await expect(page.locator('.fk-modal-title')).toContainText('Edit Student')
   expect(await page.locator('.fk-modal-body').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
@@ -103,7 +108,8 @@ test('confirm sends one delete request to the mock API', async ({ page }) => {
     if (route.request().method() === 'DELETE') deletes++
     await route.fulfill({ status: 409, json: { message: 'Student has enrollments' } })
   })
-  await page.getByTitle('Delete student').first().click()
+  await page.getByRole('button', { name: 'Actions for Hodan Ali' }).click()
+  await page.getByRole('menuitem', { name: 'Delete student' }).click()
   await page.getByRole('alertdialog').getByText('Delete student', { exact: true }).click()
   await expect(page.locator('#toast-container')).toContainText('Student has enrollments')
   expect(deletes).toBe(1)
@@ -402,4 +408,172 @@ test('sidebar groups, icon rail and account menu keep navigation accessible', as
   await navigation.getByRole('link', { name: 'Dashboard' }).click()
   await expect(navigation).toBeHidden()
   await expect(page.getByRole('heading', { name: 'College overview' })).toBeVisible()
+})
+
+test('payments keeps receipts and monthly balances usable at phone and laptop widths', async ({ page }) => {
+  const payment = {
+    id: 1,
+    studentId: 1,
+    studentName: 'Hodan Ali',
+    studentCode: 'STU-2026-0001',
+    receiptNumber: 'REC-2027-0142',
+    courseName: 'Diploma in ICT',
+    moduleName: 'A+ Month 1',
+    intakeName: 'January 2027 Batch',
+    branchName: 'Main campus',
+    feeMonth: '2027-01',
+    paymentDate: '2027-01-10T10:00:00Z',
+    paymentMethod: 'Zaad',
+    recordedBy: 'Test Manager',
+    amount: 15,
+  }
+  await page.clock.setFixedTime(new Date('2027-01-10T12:00:00Z'))
+  const ledger = [
+    payment,
+    {
+      ...payment,
+      id: 2,
+      studentName: 'Hassan Yusuf',
+      studentCode: 'STU-2026-0002',
+      receiptNumber: 'REC-2027-0141',
+      paymentMethod: 'Cash',
+      amount: 30,
+    },
+    {
+      ...payment,
+      id: 3,
+      studentName: 'Fatima Aden',
+      studentCode: 'STU-2026-0003',
+      receiptNumber: 'REC-2027-0140',
+      moduleName: 'Networking',
+      paymentMethod: 'E-Dahab',
+      amount: 20,
+    },
+    {
+      ...payment,
+      id: 4,
+      studentName: 'Ayaan Ali',
+      studentCode: 'STU-2026-0004',
+      receiptNumber: 'REC-2027-0139',
+      paymentMethod: 'Cash',
+      isVoided: true,
+    },
+  ]
+  await page.route('**/api/payments?**', (route) =>
+    route.fulfill({
+      json: {
+        data: ledger,
+        page: 1,
+        limit: 25,
+        total: ledger.length,
+        totalPages: 1,
+        summary: { collectedThisMonth: 65, filteredCollected: 65, totalPayments: 4, voidedCount: 1 },
+      },
+    }),
+  )
+  await page.route('**/api/payments/receipt/**', (route) => route.fulfill({ json: payment }))
+  await page.route('**/api/payments/monthly?**', (route) =>
+    route.fulfill({
+      json: [
+        {
+          ...payment,
+          enrollmentId: 1,
+          totalPaid: 15,
+          paymentStatus: 'Partial',
+          currentStageLabel: 'A+ Month 2',
+          currentStageDue: 15,
+          months: [{ month: '2027-01', label: 'A+ Month 1', status: 'Paid', paid: 15, balance: 0 }],
+        },
+      ],
+    }),
+  )
+  await page.goto('/#payments')
+  const receiptLink = page.getByRole('button', { name: payment.receiptNumber, exact: true })
+  await expect(receiptLink).toBeVisible()
+  for (const width of [320, 390, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 850 })
+    await expect(receiptLink).toBeVisible()
+    expect(
+      await page.locator('#main-view').evaluate((element) => element.scrollWidth - element.clientWidth),
+    ).toBe(0)
+    if (width === 1280) expect(await page.locator('.financial-table thead').isVisible()).toBe(true)
+    if (process.env.CAPTURE_RECORDS && (width === 390 || width === 1280))
+      await page.screenshot({ path: `/workspace/scratch/tanaad-payments-${width}.png`, animations: 'disabled' })
+  }
+  await receiptLink.click()
+  await expect(page.locator('#receipt-modal')).toBeVisible()
+  await expect(page.locator('#rcpt-num')).toHaveText(payment.receiptNumber)
+  await page.locator('#receipt-modal').getByRole('button', { name: 'Close' }).click()
+  await expect(receiptLink).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Actions for REC-2027-0139' })).toHaveCount(0)
+  await page.getByRole('button', { name: `Actions for ${payment.receiptNumber}` }).click()
+  await expect(page.getByRole('menuitem', { name: 'Void payment' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: 'Monthly tracking' }).click()
+  await expect(page.locator('#monthly-results')).toContainText('Hodan Ali')
+  await expect(page.locator('#monthly-summary')).toContainText('Collected in Jan 2027')
+})
+
+test('attendance roster saves exceptions and the sheet shows the same marks', async ({ page }) => {
+  const date = '2027-01-10'
+  await page.clock.setFixedTime(new Date(date + 'T12:00:00Z'))
+  const section = {
+    sectionId: 1,
+    sectionName: 'Evening A',
+    classTimeLabel: '6:30 PM–7:30 PM',
+    courseName: 'Diploma in ICT',
+    moduleName: 'A+ Month 1',
+    intakeName: 'January 2027 Batch',
+    branchName: 'Main campus',
+    studentCount: 2,
+  }
+  const students = [
+    { studentId: 1, studentName: 'Hodan Ali', studentCode: 'TC-0001', enrollmentId: 1 },
+    { studentId: 2, studentName: 'Hassan Yusuf', studentCode: 'TC-0002', enrollmentId: 2 },
+  ]
+  let request
+  await page.route('**/api/attendance/sections?**', (route) => route.fulfill({ json: [section] }))
+  await page.route('**/api/attendance/grid?**', (route) =>
+    route.fulfill({ json: { students, section, records: [] } }),
+  )
+  await page.route('**/api/attendance/mark', async (route) => {
+    request = route.request().postDataJSON()
+    return route.fulfill({ json: { message: 'Saved' } })
+  })
+  await page.setViewportSize({ width: 390, height: 850 })
+  await page.goto('/#attendance')
+  await expect(page.getByRole('combobox', { name: 'Class section' })).toHaveValue(/6:30 PM/)
+  const absent = page
+    .getByRole('group', { name: 'Attendance for Hodan Ali' })
+    .getByRole('button', { name: 'Absent' })
+  await absent.click()
+  await expect(absent).toHaveAttribute('aria-pressed', 'true')
+  await expect(absent).toBeFocused()
+  await expect(page.locator('#attendance-summary')).toContainText('1 absent')
+  await page.getByRole('button', { name: 'Save attendance' }).click()
+  await expect
+    .poll(() => request)
+    .toMatchObject({
+      date,
+      classSectionId: 1,
+      marks: [
+        { studentId: 1, enrollmentId: 1, status: 'Absent' },
+        { studentId: 2, enrollmentId: 2, status: 'Present' },
+      ],
+    })
+  await expect(page.locator('#toast-container')).toContainText('Attendance saved')
+  await expect(page.locator('#attendance-unsaved')).toBeEmpty()
+  if (process.env.CAPTURE_RECORDS) {
+    await expect(page.locator('#toast-container')).not.toContainText('Attendance saved')
+    await page.locator('.att-roster-head').evaluate((element) => element.scrollIntoView({ block: 'start' }))
+    await page.screenshot({ path: '/workspace/scratch/tanaad-attendance-390.png', animations: 'disabled' })
+  }
+  await page.getByRole('button', { name: 'Attendance sheet' }).click()
+  await expect(page.getByRole('button', { name: /Hodan Ali, 10 Jan 2027, Absent/ })).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 850 })
+  expect(
+    await page.locator('.att-wrap').evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBe(0)
+  if (process.env.CAPTURE_RECORDS)
+    await page.screenshot({ path: '/workspace/scratch/tanaad-attendance-1280.png', animations: 'disabled' })
 })

@@ -1,3 +1,5 @@
+import { CalendarCheck, CircleOff, Clock3, ReceiptText, Users, Wallet } from 'lucide-react'
+import { FeatureHead, FeatureStats, RecordActions, RecordIdentity } from './records'
 import { Filters } from './filters'
 import { ui, state, reload } from './store'
 import {
@@ -29,7 +31,7 @@ import {
 import { mount } from './runtime'
 import { tableWrap } from './tables'
 import { stageInfo } from './fees'
-import { rowActions, primaryBtn, searchBox, filterControl, filterChips, btn } from './actions'
+import { primaryBtn, searchBox, filterControl, filterChips, btn } from './actions'
 import { comboInput } from './combobox'
 import { switchInput, field, numberInput, paymentMethodTiles, textareaInput } from './fields'
 import { onPaymentSearch, refreshPayments, serverPager, goPaymentPage } from './pagination'
@@ -130,115 +132,85 @@ function renderMonthlyResults() {
       state.monthlyCashMonth?.month === ui.monthlyMonth ? num(state.monthlyCashMonth.amount) : 0
     mount(
       summaryBox,
-      [
-        [`Collected in ${monthLabel}`, money(cashMonth)],
-        [`Paid for ${monthLabel}`, `${paidCount} students · ${money(paidMonth)}`],
-        [`Missing ${monthLabel}`, `${missingRows.length} students`],
-        [`Due for ${monthLabel}`, money(dueMonth)],
-      ].map(([label, value]) => (
-        <span>
-          <span className="block text-xs font-semibold uppercase" style={{ color: 'var(--text-3)' }}>
-            {label}
-          </span>
-          <span className="block font-semibold" style={{ fontSize: '16px' }}>
-            {value}
-          </span>
-        </span>
-      )),
+      <FeatureStats
+        label={`Payment summary for ${monthLabel}`}
+        items={[
+          { label: `Collected in ${monthLabel}`, value: money(cashMonth), Icon: Wallet },
+          { label: `Paid by ${plural(paidCount, 'student')}`, value: money(paidMonth), Icon: CalendarCheck },
+          { label: 'Missing / partial', value: missingRows.length.toLocaleString(), Icon: Users },
+          { label: `Due for ${monthLabel}`, value: money(dueMonth), Icon: Clock3 },
+        ]}
+      />,
     )
   }
   mount(
     box,
     rows.length
       ? tableWrap(
-          [
-            'Student',
-            'Course / Batch',
-            'Branch',
-            monthLabel || 'Month',
-            'Current Stage',
-            'Current Stage Due',
-            'Stages Paid',
-            'Paid so far',
-            'Payment Status',
-            'Missing Stages',
-            '',
-          ],
-          rows.map((l) => {
-            const info = stageInfo(l, l.courseId, l.totalPaid)
-            const stageLabel = info?.label || l.currentStageLabel || '—'
-            const stageDue = info && info.due !== null ? info.due : l.currentStageDue
+          ['Student', 'Course & batch', monthLabel || 'Period', 'Stage', 'Paid so far', 'Actions'],
+          rows.map((ledger) => {
+            const info = stageInfo(ledger, ledger.courseId, ledger.totalPaid)
+            const stageLabel = info?.label || ledger.currentStageLabel || '—'
+            const stageDue = info && info.due !== null ? info.due : ledger.currentStageDue
+            const month = monthEntry(ledger)
+            const tone =
+              month?.status === 'Paid' ? 'success' : month?.status === 'Upcoming' ? 'neutral' : 'warning'
             return (
-              <tr className="hover:bg-slate-50">
-                <td className="px-4 py-3">
-                  <span className="font-bold text-slate-900">{l.studentName || '—'}</span>
-                  <span className="block text-xs text-slate-400 font-mono">
-                    {l.studentCode || ''}
-                    {l.studentPhone ? ' · ' + l.studentPhone : ''}
-                  </span>
+              <tr key={ledger.enrollmentId}>
+                <td>
+                  <RecordIdentity
+                    name={ledger.studentName || '—'}
+                    detail={[ledger.studentCode, ledger.studentPhone].filter(Boolean).join(' · ')}
+                  />
                 </td>
-                <td className="px-4 py-3">
-                  {l.courseName || '—'}
-                  <span className="block text-xs text-slate-400">
-                    {[l.moduleName, l.intakeName, l.primarySectionLabel || l.classTimeLabel]
+                <td>
+                  <strong>{ledger.courseName || '—'}</strong>
+                  <small className="record-detail">
+                    {[
+                      ledger.moduleName,
+                      ledger.intakeName,
+                      ledger.primarySectionLabel || ledger.classTimeLabel,
+                      ledger.branchName,
+                    ]
                       .filter(Boolean)
                       .join(' · ')}
-                  </span>
+                  </small>
                 </td>
-                <td className="px-4 py-3">{l.branchName || '—'}</td>
-                <td className="px-4 py-3">
-                  {(() => {
-                    const m = monthEntry(l)
-                    if (!m) return <span style={{ color: 'var(--text-3)' }}>—</span>
-                    const tone =
-                      m.status === 'Paid' ? 'success' : m.status === 'Upcoming' ? 'neutral' : 'danger'
-                    return (
-                      <>
-                        {badge(m.status, tone)}
-                        {
-                          <span className="block text-xs mt-1" style={{ color: 'var(--text-2)' }}>
-                            {m.label || ''}
-                            {num(m.paid) > 0 ? ' · paid ' + money(m.paid) : ''}
-                            {num(m.balance) > 0 ? ' · due ' + money(m.balance) : ''}
-                          </span>
-                        }
-                      </>
-                    )
-                  })()}
+                <td>
+                  {month ? badge(month.status, tone) : '—'}
+                  {month && (
+                    <small className="record-detail">
+                      {[
+                        month.label,
+                        num(month.paid) > 0 && `${money(month.paid)} paid`,
+                        num(month.balance) > 0 && `${money(month.balance)} due`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </small>
+                  )}
                 </td>
-                <td className="px-4 py-3 font-semibold">
-                  {stageLabel}
-                  {/certificate/i.test(stageLabel) ? <> {badge('Certificate', 'amber')}</> : ''}
+                <td>
+                  <strong>{stageLabel}</strong>
+                  <small className="record-detail">
+                    {money(stageDue)} due
+                    {info?.totalStages ? ` · ${num(info.paidStages)}/${num(info.totalStages)} paid` : ''}
+                  </small>
                 </td>
-                <td
-                  className={`px-4 py-3 font-semibold ${num(stageDue) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}
-                >
-                  {money(stageDue)}
+                <td>
+                  <strong className="ledger-amount">{money(ledger.totalPaid)}</strong>
+                  <small className="record-detail">{statusBadge(ledger.paymentStatus)}</small>
+                  {missingChips(ledger.missingMonths)}
                 </td>
-                <td className="px-4 py-3">
-                  {info?.totalStages ? `${num(info.paidStages)} / ${num(info.totalStages)}` : '—'}
-                </td>
-                <td className="px-4 py-3 whitespace-nowrap">
-                  <span className="text-emerald-700 font-bold">{money(l.totalPaid)}</span>
-                </td>
-                <td className="px-4 py-3">{statusBadge(l.paymentStatus || '—')}</td>
-                <td className="px-4 py-3">{missingChips(l.missingMonths)}</td>
-                <td className="px-4 py-3 text-right">
-                  {!l.allStagesPaid && l.enrollmentId
-                    ? rowActions([
-                        {
-                          label: 'Pay',
-                          icon: 'fa-dollar-sign',
-                          onClick: () => {
-                            openPaymentForm({ enrollmentId: num(l.enrollmentId) })
-                          },
-                        },
-                      ])
-                    : ''}
+                <td>
+                  {!ledger.allStagesPaid && ledger.enrollmentId
+                    ? btn('Pay', () => openPaymentForm({ enrollmentId: num(ledger.enrollmentId) }))
+                    : null}
                 </td>
               </tr>
             )
           }),
+          { className: 'financial-table' },
         )
       : emptyState('fa-wallet', 'No payment records match', 'Clear a filter or choose another month.'),
   )
@@ -249,198 +221,89 @@ function renderPayments() {
   // server-side; summary numbers are server aggregates over all
   // branch-scoped payments (due now still from enrollments).
   const rows = state.paymentPage.data || []
+  const showVoidActions = isManager() && rows.some((payment) => !payment.isVoided)
   const pageSummary = state.paymentPage.summary || {}
   const collectedMonth = num(pageSummary.collectedThisMonth)
   const dueNowTotal = (state.enrollments || [])
     .filter((e) => ['Active', 'Suspended'].includes(e.status))
     .reduce((sum, e) => sum + Math.max(0, num(e.dueNowAmount)), 0)
   const voided = num(pageSummary.voidedCount)
-  const summary = [
-    ['Collected this month', money(collectedMonth)],
-    ['Due now', money(dueNowTotal)],
-    ['Payments', num(pageSummary.totalPayments)],
-    ['Voided', voided],
-  ]
-  const tabs = (
-    <div className="tabs-row">
-      <span className="tabs" role="tablist" aria-label="Payments views">
-        {[
-          ['ledger', 'Ledger'],
-          ['monthly', 'Monthly tracking'],
-        ].map(([tab, label]) => (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={ui.paymentTab === tab}
-            className="tab"
-            onClick={() => {
-              ui.paymentTab = tab
-              renderCurrentView()
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </span>
-      <span style={{ flex: '1' }}></span>
-      {primaryBtn(
-        'Record payment',
-        () => {
-          openPaymentForm()
-        },
-        'fa-dollar-sign',
-      )}
-    </div>
+  const header = (
+    <FeatureHead title="Fee collections">
+      {primaryBtn('Record payment', () => openPaymentForm(), 'fa-plus')}
+    </FeatureHead>
   )
-  const summaryStrip = (
-    <div
-      id="monthly-summary"
-      className="card flex flex-wrap gap-6 summary-strip"
-      style={{ marginBottom: '16px', padding: '12px 16px' }}
-    >
-      {summary.map(([label, value]) => (
-        <span>
-          <span className="block text-xs font-semibold uppercase" style={{ color: 'var(--text-3)' }}>
-            {label}
-          </span>
-          <span className="block font-semibold" style={{ fontSize: '16px' }}>
-            {value}
-          </span>
-        </span>
+  const tabs = (
+    <div className="record-tabs" role="tablist" aria-label="Payments views">
+      {[
+        ['ledger', 'Transactions'],
+        ['monthly', 'Monthly tracking'],
+      ].map(([tab, label]) => (
+        <button
+          key={tab}
+          type="button"
+          role="tab"
+          aria-selected={ui.paymentTab === tab}
+          className="tab"
+          onClick={() => {
+            ui.paymentTab = tab
+            renderCurrentView()
+          }}
+        >
+          {label}
+        </button>
       ))}
     </div>
   )
+  const summary = [
+    { label: 'Collected this month', value: money(collectedMonth), Icon: Wallet },
+    { label: 'Fees due now', value: money(dueNowTotal), Icon: Clock3 },
+    { label: 'Payments', value: num(pageSummary.totalPayments).toLocaleString(), Icon: ReceiptText },
+    { label: 'Voided', value: voided.toLocaleString(), Icon: CircleOff },
+  ]
   if (ui.paymentTab === 'monthly') {
     return (
-      <>
+      <div className="feature-workspace">
+        {header}
         {tabs}
-        {summaryStrip}
-        {
-          <>
-            <div className="toolbar">
-              {searchBox(
-                ui.monthlySearch,
-                (event) => {
-                  ui.monthlySearch = event.currentTarget.value
-                  loadMonthlyLedgers()
-                },
-                'Search ID, name or phone…',
-              )}
-              <Filters
-                name="monthly"
-                active={
-                  [ui.monthlyCourse, ui.monthlyIntake, ui.monthlyMonth, ui.monthlyMissingOnly].filter(Boolean)
-                    .length
-                }
-              >
-                <div style={{ minWidth: '230px' }}>
-                  {comboInput(
-                    'monthlyCourse',
-                    courseComponentFilterOptions('All courses & components'),
-                    ui.monthlyCourse,
-                    {
-                      placeholder: 'Course / component',
-                      forceCombo: true,
-                      onChange: (event) => {
-                        ui.monthlyCourse = event.currentTarget.value
-                        loadMonthlyLedgers()
-                      },
-                    },
-                  )}
-                </div>
-                <div style={{ minWidth: '200px' }}>
-                  {comboInput(
-                    'monthlyIntake',
-                    [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)],
-                    ui.monthlyIntake,
-                    {
-                      placeholder: 'Select batch',
-                      onChange: (event) => {
-                        setIntakeScope(event.currentTarget.value)
-                      },
-                    },
-                  )}
-                </div>
-                <div style={{ minWidth: '170px' }}>
-                  {comboInput('monthlyMonthFilter', monthFilterOptions('All months'), ui.monthlyMonth, {
-                    placeholder: 'Month',
-                    onChange: (event) => {
-                      ui.monthlyMonth = event.currentTarget.value
-                      renderCurrentView()
-                    },
-                  })}
-                </div>
-                {switchInput('monthlyMissingOnly', ui.monthlyMissingOnly, {
-                  label: 'Missing only',
-                  onChange: (event) => {
-                    ui.monthlyMissingOnly = event.currentTarget.value === 'true'
-                    loadMonthlyLedgers()
-                  },
-                })}
-              </Filters>{' '}
-            </div>
-            <div id="monthly-results">{skeletonRows(4)}</div>
-          </>
-        }
-      </>
-    )
-  }
-  return (
-    <>
-      {tabs}
-      {summaryStrip}
-      {
-        <>
-          <div className="toolbar">
+        <div id="monthly-summary" aria-live="polite" />
+        <div className="card record-panel">
+          <div className="toolbar record-toolbar">
             {searchBox(
-              ui.paymentSearch,
+              ui.monthlySearch,
               (event) => {
-                onPaymentSearch(event.currentTarget)
+                ui.monthlySearch = event.currentTarget.value
+                loadMonthlyLedgers()
               },
-              'Search receipt or student…',
+              'Search ID, name or phone…',
             )}
             <Filters
-              name="payments"
+              name="monthly"
               active={
-                [
-                  ui.paymentCourse,
-                  ui.paymentMonth,
-                  ui.paymentIntake,
-                  ui.paymentFrom,
-                  ui.paymentTo,
-                  ui.paymentMethod,
-                ].filter(Boolean).length
+                [ui.monthlyCourse, ui.monthlyIntake, ui.monthlyMonth, ui.monthlyMissingOnly].filter(Boolean)
+                  .length
               }
             >
               <div style={{ minWidth: '230px' }}>
                 {comboInput(
-                  'paymentCourse',
+                  'monthlyCourse',
                   courseComponentFilterOptions('All courses & components'),
-                  ui.paymentCourse,
+                  ui.monthlyCourse,
                   {
                     placeholder: 'Course / component',
                     forceCombo: true,
                     onChange: (event) => {
-                      ui.paymentCourse = event.currentTarget.value
-                      refreshPayments()
+                      ui.monthlyCourse = event.currentTarget.value
+                      loadMonthlyLedgers()
                     },
                   },
                 )}
               </div>
-              <div style={{ minWidth: '170px' }}>
-                {comboInput('paymentMonthFilter', monthFilterOptions('All months'), ui.paymentMonth, {
-                  placeholder: 'Month',
-                  onChange: (event) => {
-                    ui.paymentMonth = event.currentTarget.value
-                    refreshPayments()
-                  },
-                })}
-              </div>
-              <div style={{ minWidth: '180px' }}>
+              <div style={{ minWidth: '200px' }}>
                 {comboInput(
-                  'paymentIntake',
+                  'monthlyIntake',
                   [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)],
-                  ui.paymentIntake,
+                  ui.monthlyIntake,
                   {
                     placeholder: 'Select batch',
                     onChange: (event) => {
@@ -449,208 +312,285 @@ function renderPayments() {
                   },
                 )}
               </div>
-              <span className="fk-toolbar-control">
-                {field(
-                  'From',
-                  dateInput(
-                    'paymentFrom',
-                    ui.paymentFrom,
-                    {},
-                    {
-                      ariaLabel: 'From date',
-                      onChange: (event) => {
-                        ui.paymentFrom = event.currentTarget.value
-                        refreshPayments()
-                      },
-                    },
-                  ),
-                )}
-              </span>
-              <span className="fk-toolbar-control">
-                {field(
-                  'To',
-                  dateInput(
-                    'paymentTo',
-                    ui.paymentTo,
-                    {},
-                    {
-                      ariaLabel: 'To date',
-                      onChange: (event) => {
-                        ui.paymentTo = event.currentTarget.value
-                        refreshPayments()
-                      },
-                    },
-                  ),
-                )}
-              </span>
-              {filterControl(
-                'paymentMethodFilter',
-                'Method',
+              <div style={{ minWidth: '170px' }}>
+                {comboInput('monthlyMonthFilter', monthFilterOptions('All months'), ui.monthlyMonth, {
+                  placeholder: 'Month',
+                  onChange: (event) => {
+                    ui.monthlyMonth = event.currentTarget.value
+                    renderCurrentView()
+                  },
+                })}
+              </div>
+              {switchInput('monthlyMissingOnly', ui.monthlyMissingOnly, {
+                label: 'Missing only',
+                onChange: (event) => {
+                  ui.monthlyMissingOnly = event.currentTarget.value === 'true'
+                  loadMonthlyLedgers()
+                },
+              })}
+            </Filters>{' '}
+          </div>
+          <div id="monthly-results">{skeletonRows(4)}</div>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="feature-workspace">
+      {header}
+      {state.paymentPage.loaded && !state.paymentPage.error && (
+        <FeatureStats items={summary} label="Payment summary" />
+      )}
+      {tabs}
+      <div className="card record-panel">
+        <div className="toolbar record-toolbar">
+          {searchBox(
+            ui.paymentSearch,
+            (event) => {
+              onPaymentSearch(event.currentTarget)
+            },
+            'Search receipt or student…',
+          )}
+          <Filters
+            name="payments"
+            active={
+              [
+                ui.paymentCourse,
+                ui.paymentMonth,
+                ui.paymentIntake,
+                ui.paymentFrom,
+                ui.paymentTo,
                 ui.paymentMethod,
-                [['', 'Method'], ...PAYMENT_METHODS.map((m) => [m, m])],
-                (event) => {
-                  ui.paymentMethod = event.currentTarget.value
-                  refreshPayments()
+              ].filter(Boolean).length
+            }
+          >
+            <div style={{ minWidth: '230px' }}>
+              {comboInput(
+                'paymentCourse',
+                courseComponentFilterOptions('All courses & components'),
+                ui.paymentCourse,
+                {
+                  placeholder: 'Course / component',
+                  forceCombo: true,
+                  onChange: (event) => {
+                    ui.paymentCourse = event.currentTarget.value
+                    refreshPayments()
+                  },
                 },
               )}
-            </Filters>
-            <span className="text-sm" style={{ color: 'var(--text-2)' }}>
-              {plural(state.paymentPage.total, 'payment')}
-              {state.paymentPage.loading || !state.paymentPage.loaded ? ' · Loading…' : ''}
+            </div>
+            <div style={{ minWidth: '170px' }}>
+              {comboInput('paymentMonthFilter', monthFilterOptions('All months'), ui.paymentMonth, {
+                placeholder: 'Month',
+                onChange: (event) => {
+                  ui.paymentMonth = event.currentTarget.value
+                  refreshPayments()
+                },
+              })}
+            </div>
+            <div style={{ minWidth: '180px' }}>
+              {comboInput(
+                'paymentIntake',
+                [{ value: '', label: 'All batches' }, ...batchComboOptions(state.intakes)],
+                ui.paymentIntake,
+                {
+                  placeholder: 'Select batch',
+                  onChange: (event) => {
+                    setIntakeScope(event.currentTarget.value)
+                  },
+                },
+              )}
+            </div>
+            <span className="fk-toolbar-control">
+              {field(
+                'From',
+                dateInput(
+                  'paymentFrom',
+                  ui.paymentFrom,
+                  {},
+                  {
+                    ariaLabel: 'From date',
+                    onChange: (event) => {
+                      ui.paymentFrom = event.currentTarget.value
+                      refreshPayments()
+                    },
+                  },
+                ),
+              )}
             </span>
-          </div>
-          {filterChips([
-            {
-              label: 'Course',
-              value: courseComponentFilterLabel(ui.paymentCourse),
-              clear: () => {
-                ui.paymentCourse = ''
+            <span className="fk-toolbar-control">
+              {field(
+                'To',
+                dateInput(
+                  'paymentTo',
+                  ui.paymentTo,
+                  {},
+                  {
+                    ariaLabel: 'To date',
+                    onChange: (event) => {
+                      ui.paymentTo = event.currentTarget.value
+                      refreshPayments()
+                    },
+                  },
+                ),
+              )}
+            </span>
+            {filterControl(
+              'paymentMethodFilter',
+              'Method',
+              ui.paymentMethod,
+              [['', 'Method'], ...PAYMENT_METHODS.map((m) => [m, m])],
+              (event) => {
+                ui.paymentMethod = event.currentTarget.value
                 refreshPayments()
               },
+            )}
+          </Filters>
+          <span className="text-sm" style={{ color: 'var(--text-2)' }}>
+            {plural(state.paymentPage.total, 'payment')}
+            {state.paymentPage.loading || !state.paymentPage.loaded ? ' · Loading…' : ''}
+          </span>
+        </div>
+        {filterChips([
+          {
+            label: 'Course',
+            value: courseComponentFilterLabel(ui.paymentCourse),
+            clear: () => {
+              ui.paymentCourse = ''
+              refreshPayments()
             },
-            {
-              label: 'Month',
-              value: ui.paymentMonth ? formatFeeMonth(ui.paymentMonth) : '',
-              clear: () => {
-                ui.paymentMonth = ''
-                refreshPayments()
-              },
+          },
+          {
+            label: 'Month',
+            value: ui.paymentMonth ? formatFeeMonth(ui.paymentMonth) : '',
+            clear: () => {
+              ui.paymentMonth = ''
+              refreshPayments()
             },
-            {
-              label: 'Method',
-              value: ui.paymentMethod,
-              clear: () => {
-                ui.paymentMethod = ''
-                refreshPayments()
-              },
+          },
+          {
+            label: 'Method',
+            value: ui.paymentMethod,
+            clear: () => {
+              ui.paymentMethod = ''
+              refreshPayments()
             },
-            {
-              label: 'From',
-              value: ui.paymentFrom ? fmtDate(ui.paymentFrom) : '',
-              clear: () => {
-                ui.paymentFrom = ''
-                refreshPayments()
-              },
+          },
+          {
+            label: 'From',
+            value: ui.paymentFrom ? fmtDate(ui.paymentFrom) : '',
+            clear: () => {
+              ui.paymentFrom = ''
+              refreshPayments()
             },
-            {
-              label: 'To',
-              value: ui.paymentTo ? fmtDate(ui.paymentTo) : '',
-              clear: () => {
-                ui.paymentTo = ''
-                refreshPayments()
-              },
+          },
+          {
+            label: 'To',
+            value: ui.paymentTo ? fmtDate(ui.paymentTo) : '',
+            clear: () => {
+              ui.paymentTo = ''
+              refreshPayments()
             },
-          ])}
-          {!state.paymentPage.loaded && !rows.length
-            ? skeletonRows(5)
-            : state.paymentPage.error && !rows.length
-              ? errorState(state.paymentPage.error, () => {
-                  state.paymentPage.loaded = false
-                  renderCurrentView()
-                })
-              : rows.length
-                ? tableWrap(
-                    [
-                      'Receipt',
-                      'Student',
-                      'Course / Intake',
-                      'Fee month',
-                      'Branch',
-                      'Date',
-                      'Method',
-                      'Amount',
-                      'Actions',
-                    ],
-                    rows.map((p) => (
-                      <tr className={p.isVoided ? 'opacity-60' : ''}>
-                        <td className="mono nowrap font-semibold">
-                          {p.receiptNumber}
-                          {p.isVoided ? statusBadge('Voided') : ''}
-                        </td>
-                        <td className="nowrap">
-                          <span className="font-semibold">{titleCase(p.studentName)}</span>
-                          <span className="block text-xs mono" style={{ color: 'var(--text-3)' }}>
-                            {p.studentCode}
-                            {p.studentPhone ? ' · ' + p.studentPhone : ''}
-                          </span>
-                        </td>
-                        <td>
-                          {titleCase(p.courseName)}
-                          {p.moduleName ? ` · ${p.moduleName}` : ''}
-                          <span className="block text-xs" style={{ color: 'var(--text-3)' }}>
-                            {titleCase(p.intakeName)}
-                          </span>
-                        </td>
-                        <td className="nowrap">{formatFeeMonth(p.feeMonth)}</td>
-                        <td className="nowrap">{titleCase(p.branchName || '—')}</td>
-                        <td className="nowrap">
-                          {fmtDate(p.paymentDate)}
-                          <span className="block text-xs" style={{ color: 'var(--text-3)' }}>
-                            by {p.recordedBy || ''}
-                          </span>
-                        </td>
-                        <td className="nowrap">{p.paymentMethod}</td>
-                        <td
-                          className={`num font-semibold ${p.isVoided ? 'line-through' : ''}`}
-                          {...(p.isVoided ? {} : { style: { color: 'var(--success)' } })}
+          },
+        ])}
+        {!state.paymentPage.loaded && !rows.length
+          ? skeletonRows(5)
+          : state.paymentPage.error && !rows.length
+            ? errorState(state.paymentPage.error, () => {
+                state.paymentPage.loaded = false
+                renderCurrentView()
+              })
+            : rows.length
+              ? tableWrap(
+                  [
+                    'Student',
+                    'Receipt',
+                    'Course & batch',
+                    'Method',
+                    'Amount',
+                    ...(showVoidActions ? ['Actions'] : []),
+                  ],
+                  rows.map((payment) => (
+                    <tr key={payment.id} className={payment.isVoided ? 'payment-voided' : ''}>
+                      <td>
+                        <RecordIdentity
+                          name={titleCase(payment.studentName) || '—'}
+                          detail={[payment.studentCode, payment.studentPhone].filter(Boolean).join(' · ')}
+                        />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="record-title receipt-link"
+                          onClick={() => showReceiptModal(payment.receiptNumber)}
                         >
-                          {money(p.amount)}
-                        </td>
-                        <td className="num nowrap">
-                          {rowActions(
-                            [
-                              {
-                                label: 'Receipt',
-                                icon: 'fa-eye',
-                                onClick: () => {
-                                  showReceiptModal(p.receiptNumber)
+                          {payment.receiptNumber}
+                        </button>
+                        <small className="record-detail">{fmtDate(payment.paymentDate)}</small>
+                      </td>
+                      <td>
+                        <strong>
+                          {titleCase(payment.courseName)}
+                          {payment.moduleName ? ` · ${payment.moduleName}` : ''}
+                        </strong>
+                        <small className="record-detail">
+                          {[
+                            titleCase(payment.intakeName),
+                            titleCase(payment.branchName),
+                            payment.feeMonth && formatFeeMonth(payment.feeMonth),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </small>
+                      </td>
+                      <td>
+                        <span className="payment-method">{payment.paymentMethod}</span>
+                        {payment.recordedBy && (
+                          <small className="record-detail">By {payment.recordedBy}</small>
+                        )}
+                      </td>
+                      <td>
+                        <strong className="ledger-amount">{money(payment.amount)}</strong>
+                        {payment.isVoided && <small className="record-detail">{statusBadge('Voided')}</small>}
+                      </td>
+                      {showVoidActions && (
+                        <td>
+                          {!payment.isVoided && (
+                            <RecordActions
+                              label={`Actions for ${payment.receiptNumber}`}
+                              items={[
+                                {
+                                  label: 'Void payment',
+                                  icon: 'fa-ban',
+                                  danger: true,
+                                  onClick: () => voidPayment(payment.id),
                                 },
-                              },
-                              isManager() && !p.isVoided
-                                ? {
-                                    label: 'Void payment',
-                                    icon: 'fa-ban',
-                                    danger: true,
-                                    onClick: () => {
-                                      voidPayment(p.id)
-                                    },
-                                  }
-                                : null,
-                            ],
-                            {
-                              disabled: {
-                                edit: 'Payments are not edited — void instead',
-                                delete: p.isVoided ? 'Already voided' : 'Void payment — Manager only',
-                              },
-                            },
+                              ]}
+                            />
                           )}
                         </td>
-                      </tr>
-                    )),
-                    {
-                      serverPaged: true,
-                      className: 'tbl-fixed',
-                      colWidths: [8.5, 17, 14.5, 8, 8.5, 10, 8, 8, 17.5],
-                    },
-                  )
-                : emptyState(
-                    'fa-wallet',
-                    'No payments found',
-                    'Record a payment or clear the filters.',
-                    <div className="mt-4">
-                      {primaryBtn(
-                        'Record payment',
-                        () => {
-                          openPaymentForm()
-                        },
-                        'fa-dollar-sign',
                       )}
-                    </div>,
-                  )}
-          {serverPager(state.paymentPage, 'payment', goPaymentPage)}
-        </>
-      }
-    </>
+                    </tr>
+                  )),
+                  { serverPaged: true, className: 'financial-table' },
+                )
+              : emptyState(
+                  'fa-wallet',
+                  'No payments found',
+                  'Record a payment or clear the filters.',
+                  <div className="mt-4">
+                    {primaryBtn(
+                      'Record payment',
+                      () => {
+                        openPaymentForm()
+                      },
+                      'fa-dollar-sign',
+                    )}
+                  </div>,
+                )}
+        {serverPager(state.paymentPage, 'payment', goPaymentPage)}
+      </div>
+    </div>
   )
 }
 
@@ -873,7 +813,9 @@ async function voidPayment(paymentId) {
 }
 
 let currentReceipt = null
+let receiptReturnFocus: HTMLElement | null = null
 async function showReceiptModal(receiptNumber) {
+  const source = document.activeElement
   try {
     currentReceipt = await api(`/api/payments/receipt/${encodeURIComponent(receiptNumber)}`)
   } catch (err) {
@@ -903,6 +845,7 @@ async function showReceiptModal(receiptNumber) {
   )
   set('rcpt-recorded-by', r.recordedBy)
   const modal = document.getElementById('receipt-modal')
+  receiptReturnFocus = source instanceof HTMLElement ? source : null
   modal.classList.remove('hidden')
   modal.classList.add('flex')
   modal.querySelector('button')?.focus()
@@ -911,6 +854,8 @@ function closeReceiptModal() {
   const modal = document.getElementById('receipt-modal')
   modal.classList.add('hidden')
   modal.classList.remove('flex')
+  if (receiptReturnFocus?.isConnected) receiptReturnFocus.focus({ preventScroll: true })
+  receiptReturnFocus = null
 }
 function printReceipt() {
   if (!currentReceipt) return

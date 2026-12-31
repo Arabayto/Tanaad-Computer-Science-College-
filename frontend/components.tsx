@@ -1,13 +1,13 @@
 import '@fortawesome/fontawesome-free/css/fontawesome.min.css'
 import { createRoot } from 'react-dom/client'
 import * as Alert from '@radix-ui/react-alert-dialog'
-import { Trash2, Pencil, ArrowLeftRight, CircleAlert } from 'lucide-react'
+import { Trash2, Pencil, CircleAlert } from 'lucide-react'
+import { RecordIdentity, RecordActions } from './records'
 import './design.css'
 
 type Student = {
   id: number
   name: string
-  initials: string
   identity: string
   phone: string
   course: string
@@ -45,34 +45,31 @@ function Status({ text }: { text: string }) {
 
 function StudentRow({ s, actions }: { s: Student; actions: Actions }) {
   return (
-    <article className="directory-row" onClick={() => actions.view(s.id)}>
+    <article className="directory-row">
       <div className="identity">
-        <label onClick={(event) => event.stopPropagation()}>
-          <input
-            type="checkbox"
-            data-enrollment-check="1"
-            data-enrollment={s.enrollment}
-            disabled={!s.enrollment}
-            defaultChecked={s.selected}
-            aria-label={'Select ' + s.name}
-            onChange={(event) => s.enrollment && actions.select(s.enrollment, event.target.checked)}
-          />
-        </label>
-        <span className="portrait" aria-hidden>
-          {s.initials}
-        </span>
-        <div>
-          <button
-            onClick={(event) => {
-              event.stopPropagation()
-              actions.view(s.id)
-            }}
-          >
-            {s.name}
-          </button>
-          <small>{s.identity}</small>
-          <small>{s.phone}</small>
-        </div>
+        {s.enrollment && (
+          <label>
+            <input
+              type="checkbox"
+              data-enrollment-check="1"
+              data-enrollment={s.enrollment}
+              defaultChecked={s.selected}
+              aria-label={'Select ' + s.name}
+              onChange={(event) => actions.select(s.enrollment, event.target.checked)}
+            />
+          </label>
+        )}
+        <RecordIdentity
+          name={s.name}
+          detail={
+            <>
+              {s.identity}
+              <br />
+              {s.phone}
+            </>
+          }
+          action={() => actions.view(s.id)}
+        />
       </div>
       <div className="program">
         <strong>{s.course}</strong>
@@ -94,18 +91,35 @@ function StudentRow({ s, actions }: { s: Student; actions: Actions }) {
         <Status text={s.status} />
         <Status text={s.payment} />
       </div>
-      <div className="directory-tools" onClick={(event) => event.stopPropagation()}>
-        <button title="Edit student" onClick={() => actions.edit(s.id)}>
-          <Pencil />
+      <div className="directory-tools">
+        <button
+          type="button"
+          title="Edit student"
+          aria-label={`Edit ${s.name}`}
+          onClick={() => actions.edit(s.id)}
+        >
+          <Pencil aria-hidden="true" />
         </button>
-        <button title="Transfer branch" onClick={() => actions.transfer(s.id)}>
-          <ArrowLeftRight />
-        </button>
-        {actions.remove && (
-          <button title="Delete student" onClick={() => actions.remove?.(s.id)}>
-            <Trash2 />
-          </button>
-        )}
+        <RecordActions
+          label={`Actions for ${s.name}`}
+          items={[
+            {
+              label: 'Transfer branch',
+              icon: 'fa-arrow-right-arrow-left',
+              onClick: () => actions.transfer(s.id),
+            },
+            ...(actions.remove
+              ? [
+                  {
+                    label: 'Delete student',
+                    icon: 'fa-trash',
+                    danger: true,
+                    onClick: () => actions.remove(s.id),
+                  },
+                ]
+              : []),
+          ]}
+        />
       </div>
     </article>
   )
@@ -116,10 +130,10 @@ export function studentDirectory(rows: Student[], actions: Actions) {
     <div id="directory">
       <section aria-label="Student directory" className="directory">
         <div className="directory-head">
-          <span>Student & contact</span>
-          <span>Course & branch</span>
+          <span>Student</span>
+          <span>Course & schedule</span>
           <span>Fees</span>
-          <span>Status / payment</span>
+          <span>Status</span>
           <span>Actions</span>
         </div>
         {rows.map((s) => (

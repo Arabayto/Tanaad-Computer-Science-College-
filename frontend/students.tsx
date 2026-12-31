@@ -1,16 +1,6 @@
 import { Filters } from './filters'
 import { state, ui } from './store'
-import {
-  todayInput,
-  num,
-  initials,
-  titleCase,
-  money,
-  plural,
-  skeletonRows,
-  errorState,
-  emptyState,
-} from './format'
+import { todayInput, num, titleCase, money, plural, skeletonRows, errorState, emptyState } from './format'
 import { refreshStudents, onStudentSearch, serverPager, goStudentPage } from './pagination'
 import {
   studentHasTime,
@@ -38,6 +28,8 @@ import {
 } from './batch'
 import { bulkAssignTime, selectNoTimeEnrollments } from './enrollments'
 import { studentDirectory } from './components'
+import { FeatureHead } from './records'
+import { ChevronDown, ListChecks } from 'lucide-react'
 import { viewStudent, openTransferBranch } from './profiles'
 export { renderStudents, renderCurrentViewKeepFocus }
 
@@ -62,7 +54,6 @@ function directoryStudent(s) {
   const dueNow = num(e?.dueNowAmount ?? s.dueNowAmount)
   return {
     id: s.id,
-    initials: initials(s.fullName),
     name: titleCase(s.fullName),
     identity: [s.studentId, s.gender].filter(Boolean).join(' · '),
     phone: s.phone || '—',
@@ -99,290 +90,278 @@ function renderStudents() {
   const filterSelect = (label, value, options, onChange) =>
     filterControl('filter' + label.replace(/\s/g, ''), label, value, options, onChange)
   return (
-    <>
-      <div className="toolbar directory-toolbar">
-        {searchBox(
-          ui.studentSearch,
-          (event) => {
-            onStudentSearch(event.currentTarget)
-          },
-          'Search name, ID or phone…',
-        )}
-        <Filters
-          name="students"
-          active={
-            [
-              ui.studentStatus,
-              ui.studentCourse,
-              ui.studentMonth,
-              ui.studentMonthStatus,
-              ui.studentIntake,
-              ui.studentPayment,
-              ui.studentBranch,
-            ].filter(Boolean).length
-          }
-        >
-          {filterSelect(
-            'Status',
-            ui.studentStatus,
-            [['', 'Status'], ...['Active', 'Inactive', 'Suspended', 'Completed'].map((x) => [x, x])],
+    <div className="feature-workspace students-workspace">
+      <FeatureHead title="Student directory">
+        {canBulkUpload() && btn('Bulk upload', () => openBulkUpload(), 'secondary', 'fa-file-arrow-up')}
+        {primaryBtn('Register student', () => openStudentForm(), 'fa-user-plus')}
+      </FeatureHead>
+      <div className="card record-panel">
+        <div className="toolbar directory-toolbar record-toolbar">
+          {searchBox(
+            ui.studentSearch,
             (event) => {
-              ui.studentStatus = event.currentTarget.value
-              refreshStudents()
+              onStudentSearch(event.currentTarget)
             },
+            'Search name, ID or phone…',
           )}
-          <div className="fk-toolbar-control" style={{ minWidth: '220px' }}>
-            {comboInput(
-              'studentCourseFilter',
-              courseComponentFilterOptions('All courses & components'),
-              ui.studentCourse,
-              {
-                placeholder: 'Course / component',
-                forceCombo: true,
-                onChange: (event) => {
-                  ui.studentCourse = event.currentTarget.value
-                  refreshStudents()
-                },
-              },
-            )}
-          </div>
-          <div className="fk-toolbar-control">
-            {comboInput('studentMonthFilter', monthFilterOptions('All months'), ui.studentMonth, {
-              placeholder: 'Month',
-              onChange: (event) => {
-                ui.studentMonth = event.currentTarget.value
+          <Filters
+            name="students"
+            active={
+              [
+                ui.studentStatus,
+                ui.studentCourse,
+                ui.studentMonth,
+                ui.studentMonthStatus,
+                ui.studentIntake,
+                ui.studentPayment,
+                ui.studentBranch,
+              ].filter(Boolean).length
+            }
+          >
+            {filterSelect(
+              'Status',
+              ui.studentStatus,
+              [['', 'Status'], ...['Active', 'Inactive', 'Suspended', 'Completed'].map((x) => [x, x])],
+              (event) => {
+                ui.studentStatus = event.currentTarget.value
                 refreshStudents()
               },
-            })}
-          </div>
-          {filterSelect(
-            'Month status',
-            ui.studentMonthStatus,
-            [
-              ['', 'Paid / missing'],
-              ['paid', 'Paid that month'],
-              ['missing', 'Missing that month'],
-            ],
-            (event) => {
-              setStudentMonthStatus(event.currentTarget.value)
-            },
-          )}
-          {filterSelect(
-            'Intake',
-            ui.studentIntake,
-            [['', 'Intake'], ...state.intakes.map((i) => [i.id, titleCase(i.name)])],
-            (event) => {
-              setIntakeScope(event.currentTarget.value)
-            },
-          )}
-          {filterSelect(
-            'Payment status',
-            ui.studentPayment,
-            [['', 'Payment'], ...['Paid', 'Partial', 'Unpaid', 'Overdue'].map((x) => [x, x])],
-            (event) => {
-              ui.studentPayment = event.currentTarget.value
+            )}
+            <div className="fk-toolbar-control" style={{ minWidth: '220px' }}>
+              {comboInput(
+                'studentCourseFilter',
+                courseComponentFilterOptions('All courses & components'),
+                ui.studentCourse,
+                {
+                  placeholder: 'Course / component',
+                  forceCombo: true,
+                  onChange: (event) => {
+                    ui.studentCourse = event.currentTarget.value
+                    refreshStudents()
+                  },
+                },
+              )}
+            </div>
+            <div className="fk-toolbar-control">
+              {comboInput('studentMonthFilter', monthFilterOptions('All months'), ui.studentMonth, {
+                placeholder: 'Month',
+                onChange: (event) => {
+                  ui.studentMonth = event.currentTarget.value
+                  refreshStudents()
+                },
+              })}
+            </div>
+            {filterSelect(
+              'Month status',
+              ui.studentMonthStatus,
+              [
+                ['', 'Paid / missing'],
+                ['paid', 'Paid that month'],
+                ['missing', 'Missing that month'],
+              ],
+              (event) => {
+                setStudentMonthStatus(event.currentTarget.value)
+              },
+            )}
+            {filterSelect(
+              'Intake',
+              ui.studentIntake,
+              [['', 'Intake'], ...state.intakes.map((i) => [i.id, titleCase(i.name)])],
+              (event) => {
+                setIntakeScope(event.currentTarget.value)
+              },
+            )}
+            {filterSelect(
+              'Payment status',
+              ui.studentPayment,
+              [['', 'Payment'], ...['Paid', 'Partial', 'Unpaid', 'Overdue'].map((x) => [x, x])],
+              (event) => {
+                ui.studentPayment = event.currentTarget.value
+                refreshStudents()
+              },
+            )}
+            {filterSelect(
+              'Branch',
+              ui.studentBranch,
+              [['', 'Branch'], ...(state.branches || []).map((b) => [b.id, titleCase(b.name)])],
+              (event) => {
+                ui.studentBranch = event.currentTarget.value
+                refreshStudents()
+              },
+            )}
+          </Filters>
+          <span className="text-sm" style={{ color: 'var(--text-2)' }}>
+            {plural(state.studentPage.total, 'student')}
+            {state.studentPage.loading || !state.studentPage.loaded ? ' · Loading…' : ''}
+          </span>
+        </div>
+        {filterChips([
+          {
+            label: 'Status',
+            value: ui.studentStatus,
+            clear: () => {
+              ui.studentStatus = ''
               refreshStudents()
             },
-          )}
-          {filterSelect(
-            'Branch',
-            ui.studentBranch,
-            [['', 'Branch'], ...(state.branches || []).map((b) => [b.id, titleCase(b.name)])],
-            (event) => {
-              ui.studentBranch = event.currentTarget.value
+          },
+          {
+            label: 'Course',
+            value: courseNameFilter,
+            clear: () => {
+              ui.studentCourse = ''
               refreshStudents()
             },
-          )}
-        </Filters>
-        <span className="text-sm" style={{ color: 'var(--text-2)' }}>
-          {plural(state.studentPage.total, 'student')}
-          {state.studentPage.loading || !state.studentPage.loaded ? ' · Loading…' : ''}
-        </span>
-        <span className="spacer"></span>
-        {canBulkUpload()
-          ? btn(
-              'Bulk upload',
+          },
+          {
+            label: 'Month',
+            value: ui.studentMonth
+              ? formatFeeMonth(ui.studentMonth) + (ui.studentMonthStatus ? ' · ' + ui.studentMonthStatus : '')
+              : '',
+            clear: () => {
+              ui.studentMonth = ''
+              ui.studentMonthStatus = ''
+              refreshStudents()
+            },
+          },
+          {
+            label: 'Intake',
+            value: intakeName,
+            clear: () => {
+              setIntakeScope('')
+            },
+          },
+          {
+            label: 'Payment',
+            value: ui.studentPayment,
+            clear: () => {
+              ui.studentPayment = ''
+              refreshStudents()
+            },
+          },
+          {
+            label: 'Branch',
+            value: branchNameById(ui.studentBranch),
+            clear: () => {
+              ui.studentBranch = ''
+              refreshStudents()
+            },
+          },
+        ])}
+        <details className="student-selection">
+          <summary>
+            <ListChecks size={17} aria-hidden="true" />
+            Bulk actions
+            <span id="selection-summary">{Object.keys(ui.enrollmentChecked).length} selected</span>
+            <ChevronDown size={16} aria-hidden="true" className="student-selection-chevron" />
+          </summary>
+          <div className="flex flex-wrap items-end gap-3 mt-4">
+            <label className="flex items-center gap-2 text-sm font-semibold" style={{ minHeight: '40px' }}>
+              {checkboxInput({
+                onChange: (event) => {
+                  selectAllEnrollments(event.currentTarget.checked)
+                },
+                'aria-label': 'Select all students',
+              })}
+              Select all{' '}
+              <span id="bulk-count" style={{ color: 'var(--text-3)' }}>
+                {Object.keys(ui.enrollmentChecked).length} selected
+              </span>
+            </label>
+            <div className="flex-1" style={{ minWidth: '200px' }}>
+              {field(
+                'Move selected to batch',
+                comboInput('bulkTargetIntake', batchComboOptions(state.intakes), ui.bulkTargetIntake, {
+                  placeholder: 'Select target batch',
+                  onChange: (event) => {
+                    refreshBulkSections(event.currentTarget)
+                  },
+                }),
+              )}
+            </div>
+            <div className="flex-1" style={{ minWidth: '220px' }}>
+              {field(
+                'Target section',
+                <span id="bulk-section-wrap">
+                  {bulkSectionOptions(ui.bulkTargetIntake, ui.bulkTargetSection)}
+                </span>,
+              )}
+            </div>
+            {btn(
+              'Move selected',
               () => {
-                openBulkUpload()
+                bulkMoveEnrollments()
               },
               'secondary',
-              'fa-file-arrow-up',
-            )
-          : ''}
-        {primaryBtn(
-          'Register student',
-          () => {
-            openStudentForm()
-          },
-          'fa-user-plus',
-        )}
-      </div>
-      {filterChips([
-        {
-          label: 'Status',
-          value: ui.studentStatus,
-          clear: () => {
-            ui.studentStatus = ''
-            refreshStudents()
-          },
-        },
-        {
-          label: 'Course',
-          value: courseNameFilter,
-          clear: () => {
-            ui.studentCourse = ''
-            refreshStudents()
-          },
-        },
-        {
-          label: 'Month',
-          value: ui.studentMonth
-            ? formatFeeMonth(ui.studentMonth) + (ui.studentMonthStatus ? ' · ' + ui.studentMonthStatus : '')
-            : '',
-          clear: () => {
-            ui.studentMonth = ''
-            ui.studentMonthStatus = ''
-            refreshStudents()
-          },
-        },
-        {
-          label: 'Intake',
-          value: intakeName,
-          clear: () => {
-            setIntakeScope('')
-          },
-        },
-        {
-          label: 'Payment',
-          value: ui.studentPayment,
-          clear: () => {
-            ui.studentPayment = ''
-            refreshStudents()
-          },
-        },
-        {
-          label: 'Branch',
-          value: branchNameById(ui.studentBranch),
-          clear: () => {
-            ui.studentBranch = ''
-            refreshStudents()
-          },
-        },
-      ])}
-      <details className="card" style={{ marginBottom: '16px' }}>
-        <summary className="font-semibold cursor-pointer">
-          Bulk actions
-          <span id="selection-summary" className="text-sm font-normal" style={{ color: 'var(--text-2)' }}>
-            ({Object.keys(ui.enrollmentChecked).length} selected)
-          </span>
-        </summary>
-        <div className="flex flex-wrap items-end gap-3 mt-4">
-          <label className="flex items-center gap-2 text-sm font-semibold" style={{ minHeight: '40px' }}>
-            {checkboxInput({
-              onChange: (event) => {
-                selectAllEnrollments(event.currentTarget.checked)
-              },
-              'aria-label': 'Select all students',
-            })}
-            Select all{' '}
-            <span id="bulk-count" style={{ color: 'var(--text-3)' }}>
-              {Object.keys(ui.enrollmentChecked).length} selected
-            </span>
-          </label>
-          <div className="flex-1" style={{ minWidth: '200px' }}>
-            {field(
-              'Move selected to batch',
-              comboInput('bulkTargetIntake', batchComboOptions(state.intakes), ui.bulkTargetIntake, {
-                placeholder: 'Select target batch',
-                onChange: (event) => {
-                  refreshBulkSections(event.currentTarget)
-                },
-              }),
+              'fa-arrow-right-arrow-left',
             )}
           </div>
-          <div className="flex-1" style={{ minWidth: '220px' }}>
-            {field(
-              'Target section',
-              <span id="bulk-section-wrap">
-                {bulkSectionOptions(ui.bulkTargetIntake, ui.bulkTargetSection)}
-              </span>,
-            )}
-          </div>
-          {btn(
-            'Move selected',
-            () => {
-              bulkMoveEnrollments()
-            },
-            'secondary',
-            'fa-arrow-right-arrow-left',
-          )}
-        </div>
-        <div className="flex flex-wrap items-end gap-3 mt-4">
-          <div className="flex-1" style={{ minWidth: '200px' }}>
-            {field(
-              'Assign class time to selected',
-              comboInput('bulkAssignTimeSlotId', timeSlotComboOptions(), ui.bulkAssignTimeSlotId, {
-                placeholder: 'Select class time',
-                onChange: (event) => {
-                  ui.bulkAssignTimeSlotId = event.currentTarget.value
-                },
-              }),
-            )}
-          </div>
-          {btn(
-            'Assign time',
-            () => {
-              bulkAssignTime()
-            },
-            'secondary',
-            'fa-clock',
-          )}
-          {ui.visibleNoTimeEnrollmentIds.length
-            ? btn(
-                `Select ${ui.visibleNoTimeEnrollmentIds.length} with no time`,
-                () => {
-                  selectNoTimeEnrollments()
-                },
-                'secondary',
-              )
-            : ''}
-        </div>
-        <p className="text-xs mt-3" style={{ color: 'var(--text-3)' }}>
-          Payment history, stage balances and unpaid months move with each student. Students with no time
-          assigned do not appear in Attendance.
-        </p>
-      </details>
-      {!state.studentPage.loaded && !rows.length
-        ? skeletonRows(5)
-        : state.studentPage.error && !rows.length
-          ? errorState(state.studentPage.error, () => {
-              state.studentPage.loaded = false
-              renderCurrentView()
-            })
-          : rows.length
-            ? studentDirectory(rows.map(directoryStudent), {
-                view: viewStudent,
-                edit: openStudentForm,
-                transfer: openTransferBranch,
-                remove: isManager() ? deleteStudent : undefined,
-                select: toggleEnrollmentCheck,
-              })
-            : emptyState(
-                'fa-graduation-cap',
-                'No students found',
-                'Register the first student or clear the filters.',
-                <div className="mt-4">
-                  {primaryBtn(
-                    'Register student',
-                    () => {
-                      openStudentForm()
-                    },
-                    'fa-user-plus',
-                  )}
-                </div>,
+          <div className="flex flex-wrap items-end gap-3 mt-4">
+            <div className="flex-1" style={{ minWidth: '200px' }}>
+              {field(
+                'Assign class time to selected',
+                comboInput('bulkAssignTimeSlotId', timeSlotComboOptions(), ui.bulkAssignTimeSlotId, {
+                  placeholder: 'Select class time',
+                  onChange: (event) => {
+                    ui.bulkAssignTimeSlotId = event.currentTarget.value
+                  },
+                }),
               )}
-      {serverPager(state.studentPage, 'student', goStudentPage)}
-    </>
+            </div>
+            {btn(
+              'Assign time',
+              () => {
+                bulkAssignTime()
+              },
+              'secondary',
+              'fa-clock',
+            )}
+            {ui.visibleNoTimeEnrollmentIds.length
+              ? btn(
+                  `Select ${ui.visibleNoTimeEnrollmentIds.length} with no time`,
+                  () => {
+                    selectNoTimeEnrollments()
+                  },
+                  'secondary',
+                )
+              : ''}
+          </div>
+          <p className="text-xs mt-3" style={{ color: 'var(--text-3)' }}>
+            Payment history, stage balances and unpaid months move with each student. Students with no time
+            assigned do not appear in Attendance.
+          </p>
+        </details>
+        {!state.studentPage.loaded && !rows.length
+          ? skeletonRows(5)
+          : state.studentPage.error && !rows.length
+            ? errorState(state.studentPage.error, () => {
+                state.studentPage.loaded = false
+                renderCurrentView()
+              })
+            : rows.length
+              ? studentDirectory(rows.map(directoryStudent), {
+                  view: viewStudent,
+                  edit: openStudentForm,
+                  transfer: openTransferBranch,
+                  remove: isManager() ? deleteStudent : undefined,
+                  select: toggleEnrollmentCheck,
+                })
+              : emptyState(
+                  'fa-graduation-cap',
+                  'No students found',
+                  'Register the first student or clear the filters.',
+                  <div className="mt-4">
+                    {primaryBtn(
+                      'Register student',
+                      () => {
+                        openStudentForm()
+                      },
+                      'fa-user-plus',
+                    )}
+                  </div>,
+                )}
+        {serverPager(state.studentPage, 'student', goStudentPage)}
+      </div>
+    </div>
   )
 }
 function renderCurrentViewKeepFocus(input) {
