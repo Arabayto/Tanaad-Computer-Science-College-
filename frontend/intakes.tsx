@@ -160,9 +160,6 @@ function renderIntakes() {
 
 function openIntakeForm(intakeId: number | null = null) {
   const i = intakeId ? state.intakes.find((x) => x.id === intakeId) : null
-  const now = new Date()
-  const defaultStart = i?.startDate || new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
-  const defaultEnd = i?.endDate || new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString()
   openModal(
     modalShell(
       i ? 'Edit Intake' : 'New Intake',
@@ -197,7 +194,7 @@ function openIntakeForm(intakeId: number | null = null) {
             maxLength: 100,
             placeholder: 'January 2027 Batch',
           }),
-          'A month name like February 2027 sets the dates to that month.',
+          'Use the batch’s first teaching month in its name.',
         )}
         {field(
           'Code',
@@ -206,9 +203,9 @@ function openIntakeForm(intakeId: number | null = null) {
         )}
         {field(
           'Start date *',
-          dateInput('startDate', defaultStart, { required: true }, { ariaLabel: 'Start date' }),
+          dateInput('startDate', i?.startDate, { required: true }, { ariaLabel: 'Start date' }),
         )}
-        {field('End date *', dateInput('endDate', defaultEnd, { required: true }, { ariaLabel: 'End date' }))}
+        {field('End date *', dateInput('endDate', i?.endDate, { required: true }, { ariaLabel: 'End date' }))}
         {field(
           'Registration',
           switchInput('registrationOpen', i?.registrationOpen ?? true, {

@@ -253,3 +253,40 @@ test('grade preview respects configured ranges and reports gaps', async ({ page 
   await page.getByRole('spinbutton', { name: 'Mark for Networking' }).fill('90')
   await expect(page.locator('[data-grade-preview]')).toContainText('No grade scale covers 90%')
 })
+
+for (const width of [390, 1280]) {
+  test(`intake calendars navigate to future months and save the range at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await page.clock.setFixedTime(new Date('2026-12-31T12:00:00Z'))
+    let savedIntake
+    await page.route('**/api/intakes', async (route) => {
+      if (route.request().method() === 'POST') {
+        savedIntake = route.request().postDataJSON()
+        return route.fulfill({ status: 201, json: { id: 1, ...savedIntake } })
+      }
+      return route.fulfill({ json: savedIntake ? [{ id: 1, ...savedIntake }] : [] })
+    })
+    await page.goto('/#intakes')
+    await page.getByRole('button', { name: 'New intake' }).first().click()
+    const form = page.locator('#intake-form')
+    await expect(form.getByRole('textbox', { name: 'Start date' })).toBeEmpty()
+    await expect(form.getByRole('textbox', { name: 'End date' })).toBeEmpty()
+    await form.locator('[name=name]').fill('January 2027 Batch')
+
+    await form.getByRole('textbox', { name: 'Start date' }).click()
+    const calendar = form.getByRole('dialog', { name: 'Choose date' })
+    await calendar.getByRole('button', { name: 'Next month' }).click()
+    await expect(calendar).toContainText('January 2027')
+    await expect(calendar.getByRole('button', { name: 'Next month' })).toBeFocused()
+    await calendar.getByRole('button', { name: /^0?1 Jan 2027$/ }).click()
+
+    await form.getByRole('textbox', { name: 'End date' }).click()
+    for (let month = 0; month < 9; month++) {
+      await calendar.getByRole('button', { name: 'Next month' }).click()
+    }
+    await expect(calendar).toContainText('September 2027')
+    await calendar.getByRole('button', { name: /^30 Sept? 2027$/ }).click()
+    await form.getByRole('button', { name: 'Create Intake' }).click()
+    await expect.poll(() => savedIntake).toMatchObject({ startDate: '2027-01-01', endDate: '2027-09-30' })
+  })
+}

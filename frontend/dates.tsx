@@ -1,8 +1,16 @@
-import { dateInputValue, fmtDate, num, todayInput } from './format'
+import { dateInputValue, fmtDate, num } from './format'
 import { inputCls } from './fields'
 import { mount } from './runtime'
 
 export { dateInput, timeInput }
+
+function calendarDateValue(year: number, month: number, day: number) {
+  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+function calendarDateLabel(iso: string) {
+  return fmtDate(iso + 'T12:00:00')
+}
 
 // DatePicker: shows "16 Dec 2026", stores the same ISO value as before.
 function dateInput(
@@ -28,7 +36,7 @@ function dateInput(
       <input
         type="text"
         readOnly
-        defaultValue={iso ? fmtDate(iso) : ''}
+        defaultValue={iso ? calendarDateLabel(iso) : ''}
         placeholder={opts.placeholder || 'Select date'}
         className={`${inputCls} fk-date-text`}
         aria-label={opts.ariaLabel || 'Date'}
@@ -89,7 +97,8 @@ function fkRenderDatePop(root) {
   const year = num(pop.dataset.year),
     month = num(pop.dataset.month)
   const selected = root.querySelector('.fk-date-value').value
-  const today = todayInput()
+  const now = new Date()
+  const today = calendarDateValue(now.getFullYear(), now.getMonth(), now.getDate())
   const first = new Date(year, month, 1)
   const daysInMonth = new Date(year, month + 1, 0).getDate()
   const offset = (first.getDay() + 1) % 7 // week starts Saturday
@@ -97,13 +106,13 @@ function fkRenderDatePop(root) {
   let cells = ['Sa', 'Su', 'Mo', 'Tu', 'We', 'Th', 'Fr'].map((d) => <span className="fk-date-dow">{d}</span>)
   cells.push(...Array.from({ length: offset }, () => <span></span>))
   for (let day = 1; day <= daysInMonth; day++) {
-    const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    const iso = calendarDateValue(year, month, day)
     cells.push(
       <button
         type="button"
         className={`fk-date-day${iso === today ? ' fk-today' : ''}`}
         aria-selected={iso === selected}
-        aria-label={fmtDate(iso)}
+        aria-label={calendarDateLabel(iso)}
         onClick={(event) => {
           fkDatePick(event.currentTarget, iso)
         }}
@@ -162,29 +171,23 @@ function fkRenderDatePop(root) {
     </>,
   )
 }
-function fkDateNav(button, delta) {
+function fkDateNav(button: HTMLButtonElement, delta: number) {
   const root = button.closest('.fk-date')
-  const pop = root.querySelector('.fk-date-pop')
-  let year = num(pop.dataset.year),
-    month = num(pop.dataset.month) + delta
-  if (month < 0) {
-    month = 11
-    year--
-  }
-  if (month > 11) {
-    month = 0
-    year++
-  }
-  pop.dataset.year = year
-  pop.dataset.month = month
+  const pop = root?.querySelector<HTMLElement>('.fk-date-pop')
+  if (!pop) return
+  const label = button.getAttribute('aria-label')
+  const nextMonth = new Date(num(pop.dataset.year), num(pop.dataset.month) + delta, 1)
+  pop.dataset.year = String(nextMonth.getFullYear())
+  pop.dataset.month = String(nextMonth.getMonth())
   fkRenderDatePop(root)
+  pop.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.focus({ preventScroll: true })
 }
 function fkDatePick(button, iso) {
   const root = button.closest('.fk-date')
   const hidden = root.querySelector('.fk-date-value')
   const text = root.querySelector('.fk-date-text')
   hidden.value = iso
-  text.value = fmtDate(iso)
+  text.value = calendarDateLabel(iso)
   root.querySelector('.fk-date-pop').classList.add('hidden')
   hidden.dispatchEvent(new Event('input', { bubbles: true }))
   text.focus()
@@ -205,7 +208,11 @@ function timeInput(name, value: string | number = '', attrs: Record<string, any>
   return <input name={name} type="time" defaultValue={value} className={inputCls} {...attrs} />
 }
 document.addEventListener('click', (event) => {
-  if (!(event.target as HTMLElement).closest?.('.fk-date')) {
+  // Month navigation can replace the clicked button before the event reaches document.
+  const insideCalendar = event
+    .composedPath()
+    .some((node) => node instanceof Element && node.matches('.fk-date'))
+  if (!insideCalendar) {
     document.querySelectorAll('.fk-date-pop').forEach((p) => p.classList.add('hidden'))
   }
 })
