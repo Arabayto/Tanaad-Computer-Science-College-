@@ -54,7 +54,7 @@ function firstPaymentDefault(courseId) {
 }
 function firstPaymentSummaryContent(form) {
   const courseId = form?.querySelector('[name="courseId"]')?.value
-  if (!courseId) return 'Choose a course to see the first stage fee.'
+  if (!courseId) return 'Choose a course to see the first fee.'
   const fee = firstPaymentDefault(courseId)
   const discount = num(form.querySelector('[name="discount"]')?.value)
   const payment = num(form.querySelector('[name="firstPayment"]')?.value)
@@ -62,13 +62,13 @@ function firstPaymentSummaryContent(form) {
     <>
       {
         <>
-          First stage <strong>{money(fee)}</strong> − Discount <strong>{money(discount)}</strong>
+          First fee <strong>{money(fee)}</strong> − Discount <strong>{money(discount)}</strong>
         </>
       }
       {
         <>
           {' '}
-          − First payment <strong>{money(payment)}</strong> = First-stage balance{' '}
+          − First payment <strong>{money(payment)}</strong> = First fee balance{' '}
           <strong>{money(fee - discount - payment)}</strong>
         </>
       }
@@ -116,7 +116,7 @@ function firstPaymentFields(courseId) {
         ),
       )}
       <div className="fk-summary fk-span-2" id="first-payment-summary">
-        Choose a course to see the first stage fee.
+        Choose a course to see the first fee.
       </div>
     </>
   )

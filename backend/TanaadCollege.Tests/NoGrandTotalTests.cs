@@ -264,7 +264,7 @@ namespace TanaadCollege.Tests
                     9999m, "Cash", "Manager", ""));
             Assert.DoesNotContain("185", ex.Message);
             Assert.DoesNotContain("9999", ex.Message);
-            Assert.Contains("unpaid stages", ex.Message);
+            Assert.Contains("outstanding fees", ex.Message);
         }
 
         [Fact]

@@ -390,7 +390,7 @@ function openCourseForm(courseId: number | null = null) {
           ),
         )}
         {field(
-          'First stage fee *',
+          'First fee *',
           numberInput(
             'defaultFee',
             c?.defaultFee ?? 15,

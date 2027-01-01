@@ -90,11 +90,10 @@ async function bulkMoveEnrollments() {
         <>
           <p className="text-sm text-slate-600 mb-4">
             {result?.message || 'Students moved. Payment history, balances and unpaid months preserved.'}
-            Current stage due for the cashier:
           </p>
           {moved.length ? (
             tableWrap(
-              ['Student', 'Course / Batch', 'Current Stage Due', 'Missing Stages'],
+              ['Student', 'Course / Batch', 'Due now', 'Unpaid months'],
               moved.map((m) => (
                 <tr>
                   <td className="px-4 py-3">

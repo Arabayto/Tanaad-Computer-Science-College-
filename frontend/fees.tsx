@@ -33,7 +33,7 @@ function stageInfo(source, courseId, totalPaid) {
     } else
       return { label: item.itemName, due: num(item.amount) - paidLeft, paidStages, totalStages: items.length }
   }
-  return { label: 'All stages paid', due: 0, paidStages, totalStages: items.length }
+  return { label: 'All fees paid', due: 0, paidStages, totalStages: items.length }
 }
 function stageText(info) {
   if (!info) return ''
@@ -42,6 +42,6 @@ function stageText(info) {
   if (info.due !== null && info.due !== undefined) {
     parts.push(num(info.due) > 0 ? `${money(info.due)} due` : 'nothing due')
   }
-  if (info.totalStages) parts.push(`${num(info.paidStages)}/${num(info.totalStages)} stages paid`)
+  if (info.totalStages) parts.push(`${num(info.paidStages)}/${num(info.totalStages)} fees paid`)
   return parts.join(' · ')
 }

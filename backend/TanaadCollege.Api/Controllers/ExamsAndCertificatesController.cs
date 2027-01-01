@@ -586,8 +586,7 @@ namespace TanaadCollege.Api.Controllers
             if (unpaidStages > 0)
                 return BadRequest(new
                 {
-                    message = "Cannot issue a certificate while unpaid stages remain. " +
-                              "Settle the unpaid stages first."
+                    message = "Settle the outstanding fees before issuing a certificate."
                 });
 
             var existing = await _db.Certificates

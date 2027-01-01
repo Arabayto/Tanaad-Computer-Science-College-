@@ -197,6 +197,28 @@ test('grade scales fit narrow panels and mobile screens', async ({ page }) => {
   }
 })
 
+test('fee settings show A+ and A+2 as plain labels', async ({ page }) => {
+  await page.route('**/api/settings/fee-structures', (route) =>
+    route.fulfill({
+      json: [{
+        id: 1,
+        courseId: 1,
+        courseName: 'Diploma in ICT',
+        name: 'Diploma in ICT Fee Schedule',
+        items: [
+          { id: 1, itemName: 'A+', amount: 15, dueMonth: 1 },
+          { id: 2, itemName: 'A+2', amount: 15, dueMonth: 2 },
+        ],
+      }],
+    }),
+  )
+  await page.goto('/#settings')
+  const fees = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Fee Structures' }) })
+  await expect(fees.getByText('A+', { exact: true })).toBeVisible()
+  await expect(fees.getByText('A+2', { exact: true })).toBeVisible()
+  await expect(fees).not.toContainText(/\bstage\b|\bstages\b/i)
+})
+
 test('creating a section offers saved evening time slots', async ({ page }) => {
   await page.route('**/api/courses?includeInactive=true', (route) =>
     route.fulfill({ json: [{ id: 1, name: 'Diploma in ICT', isActive: true }] }),

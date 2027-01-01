@@ -562,8 +562,7 @@ function openPaymentForm(preset: Record<string, any> = {}) {
       modalShell(
         'Record Payment',
         <p className="text-sm text-slate-600">
-          There is no student with an unpaid stage to pay. Enroll a student first, or check that every stage
-          is already paid.
+          There are no unpaid fees to record.
         </p>,
         btn('Close', () => {
           closeModal()
@@ -744,7 +743,7 @@ async function voidPayment(paymentId) {
   if (!reason) return
   try {
     await apiJson(`/api/payments/${paymentId}/void`, 'POST', { reason })
-    showToast('Payment voided. Due stages updated.', 'success')
+    showToast('Payment voided. Balances updated.', 'success')
     await reload(['payments', 'enrollments', 'students', 'dashboard', 'intakes'])
     renderCurrentView()
   } catch (err) {

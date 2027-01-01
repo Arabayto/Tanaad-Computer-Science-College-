@@ -116,7 +116,7 @@ function renderCertificates() {
             emptyState(
               'fa-award',
               'No certificates found',
-              'Certificates can be issued when a student has Completed their course, all stages are paid and exams are passed.',
+              'Certificates can be issued when a student has Completed their course, all fees are paid and exams are passed.',
               isManager() ? (
                 <div className="mt-4">
                   {primaryBtn(
@@ -146,7 +146,7 @@ function openCertificateForm() {
         'Issue Certificate',
         <p className="text-sm text-slate-600">
           No student is ready for a certificate yet. Their course must be <strong>Completed</strong> with{' '}
-          <strong>all stages paid</strong> (and passed exams for exam courses).
+          <strong>all fees paid</strong> (and passed exams for exam courses).
         </p>,
         btn('Close', () => {
           closeModal()
@@ -188,7 +188,7 @@ function openCertificateForm() {
             required: true,
             forceCombo: true,
           }),
-          'Completed course, all stages paid. Classification is calculated from exam results.',
+          'Completed course, all fees paid. Classification is calculated from exam results.',
         )}
         {field('Notes', textareaInput('notes', '', { maxLength: 2000 }))}
         {formButtons('Issue Certificate')}

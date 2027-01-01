@@ -33,15 +33,16 @@ namespace TanaadCollege.Api.Services
 
         internal static string NormalizeDiplomaItemName(string itemName) => itemName.Trim().ToUpperInvariant() switch
         {
-            "A+ MONTH 1" => "A+",
-            "A+ MONTH 2" => "A+2",
+            "A+ MONTH 1" or "A+ MONTH 1 (STAGE 1)" or "A+ (STAGE 1)" => "A+",
+            "A+ MONTH 2" or "A+ MONTH 2 (STAGE 2)" or "A+2 (STAGE 2)" => "A+2",
             _ => itemName
         };
 
         internal static IEnumerable<FeeStructureItem> ItemsFor(FeeStructure structure, bool usesNineMonthDiplomaPlan)
         {
             var hasExtendedPlan = structure.IntakeId == null &&
-                structure.Name == DbInitializer.DiplomaStageScheduleName &&
+                (structure.Name == DbInitializer.DiplomaFeeScheduleName ||
+                 structure.Name == DbInitializer.LegacyDiplomaFeeScheduleName) &&
                 structure.Items.Any(item => item.ItemName == DbInitializer.ProgrammingMonth2Fee);
             if (usesNineMonthDiplomaPlan || !hasExtendedPlan)
                 return structure.Items;

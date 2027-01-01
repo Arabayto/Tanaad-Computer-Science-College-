@@ -70,7 +70,7 @@ function timeSlotComboOptions() {
 // Stage fee label only — never a total of all months/stages.
 function courseFeeLabel(c) {
   if (!c) return ''
-  if (isDiplomaCourse(c.name)) return '$15.00 / stage'
+  if (isDiplomaCourse(c.name)) return '$15.00 / month'
   const items = [...(feeStructureFor(c.id)?.items || [])].sort(
     (a, b) => num(a.sequenceOrder) - num(b.sequenceOrder),
   )
@@ -391,7 +391,7 @@ function enrollmentComboOptions(list) {
         num(e.dueNowAmount) > 0
           ? `due now ${money(e.dueNowAmount)}`
           : e.allStagesPaid
-            ? 'all stages paid'
+            ? 'all fees paid'
             : 'up to date',
       ]
         .filter(Boolean)

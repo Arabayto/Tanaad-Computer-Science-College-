@@ -993,10 +993,10 @@ namespace TanaadCollege.Api.Controllers
                     !BulkImportRules.HasAtMostTwoDecimals(row.FirstPayment ?? 0m))
                 { Fail("Amounts must have at most two decimal places."); continue; }
                 if (discount > tuition + certificateFee)
-                { Fail("Discount cannot exceed the stage fees for this course."); continue; }
+                { Fail("Discount cannot exceed the fees for this course."); continue; }
                 var totalExpected = Money(tuition + certificateFee - discount);
                 if (firstPayment > totalExpected)
-                { Fail("First payment is more than the unpaid stages. Overpayments are not accepted."); continue; }
+                { Fail("First payment exceeds the outstanding fees."); continue; }
                 var method = BulkImportRules.CanonicalMethod(row.PaymentMethod);
                 if (method == null)
                 { Fail($"Payment method '{(row.PaymentMethod ?? "").Trim()}' is not known. Use Cash, Zaad, E-Dahab, Bank Transfer, Card or Other."); continue; }

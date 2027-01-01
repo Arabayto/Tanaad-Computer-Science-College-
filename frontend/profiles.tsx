@@ -360,7 +360,7 @@ function openTransferBranch(studentId) {
               notes: fd.get('notes').trim(),
             })
             closeModal()
-            showToast('Student transferred. History, balances and unpaid stages preserved.', 'success')
+            showToast('Student transferred. History, balances and unpaid fees preserved.', 'success')
             await reload(['students', 'enrollments', 'payments', 'dashboard'])
             renderCurrentView()
           })
@@ -378,7 +378,7 @@ function openTransferBranch(studentId) {
           ) : (
             ''
           )}{' '}
-          to another branch. Course, time, payment history, balances and unpaid stages are preserved.
+          to another branch. Course, time, payment history, balances and unpaid fees are preserved.
         </p>
         {field(
           'Target branch *',

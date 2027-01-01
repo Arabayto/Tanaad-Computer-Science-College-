@@ -127,7 +127,7 @@ namespace TanaadCollege.Api.Controllers
             {
                 result.Error = BadRequest(new
                 {
-                    message = "Discount cannot exceed the stage fees for this course."
+                    message = "Discount cannot exceed the fees for this course."
                 });
                 return result;
             }
@@ -802,7 +802,7 @@ namespace TanaadCollege.Api.Controllers
             {
                 return BadRequest(new
                 {
-                    message = "Stage fees cannot be less than the amount already paid. Void a payment first if the fees were wrong."
+                    message = "Fees cannot be less than the amount already paid. Void a payment first if the fees were wrong."
                 });
             }
 

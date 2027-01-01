@@ -167,7 +167,7 @@ function renderSettings() {
                           {f.intakeName ? ' · ' + f.intakeName : ''}
                         </p>
                       </div>
-                      {badge(plural((f.items || []).length, 'stage'), 'green')}
+                      {badge(plural((f.items || []).length, 'fee'), 'green')}
                     </div>
                     <div className="mt-3 space-y-1.5 text-sm">
                       {(f.items || []).map((item) => {
@@ -178,8 +178,7 @@ function renderSettings() {
                           >
                             <span>
                               {isCertificate ? 'Certificate Fee' : item.itemName}
-                              {isCertificate ? <> {badge('editable', 'amber')}</> : ''}{' '}
-                              <span className="text-slate-400">(stage {num(item.dueMonth)})</span>
+                              {isCertificate ? <> {badge('editable', 'amber')}</> : ''}
                             </span>
                             <strong>{money(item.amount)}</strong>
                           </p>
@@ -188,7 +187,7 @@ function renderSettings() {
                     </div>
                     {isDiplomaCourse(f.courseName || state.courses.find((c) => c.id === f.courseId)?.name) ? (
                       <p className="text-xs text-slate-500 mt-3 bg-slate-50 rounded-xl px-3 py-2">
-                        Diploma is paid stage by stage: $15 per teaching month, then the{' '}
+                        Diploma tuition is $15 per teaching month, followed by the{' '}
                         <strong>Certificate Fee</strong>
                         ($65). Edit this fee structure to change the Certificate Fee if it ever changes.
                         {(f.items || []).some(
@@ -361,12 +360,12 @@ function feeItemRow(
           ),
         )}
         {field(
-          'Due stage *',
+          'Due month *',
           numberInput(
             'itemDueMonth',
             item.dueMonth ?? 1,
             { required: true, min: '1', max: '60', step: '1' },
-            { suffix: 'stage', stepper: true },
+            { suffix: 'month', stepper: true },
           ),
         )}
         <div style={{ display: 'flex', alignItems: 'flex-end' }}>
@@ -458,7 +457,7 @@ function openFeeStructureForm(feeId: number | null = null) {
         </div>
         <p className="fk-info-row">
           <span>
-            For Diploma, keep one stage per component ($15 each) plus an item named
+            For Diploma, add one $15 fee per teaching month and an item named
             <strong>Certificate Fee</strong> — $65; change it here if it ever changes.
           </span>
         </p>

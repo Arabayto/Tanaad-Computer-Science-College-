@@ -198,10 +198,10 @@ namespace TanaadCollege.Api.Services
             // never printed.
             if (previousBalance <= 0)
                 throw new InvalidOperationException(
-                    "All stages for this enrollment are already paid; there is nothing left to pay.");
+                    "All fees for this enrollment are paid.");
             if (amount > previousBalance)
                 throw new InvalidOperationException(
-                    "Payment is more than the unpaid stages for this enrollment. " +
+                    "Payment exceeds the outstanding fees for this enrollment. " +
                     "Overpayments are not accepted.");
 
             var now = DateTime.UtcNow;

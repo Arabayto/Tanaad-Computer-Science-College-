@@ -94,7 +94,7 @@ namespace TanaadCollege.Tests
 
             var structure = await _db.FeeStructures.Include(f => f.Items)
                 .FirstAsync(f => f.CourseId == diploma.Id
-                                 && f.Name == "Diploma in ICT Stage Schedule");
+                                 && f.Name == "Diploma in ICT Fee Schedule");
             var items = structure.Items.OrderBy(i => i.SequenceOrder).ToList();
             Assert.Equal(new[]
             {
@@ -116,6 +116,7 @@ namespace TanaadCollege.Tests
             var secondModule = await _db.CurriculumModules.SingleAsync(m => m.CourseId == diploma.Id && m.Name == "A+2");
             firstModule.Name = items[0].ItemName = "A+ Month 1";
             secondModule.Name = items[1].ItemName = "A+ Month 2";
+            structure.Name = "Diploma in ICT Stage Schedule";
             items[^1].Amount = 75m;
             diploma.DefaultFee = 180m;
             await _db.SaveChangesAsync();
@@ -124,6 +125,8 @@ namespace TanaadCollege.Tests
             var reloaded = await _db.Courses.AsNoTracking()
                 .FirstAsync(c => c.Code == "DIP-ICT");
             Assert.Equal(15m, reloaded.DefaultFee);
+            Assert.Equal("Diploma in ICT Fee Schedule",
+                (await _db.FeeStructures.AsNoTracking().SingleAsync(f => f.Id == structure.Id)).Name);
             Assert.Equal("A+", (await _db.CurriculumModules.AsNoTracking().SingleAsync(m => m.Id == firstModule.Id)).Name);
             Assert.Equal("A+2", (await _db.CurriculumModules.AsNoTracking().SingleAsync(m => m.Id == secondModule.Id)).Name);
             Assert.Equal("A+", (await _db.FeeStructureItems.AsNoTracking().SingleAsync(i => i.Id == items[0].Id)).ItemName);
@@ -141,7 +144,7 @@ namespace TanaadCollege.Tests
             var intake = await IntakeAsync();
             var student = await SeedStudentAsync();
             var first = new FeeStructureItem { ItemName = "A+ Month 1", Amount = 12m, SequenceOrder = 1, DueMonth = 1 };
-            var second = new FeeStructureItem { ItemName = " a+ month 2 ", Amount = 14m, SequenceOrder = 2, DueMonth = 2 };
+            var second = new FeeStructureItem { ItemName = " a+ month 2 (stage 2) ", Amount = 14m, SequenceOrder = 2, DueMonth = 2 };
             var custom = new FeeStructureItem { ItemName = "Lab fee", Amount = 5m, SequenceOrder = 3, DueMonth = 3 };
             var structure = new FeeStructure
             {

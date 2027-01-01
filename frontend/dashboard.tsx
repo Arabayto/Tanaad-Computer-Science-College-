@@ -50,7 +50,7 @@ export function renderDashboard() {
       Icon: Clock3,
       label: 'Fees due now',
       value: money(dashboard.dueNowAmount ?? stats.dueNowAmount),
-      detail: 'Unpaid stages already due',
+      detail: 'Unpaid fees due now',
     },
   ]
 

@@ -688,7 +688,8 @@ namespace TanaadCollege.Api.Data
         }
 
         // Nine teaching months at $15 per month, then the certificate fee.
-        public const string DiplomaStageScheduleName = "Diploma in ICT Stage Schedule";
+        public const string DiplomaFeeScheduleName = "Diploma in ICT Fee Schedule";
+        internal const string LegacyDiplomaFeeScheduleName = "Diploma in ICT Stage Schedule";
         public const string ProgrammingMonth1Fee = "Programming (C#) Month 1";
         public const string ProgrammingMonth2Fee = "Programming (C#) Month 2";
 
@@ -708,18 +709,19 @@ namespace TanaadCollege.Api.Data
             };
             var structure = context.FeeStructures
                 .Include(f => f.Items)
+                .OrderBy(f => f.Id)
                 .FirstOrDefault(f => f.CourseId == diplomaCourseId
-                                     && f.Name == DiplomaStageScheduleName
+                                     && (f.Name == DiplomaFeeScheduleName || f.Name == LegacyDiplomaFeeScheduleName)
                                      && f.IntakeId == null);
             if (structure == null)
             {
                 structure = new FeeStructure
                 {
-                    CourseId = diplomaCourseId,
-                    Name = DiplomaStageScheduleName
+                    CourseId = diplomaCourseId
                 };
                 context.FeeStructures.Add(structure);
             }
+            structure.Name = DiplomaFeeScheduleName;
 
             var desiredNames = components.Concat(new[] { "Certificate Fee" }).ToList();
             foreach (var stale in structure.Items

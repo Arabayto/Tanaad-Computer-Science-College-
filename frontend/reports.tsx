@@ -98,7 +98,7 @@ function renderReports() {
   } else if (ui.reportTab === 'balances') {
     body = (r.studentBalances || []).length
       ? tableWrap(
-          ['Student', 'Course', 'Intake', 'Paid so far', 'Due now', 'Stages paid', 'Status'],
+          ['Student', 'Course', 'Intake', 'Paid so far', 'Due now', 'Months paid', 'Status'],
           r.studentBalances.map((b) => (
             <tr>
               <td className="px-4 py-3">
@@ -118,7 +118,7 @@ function renderReports() {
             </tr>
           )),
         )
-      : emptyState('fa-scale-balanced', 'Nothing due now', 'Every student is up to date on due stages.')
+      : emptyState('fa-scale-balanced', 'Nothing due now', 'Every student is up to date on fees.')
   } else if (ui.reportTab === 'exams') {
     body = (r.examPerformance || []).length
       ? tableWrap(
