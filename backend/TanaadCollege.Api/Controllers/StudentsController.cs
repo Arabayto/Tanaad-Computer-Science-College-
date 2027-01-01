@@ -39,9 +39,8 @@ namespace TanaadCollege.Api.Controllers
 
         // Server-side paged student list. Simple filters page in SQL
         // (COUNT + LIMIT/OFFSET via Skip/Take); the derived filters
-        // (paymentStatus / fee month paid-or-missing) first resolve the
-        // matching student IDs in batch (one enrollments query, one
-        // batched ledger build, one payments query -- never per student),
+        // (paymentStatus / fee month) first resolve the matching student IDs
+        // with a batched ledger build,
         // then page those IDs. Response envelope:
         // { data, total, page, totalPages, limit } with totalPages = 0
         // when total = 0. A page beyond the end returns empty data with
@@ -147,7 +146,7 @@ namespace TanaadCollege.Api.Controllers
                 var matchingIds = await FilterStudentIdsByDerivedAsync(
                     candidateIds, wantedPaymentStatus,
                     string.IsNullOrWhiteSpace(month) ? null : month.Trim(),
-                    wantedMonthStatus);
+                    wantedMonthStatus, courseId, intakeId, moduleId);
                 total = matchingIds.Count;
                 var pageIds = matchingIds.Skip((page - 1) * limit).Take(limit).ToList();
                 rows = pageIds.Count == 0
@@ -173,18 +172,16 @@ namespace TanaadCollege.Api.Controllers
             });
         }
 
-        // Derived-filter pass over candidate student IDs (already in
-        // list order): payment status from due-now/paid-so-far across
-        // all of the student's enrollments (same derivation as the row
-        // DTO), fee-month state paid-wins-over-missing (same precedence
-        // as the old client filter). Batched: one enrollments query,
-        // one ledger build for all candidate enrollments, and at most
-        // one payments query for paid-in-month. No per-student queries.
+        // Month filters use the allocated fee balances shown in Monthly Tracking.
+        // A receipt's fee month is a tag and may cover more than one month.
         private async Task<List<int>> FilterStudentIdsByDerivedAsync(
             List<int> candidateIds,
             string? wantedPaymentStatus,
             string? month,
-            string? wantedMonthStatus)
+            string? wantedMonthStatus,
+            int? courseId,
+            int? intakeId,
+            int? moduleId)
         {
             if (candidateIds.Count == 0) return new List<int>();
 
@@ -202,37 +199,19 @@ namespace TanaadCollege.Api.Controllers
                 .GroupBy(l => l.StudentId)
                 .ToDictionary(g => g.Key, g => g.Sum(l => l.TotalPaid));
 
-            var effectiveMonth = month
-                ?? (wantedMonthStatus != null
-                    ? DateTime.UtcNow.ToString("yyyy-MM",
-                        System.Globalization.CultureInfo.InvariantCulture)
-                    : null);
-            var paidInMonth = new HashSet<int>();
-            var missingInMonth = new HashSet<int>();
-            if (effectiveMonth != null)
-            {
-                var monthStartUtc = DateTime.SpecifyKind(
-                    DateTime.ParseExact(effectiveMonth + "-01", "yyyy-MM-dd",
-                        System.Globalization.CultureInfo.InvariantCulture),
-                    DateTimeKind.Utc);
-                var nextMonthUtc = monthStartUtc.AddMonths(1);
-                var feeMonth = effectiveMonth;
-                paidInMonth = (await _db.Payments.AsNoTracking()
-                        .Where(p => candidateIds.Contains(p.StudentId)
-                                    && !p.IsVoided
-                                    && (p.FeeMonth == feeMonth
-                                        || ((p.FeeMonth == null || p.FeeMonth == "")
-                                            && p.PaymentDate >= monthStartUtc
-                                            && p.PaymentDate < nextMonthUtc)))
-                        .Select(p => p.StudentId)
-                        .Distinct()
-                        .ToListAsync())
-                    .ToHashSet();
-                missingInMonth = ledgers
-                    .Where(l => l.MissingMonths.Any(m => m.Month == effectiveMonth))
-                    .Select(l => l.StudentId)
-                    .ToHashSet();
-            }
+            var effectiveMonth = month ?? (wantedMonthStatus != null
+                ? DateTime.UtcNow.AddHours(3).ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture)
+                : null);
+            var monthsByStudent = ledgers
+                .Where(l => (!courseId.HasValue || l.CourseId == courseId.Value)
+                            && (!intakeId.HasValue || l.IntakeId == intakeId.Value)
+                            && (!moduleId.HasValue || l.ModuleId == moduleId.Value))
+                .SelectMany(l => l.Months.Where(m => m.Month == effectiveMonth)
+                    .Select(m => new { l.StudentId, m.Status }))
+                .GroupBy(m => m.StudentId)
+                .ToDictionary(group => group.Key, group =>
+                    group.All(m => m.Status == "Paid") ? "paid" :
+                    group.Any(m => m.Status == "Missing" || m.Status == "Partial") ? "missing" : "upcoming");
 
             return candidateIds.Where(id =>
             {
@@ -247,16 +226,9 @@ namespace TanaadCollege.Api.Controllers
                 }
                 if (effectiveMonth != null)
                 {
-                    var monthState = paidInMonth.Contains(id) ? "paid"
-                        : missingInMonth.Contains(id) ? "missing" : "";
-                    if (wantedMonthStatus != null)
-                    {
-                        if (monthState != wantedMonthStatus) return false;
-                    }
-                    else if (monthState == "")
-                    {
+                    if (!monthsByStudent.TryGetValue(id, out var monthState)
+                        || (wantedMonthStatus != null && monthState != wantedMonthStatus))
                         return false;
-                    }
                 }
                 return true;
             }).ToList();

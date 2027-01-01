@@ -210,7 +210,7 @@ namespace TanaadCollege.Tests
             var monthStart = new DateTime(somaliaNow.Year, somaliaNow.Month, 1,
                 0, 0, 0, DateTimeKind.Utc);
 
-            async Task<Student> EnrolledAsync(string code, string name, bool payMonth)
+            async Task<Student> EnrolledAsync(string code, string name, decimal paymentAmount)
             {
                 var student = new Student
                 {
@@ -231,13 +231,13 @@ namespace TanaadCollege.Tests
                 };
                 _db.Enrollments.Add(enrollment);
                 await _db.SaveChangesAsync();
-                if (payMonth)
+                if (paymentAmount > 0m)
                 {
                     _db.Payments.Add(new Payment
                     {
                         ReceiptNumber = "REC-DERIVED-" + code,
                         StudentId = student.Id, EnrollmentId = enrollment.Id,
-                        Amount = 10m, PaymentDate = DateTime.UtcNow,
+                        Amount = paymentAmount, PaymentDate = DateTime.UtcNow,
                         PaymentMethod = "Cash", RecordedBy = "Manager",
                         FeeMonth = month, BranchId = branch.Id,
                         CreatedAt = DateTime.UtcNow
@@ -247,8 +247,9 @@ namespace TanaadCollege.Tests
                 return student;
             }
 
-            await EnrolledAsync("TC-DER-UNPAID", "Derived Unpaid", payMonth: false);
-            await EnrolledAsync("TC-DER-PAID", "Derived Paid", payMonth: true);
+            await EnrolledAsync("TC-DER-UNPAID", "Derived Unpaid", paymentAmount: 0m);
+            await EnrolledAsync("TC-DER-PAID", "Derived Paid", paymentAmount: 17m);
+            await EnrolledAsync("TC-DER-PART", "Derived Part Paid", paymentAmount: 5m);
             await SeedStudentsAsync(1, branch.Id, "Derived NoEnrollment");
 
             var controller = await StudentsAsAsync("manager");
@@ -265,13 +266,22 @@ namespace TanaadCollege.Tests
 
             var missingThatMonth = Envelope(await controller.GetStudents(
                 null, null, null, null, month: month, monthStatus: "missing"));
-            Assert.Equal(1, missingThatMonth.Total);
-            Assert.Equal("Derived Unpaid", (string)Prop(missingThatMonth.Data[0], "FullName")!);
+            Assert.Equal(2, missingThatMonth.Total);
+            Assert.Contains(missingThatMonth.Data, row => (string)Prop(row, "FullName")! == "Derived Part Paid");
+            Assert.Contains(missingThatMonth.Data, row => (string)Prop(row, "FullName")! == "Derived Unpaid");
 
-            // Month alone = paid OR missing that month.
+            // The first-month payment covers two fees. The second month
+            // counts as paid even though it has no receipt tagged to it.
+            var nextMonth = monthStart.AddMonths(1).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            var paidAhead = Envelope(await controller.GetStudents(
+                null, null, null, null, month: nextMonth, monthStatus: "paid"));
+            Assert.Equal(1, paidAhead.Total);
+            Assert.Equal("Derived Paid", (string)Prop(paidAhead.Data[0], "FullName")!);
+
+            // Month alone shows everyone scheduled for a fee in that month.
             var monthOnly = Envelope(await controller.GetStudents(
                 null, null, null, null, month: month));
-            Assert.Equal(2, monthOnly.Total);
+            Assert.Equal(3, monthOnly.Total);
         }
 
         private async Task<(Student Student, Enrollment Enrollment)> SeedEnrollmentAsync(

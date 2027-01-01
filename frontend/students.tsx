@@ -1,16 +1,6 @@
 import { Filters } from './filters'
 import { state, ui } from './store'
-import {
-  todayInput,
-  num,
-  titleCase,
-  shortCourseLabel,
-  money,
-  plural,
-  skeletonRows,
-  errorState,
-  emptyState,
-} from './format'
+import { titleCase, shortCourseLabel, plural, skeletonRows, errorState, emptyState } from './format'
 import { refreshStudents, onStudentSearch, serverPager, goStudentPage } from './pagination'
 import {
   studentHasTime,
@@ -21,7 +11,6 @@ import {
   batchComboOptions,
   timeSlotComboOptions,
 } from './options'
-import { stageInfo, stageText } from './fees'
 import { branchNameById, formatFeeMonth, isManager } from './session'
 import { filterControl, searchBox, btn, primaryBtn, filterChips } from './actions'
 import { comboInput } from './combobox'
@@ -39,6 +28,7 @@ import {
 import { bulkAssignTime, selectNoTimeEnrollments } from './enrollments'
 import { studentDirectory } from './components'
 import { FeatureHead } from './records'
+import { collegeFeeMonth } from './feeMonths'
 import { ChevronDown, ListChecks } from 'lucide-react'
 import { viewStudent, openTransferBranch } from './profiles'
 export { renderStudents, renderCurrentViewKeepFocus }
@@ -49,7 +39,7 @@ function primaryEnrollmentForStudent(student) {
 }
 function setStudentMonthStatus(value) {
   ui.studentMonthStatus = value
-  if (value && !ui.studentMonth) ui.studentMonth = todayInput().slice(0, 7)
+  if (value && !ui.studentMonth) ui.studentMonth = collegeFeeMonth()
   refreshStudents()
 }
 function directoryStudent(s) {
@@ -58,10 +48,6 @@ function directoryStudent(s) {
   const moduleName = s.moduleName || e?.moduleName || ''
   const hasTime = studentHasTime(s, e)
   const timeSection = hasTime ? s.classTimeLabel || enrollmentTimeLabel(e) : ''
-  const info = stageInfo(e || s, e?.courseId, e ? e.totalPaid : s.totalFeesPaid)
-  const paid = num(e ? e.totalPaid : s.totalFeesPaid)
-  const pct = info?.totalStages ? Math.round((num(info.paidStages) / num(info.totalStages)) * 100) : 0
-  const dueNow = num(e?.dueNowAmount ?? s.dueNowAmount)
   return {
     id: s.id,
     name: titleCase(s.fullName),
@@ -71,13 +57,9 @@ function directoryStudent(s) {
     schedule: [titleCase(s.latestIntake || e?.intakeName), timeSection].filter(Boolean).join(' · '),
     branch: titleCase(s.branchName || branchNameById(s.branchId) || '—'),
     noTime: !!e && !hasTime,
-    paid: money(paid),
-    progress: pct,
-    stage: info && (info.label || info.due !== null) ? stageText(info) : '',
-    due: dueNow > 0 ? money(dueNow) + ' due now' : e?.allStagesPaid ? 'All stages paid' : 'Up to date',
-    overdue: dueNow > 0,
     status: s.status,
-    payment: s.paymentStatus,
+    payment:
+      s.dueNowAmount > 0 ? 'Fees due' : s.dueNowAmount != null && (e || courseName) ? 'Up to date' : '—',
     enrollment: e?.id,
     selected: !!(e && ui.enrollmentChecked[e.id]),
   }
@@ -165,9 +147,9 @@ function renderStudents() {
               'Month status',
               ui.studentMonthStatus,
               [
-                ['', 'Paid / missing'],
-                ['paid', 'Paid that month'],
-                ['missing', 'Missing that month'],
+                ['', 'Month status'],
+                ['paid', 'Month fully paid'],
+                ['missing', 'Month unpaid / partial'],
               ],
               (event) => {
                 setStudentMonthStatus(event.currentTarget.value)
@@ -184,7 +166,10 @@ function renderStudents() {
             {filterSelect(
               'Payment status',
               ui.studentPayment,
-              [['', 'Payment'], ...['Paid', 'Partial', 'Unpaid', 'Overdue'].map((x) => [x, x])],
+              [
+                ['', 'Payment'],
+                ...['Paid', 'Partial', 'Unpaid', 'Overdue'].map((x) => [x, x === 'Paid' ? 'Up to date' : x]),
+              ],
               (event) => {
                 ui.studentPayment = event.currentTarget.value
                 refreshStudents()
@@ -242,7 +227,7 @@ function renderStudents() {
           },
           {
             label: 'Payment',
-            value: ui.studentPayment,
+            value: ui.studentPayment === 'Paid' ? 'Up to date' : ui.studentPayment,
             clear: () => {
               ui.studentPayment = ''
               refreshStudents()
@@ -349,6 +334,7 @@ function renderStudents() {
             : rows.length
               ? studentDirectory(rows.map(directoryStudent), {
                   view: viewStudent,
+                  fees: (id) => viewStudent(id, true),
                   edit: openStudentForm,
                   transfer: openTransferBranch,
                   remove: isManager() ? deleteStudent : undefined,

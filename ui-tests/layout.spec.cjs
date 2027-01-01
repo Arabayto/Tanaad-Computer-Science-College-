@@ -525,7 +525,7 @@ test('payments keeps receipts and monthly balances usable at phone and laptop wi
   await page.keyboard.press('Escape')
   await page.getByRole('tab', { name: 'Monthly tracking' }).click()
   await expect(page.locator('#monthly-results')).toContainText('Hodan Ali')
-  await expect(page.locator('#monthly-summary')).toContainText('Collected in Jan 2027')
+  await expect(page.locator('#monthly-summary')).toContainText('Fees for Jan 2027')
 })
 
 test('attendance roster saves exceptions and the sheet shows the same marks', async ({ page }) => {
@@ -590,4 +590,66 @@ test('attendance roster saves exceptions and the sheet shows the same marks', as
   ).toBe(0)
   if (process.env.CAPTURE_RECORDS)
     await page.screenshot({ path: '/workspace/scratch/tanaad-attendance-1280.png', animations: 'disabled' })
+})
+
+test('monthly student fees separate paid months from current and future balances', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2027-01-10T12:00:00Z'))
+  await page.route('**/api/students/1/profile', (route) =>
+    route.fulfill({
+      json: {
+        student: { id: 1, fullName: 'Hodan Ali', studentId: 'STU-2026-0001', status: 'Active' },
+        financialSummary: { totalPaid: 120, dueNowAmount: 120 },
+        enrollments: [
+          {
+            id: 9,
+            status: 'Active',
+            courseName: 'Diploma in ICT',
+            monthlyLedger: {
+              months: [
+                { month: '2026-12', label: 'Month 1', expected: 120, paid: 120, balance: 0, status: 'Paid' },
+                {
+                  month: '2027-01',
+                  label: 'Month 2',
+                  expected: 120,
+                  paid: 0,
+                  balance: 120,
+                  status: 'Missing',
+                },
+                {
+                  month: '2027-02',
+                  label: 'Month 3',
+                  expected: 75,
+                  paid: 0,
+                  balance: 75,
+                  status: 'Upcoming',
+                },
+              ],
+            },
+          },
+        ],
+      },
+    }),
+  )
+  const student = page.locator('.directory-row').first()
+  await expect(student).toContainText('Fees due')
+  await expect(student).not.toContainText('$120.00')
+  await page.setViewportSize({ width: 390, height: 850 })
+  await page.getByRole('button', { name: 'Monthly fees for Hodan Ali' }).click()
+  await expect(page.getByRole('heading', { name: 'Monthly fees' })).toBeFocused()
+  const calculation = page.getByLabel('Balance calculation')
+  await expect(calculation).toHaveText(
+    /Fees through Jan 2027\s*\$240\.00\s*−\s*Applied to those fees\s*\$120\.00\s*=\s*Due now\s*\$120\.00/,
+  )
+  const ledger = page.locator('.profile-fee-months')
+  await expect(ledger.getByText('Dec 2026', { exact: true })).toBeVisible()
+  await expect(ledger.getByText('Upcoming', { exact: true })).toBeVisible()
+  await expect(ledger.getByText('$75.00').first()).toBeVisible()
+  expect(
+    await page.locator('.fk-modal-body').evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBe(0)
+  if (process.env.CAPTURE_RECORDS)
+    await page.screenshot({
+      path: '/workspace/scratch/tanaad-student-monthly-fees.png',
+      animations: 'disabled',
+    })
 })

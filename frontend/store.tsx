@@ -43,7 +43,6 @@ const state: CollegeData = {
   reports: null,
   loadErrors: [],
   monthlyLedgers: [],
-  monthlyCashMonth: null,
   attendanceSections: [],
   attendanceGrid: null,
   // Server-paged lists (Students / Payments ledger): one page at a
@@ -144,7 +143,6 @@ function resetState() {
     summary: null,
   }
   state.monthlyLedgers = []
-  state.monthlyCashMonth = null
 }
 
 let appInitialized = false

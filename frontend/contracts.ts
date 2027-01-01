@@ -84,7 +84,6 @@ export type CollegeData = Record<Collection, Row[]> & {
   timetable: Row | null
   reports: Record<string, Row[]> | null
   attendanceGrid: Row | null
-  monthlyCashMonth: { month: string; amount: number } | null
   loadErrors: string[]
   students: Student[]
   payments: Payment[]

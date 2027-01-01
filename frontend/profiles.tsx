@@ -1,5 +1,5 @@
 import { openModal, modalShell, closeModal } from './dialogs'
-import { api, branchNameById, missingChips, formatFeeMonth, branchOptions, apiJson } from './session'
+import { api, branchNameById, formatFeeMonth, branchOptions, apiJson } from './session'
 import { showToast } from './notifications'
 import {
   enrollmentHasTime,
@@ -8,8 +8,8 @@ import {
   noTimeBadge,
   timeSlotComboOptions,
 } from './options'
-import { stageInfo, stageText } from './fees'
-import { num, money, statusBadge, fmtDate, badge } from './format'
+import { EnrollmentFeeMonths } from './feeMonths'
+import { num, money, statusBadge, fmtDate, shortCourseLabel } from './format'
 import { btn, rowActions } from './actions'
 import { openEnrollmentForm, assignTimeToEnrollment } from './enrollments'
 import { openPaymentForm, showReceiptModal } from './payments'
@@ -23,7 +23,7 @@ import { formButtons, submitForm } from './forms'
 import { renderCurrentView } from './navigation'
 export { viewStudent, openTransferBranch }
 
-async function viewStudent(studentId) {
+async function viewStudent(studentId, showFees = false) {
   openModal(
     modalShell(
       'Student Profile',
@@ -42,7 +42,6 @@ async function viewStudent(studentId) {
     return
   }
   const s = profile.student || {}
-  const fin = profile.financialSummary || {}
   const enrollments = profile.enrollments || []
   const payments = enrollments.flatMap((e) =>
     (e.payments || []).map((p) => ({ ...p, courseName: p.courseName || e.courseName })),
@@ -50,43 +49,13 @@ async function viewStudent(studentId) {
   const exams = profile.examResults || []
   const certificates = profile.certificates || []
 
-  const primary = enrollments.find((e) => e.status === 'Active') || enrollments[0] || null
-  const primaryInfo = primary
-    ? stageInfo(primary.monthlyLedger || primary, primary.courseId, primary.totalPaid) ||
-      stageInfo(primary, primary.courseId, primary.totalPaid)
-    : null
-  // Diploma is paid stage by stage ($15 per component + certificate stage):
-  // never show the whole-course total; show the current stage and its due.
-  // Stage truth for every course: current stage, due now (unpaid
-  // already-due stages), stages paid count, paid so far. No total.
-  const summaryCards = [
-    ['Current stage', primaryInfo?.label || primary?.moduleName || s.moduleName || '—'],
-    ['Due now', num(fin.dueNowAmount) > 0 ? money(fin.dueNowAmount) : 'Up to date'],
-    [
-      'Stages paid',
-      primaryInfo?.totalStages ? `${num(primaryInfo.paidStages)} / ${num(primaryInfo.totalStages)}` : '—',
-    ],
-    ['Paid so far', money(fin.totalPaid)],
-  ]
   openModal(
     modalShell(
       `${s.fullName || 'Student'} · ${s.studentId || ''}`,
       <>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
-          {summaryCards.map(([label, value]) => (
-            <div className="bg-slate-50 rounded-2xl p-4">
-              <p className="text-xs font-bold text-slate-500 uppercase">{label}</p>
-              <p className="text-lg font-semibold text-slate-900">{value}</p>
-            </div>
-          ))}
-        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm mb-6">
           <p>
             <span className="font-bold text-slate-500">Student status:</span> {statusBadge(s.status)}
-          </p>
-          <p>
-            <span className="font-bold text-slate-500">Payment status:</span>{' '}
-            {statusBadge(fin.status || s.paymentStatus || '—')}
           </p>
           {[
             ['Gender', s.gender],
@@ -132,15 +101,32 @@ async function viewStudent(studentId) {
             'fa-arrow-right-arrow-left',
           )}
         </div>
+        <section className="profile-fee-months" aria-labelledby="profile-fee-months-heading">
+          <h3 id="profile-fee-months-heading" tabIndex={-1}>
+            Monthly fees
+          </h3>
+          <p className="record-detail">
+            Payments cover the oldest fees first. Upcoming balances are excluded from due now.
+          </p>
+          {enrollments.length ? (
+            enrollments.map((enrollment) => (
+              <section className="profile-fee-course" key={enrollment.id}>
+                <h4>
+                  {shortCourseLabel(enrollment.courseName)} {statusBadge(enrollment.status)}
+                </h4>
+                {enrollment.intakeName && <p className="record-detail">{enrollment.intakeName}</p>}
+                <EnrollmentFeeMonths months={enrollment.monthlyLedger?.months || []} />
+              </section>
+            ))
+          ) : (
+            <p className="record-detail">No course enrollments yet.</p>
+          )}
+        </section>
         <h4 className="font-semibold text-slate-900 mb-3">Course &amp; Time / Study Details</h4>
         {enrollments.length ? (
           tableWrap(
-            ['Course / Component', 'Batch', 'Time / Section', 'Payment Stage', 'Status', ''],
+            ['Course / Component', 'Batch', 'Time / Section', 'Status', ''],
             enrollments.map((e) => {
-              const info =
-                stageInfo(e.monthlyLedger || e, e.courseId, e.totalPaid) ||
-                stageInfo(e, e.courseId, e.totalPaid)
-              const stageCell = info ? stageText(info) : '—'
               const hasTime = enrollmentHasTime(e)
               const timeSection = hasTime
                 ? [enrollmentTimeLabel(e), e.moduleName].filter(Boolean).join(' · ') ||
@@ -149,7 +135,7 @@ async function viewStudent(studentId) {
               return (
                 <tr>
                   <td className="px-4 py-3 font-bold">
-                    {e.courseName}
+                    {shortCourseLabel(e.courseName)}
                     <span className="block text-xs text-slate-400 font-normal">
                       {e.moduleName || e.categoryName || ''}
                     </span>
@@ -163,10 +149,7 @@ async function viewStudent(studentId) {
                       </span>
                     ))}
                   </td>
-                  <td className="px-4 py-3 font-semibold">{stageCell}</td>
-                  <td className="px-4 py-3">
-                    {statusBadge(e.status)} {statusBadge(e.paymentStatus)}
-                  </td>
+                  <td className="px-4 py-3">{statusBadge(e.status)}</td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1.5 justify-end">
                       {rowActions([
@@ -213,7 +196,10 @@ async function viewStudent(studentId) {
                     <p className="text-sm font-semibold text-slate-900 mb-1">
                       Assign class time
                       <span className="font-semibold text-slate-500">
-                        · {[e.courseName, e.moduleName, e.intakeName].filter(Boolean).join(' · ')}
+                        ·{' '}
+                        {[shortCourseLabel(e.courseName), e.moduleName, e.intakeName]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </span>
                     </p>
                     <p className="text-xs text-slate-500 mb-2">
@@ -262,91 +248,10 @@ async function viewStudent(studentId) {
               </div>
             )
           })}
-        {enrollments.map((e) => {
-          const ledger = e.monthlyLedger || {}
-          const months = ledger.months || []
-          if (!months.length && !(ledger.missingMonths || []).length) return ''
-          const info = stageInfo(ledger, e.courseId, e.totalPaid)
-          return (
-            <div className="mt-4">
-              <p className="text-sm font-bold text-slate-700 mb-2">
-                {e.courseName}
-                {e.intakeName ? ' · ' + e.intakeName : ''} — payment stages
-                {info && (info.label || info.due !== null) ? (
-                  <span className="font-normal text-slate-500">
-                    · current stage <strong className="text-slate-800">{info.label || '—'}</strong>
-                    {info.due !== null ? (
-                      <>
-                        , due <strong className="text-rose-600">{money(info.due)}</strong>
-                      </>
-                    ) : (
-                      ''
-                    )}
-                    {info.totalStages
-                      ? ` · ${num(info.paidStages)}/${num(info.totalStages)} stages paid`
-                      : ''}
-                  </span>
-                ) : num(ledger.dueNowAmount) > 0 ? (
-                  <span className="font-normal text-slate-500">
-                    · due now <strong className="text-rose-600">{money(ledger.dueNowAmount)}</strong>
-                  </span>
-                ) : (
-                  ''
-                )}
-              </p>
-              {(ledger.missingMonths || []).length ? (
-                <div className="mb-2 flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-rose-700">Missing:</span>
-                  {missingChips(ledger.missingMonths)}
-                </div>
-              ) : (
-                ''
-              )}
-              {months.length
-                ? tableWrap(
-                    ['Stage', 'Stage fee', 'Paid', 'Stage balance', 'Status'],
-                    months.map((m) => {
-                      const stageLabel = m.label || m.monthLabel || formatFeeMonth(m.month)
-                      const isCurrent =
-                        m.isCurrentMonth ||
-                        (ledger.currentStageLabel && stageLabel === ledger.currentStageLabel)
-                      const missing =
-                        /missing|unpaid|overdue/i.test(String(m.status || '')) ||
-                        (num(m.balance) > 0 && !isCurrent && /partial/i.test(String(m.status || '')))
-                      return (
-                        <tr className={missing ? 'bg-rose-50' : isCurrent ? 'bg-amber-50' : ''}>
-                          <td className="px-4 py-2.5 font-bold">
-                            {stageLabel}
-                            {m.isCertificate ? <> {badge('Certificate', 'amber')}</> : ''}
-                            {m.monthLabel && m.label && m.monthLabel !== m.label ? (
-                              <span className="block text-xs text-slate-400 font-normal">{m.monthLabel}</span>
-                            ) : (
-                              ''
-                            )}
-                            {isCurrent ? <> {badge('Current stage', 'amber')}</> : ''}
-                          </td>
-                          <td className="px-4 py-2.5">{money(m.expected)}</td>
-                          <td className="px-4 py-2.5">{money(m.paid)}</td>
-                          <td
-                            className={`px-4 py-2.5 font-bold ${num(m.balance) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}
-                          >
-                            {money(m.balance)}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            {statusBadge(m.status || (num(m.balance) > 0 ? 'Unpaid' : 'Paid'))}
-                          </td>
-                        </tr>
-                      )
-                    }),
-                  )
-                : ''}
-            </div>
-          )
-        })}
-        <h4 className="font-semibold text-slate-900 mt-6 mb-3">Payments</h4>
+        <h4 className="font-semibold text-slate-900 mt-6 mb-3">Payment receipts</h4>
         {payments.length ? (
           tableWrap(
-            ['Receipt', 'Course', 'Fee Month', 'Date', 'Method', 'Amount', ''],
+            ['Receipt', 'Course', 'Fee month tag', 'Received', 'Method', 'Amount', ''],
             payments.map((p) => (
               <tr className={p.isVoided ? 'opacity-50 line-through' : ''}>
                 <td className="px-4 py-3 font-mono text-xs">{p.receiptNumber}</td>
@@ -419,6 +324,7 @@ async function viewStudent(studentId) {
     ),
     true,
   )
+  if (showFees) document.getElementById('profile-fee-months-heading')?.focus()
 }
 
 function openTransferBranch(studentId) {

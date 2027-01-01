@@ -1,5 +1,6 @@
 import { CalendarCheck, CircleOff, Clock3, ReceiptText, Users, Wallet } from 'lucide-react'
 import { FeatureHead, FeatureStats, RecordActions, RecordIdentity } from './records'
+import { collegeFeeMonth, feeMonthTotals, FeeMonthStatus, type FeeMonth } from './feeMonths'
 import { Filters } from './filters'
 import { ui, state, reload } from './store'
 import {
@@ -16,10 +17,8 @@ import { currentView, renderCurrentView, setIntakeScope } from './navigation'
 import {
   num,
   money,
-  badge,
   statusBadge,
   emptyState,
-  todayInput,
   skeletonRows,
   PAYMENT_METHODS,
   plural,
@@ -60,27 +59,10 @@ async function loadMonthlyLedgers() {
   if (ui.monthlyIntake) params.set('intakeId', ui.monthlyIntake)
   if (ui.monthlyMonth) params.set('month', ui.monthlyMonth)
   if (ui.monthlyMissingOnly) params.set('missingOnly', 'true')
-  // Cash collected in the selected fee month comes from the paged
-  // payments summary (filteredCollected), not from loaded rows.
-  const cashParams = new URLSearchParams()
-  if (ui.monthlyMonth) cashParams.set('month', ui.monthlyMonth)
-  if (monthlyFilter.courseId) cashParams.set('courseId', String(monthlyFilter.courseId))
-  if (monthlyFilter.moduleId) cashParams.set('moduleId', String(monthlyFilter.moduleId))
-  if (ui.monthlyIntake) cashParams.set('intakeId', ui.monthlyIntake)
-  cashParams.set('page', '1')
-  cashParams.set('limit', '1')
   try {
-    const [data, cash] = await Promise.all([
-      api('/api/payments/monthly' + (params.toString() ? '?' + params.toString() : '')),
-      ui.monthlyMonth
-        ? api('/api/payments?' + cashParams.toString()).catch(() => null)
-        : Promise.resolve(null),
-    ])
+    const data = await api('/api/payments/monthly?' + params.toString())
     if (seq !== monthlySeq || currentView() !== 'payments') return
     state.monthlyLedgers = Array.isArray(data) ? data : data?.ledgers || data?.items || []
-    state.monthlyCashMonth = cash
-      ? { month: ui.monthlyMonth, amount: num(cash.summary?.filteredCollected) }
-      : null
   } catch (err) {
     if (seq !== monthlySeq || currentView() !== 'payments') return
     state.monthlyLedgers = []
@@ -120,104 +102,65 @@ function renderMonthlyResults() {
   const box = document.getElementById('monthly-results')
   if (!box) return
   const rows = filteredMonthlyLedgers()
-  const monthLabel = ui.monthlyMonth ? formatFeeMonth(ui.monthlyMonth) : ''
-  const monthEntry = (l) =>
-    (l.months || []).find((m) => String(m.month || '').slice(0, 7) === ui.monthlyMonth)
+  const monthLabel = formatFeeMonth(ui.monthlyMonth)
+  const entry = (ledger): FeeMonth | undefined =>
+    (ledger.months || []).find((month) => String(month.month || '').slice(0, 7) === ui.monthlyMonth)
+  const entries = rows.map((ledger) => ({ ledger, month: entry(ledger) })).filter(({ month }) => month)
   const summaryBox = document.getElementById('monthly-summary')
-  if (summaryBox && ui.monthlyMonth) {
-    const paidCount = rows.filter((l) => monthEntry(l)?.status === 'Paid').length
-    const missingRows = rows.filter((l) => ['Missing', 'Partial'].includes(monthEntry(l)?.status))
-    const dueMonth = missingRows.reduce((sum, l) => sum + num(monthEntry(l)?.balance), 0)
-    const paidMonth = rows.reduce((sum, l) => sum + num(monthEntry(l)?.paid), 0)
-    const cashMonth =
-      state.monthlyCashMonth?.month === ui.monthlyMonth ? num(state.monthlyCashMonth.amount) : 0
+  if (summaryBox) {
+    const { billed, applied, balance } = feeMonthTotals(entries.map(({ month }) => month))
+    const unpaid = entries.filter(({ month }) => month.balance > 0).length
     mount(
       summaryBox,
       <FeatureStats
-        label={`Payment summary for ${monthLabel}`}
+        label={`Fee summary for ${monthLabel}`}
         items={[
-          { label: `Collected in ${monthLabel}`, value: money(cashMonth), Icon: Wallet },
-          { label: `Paid by ${plural(paidCount, 'student')}`, value: money(paidMonth), Icon: CalendarCheck },
-          { label: 'Missing / partial', value: missingRows.length.toLocaleString(), Icon: Users },
-          { label: `Due for ${monthLabel}`, value: money(dueMonth), Icon: Clock3 },
+          { label: `Fees for ${monthLabel}`, value: money(billed), Icon: Wallet },
+          { label: 'Applied to fees', value: money(applied), Icon: CalendarCheck },
+          { label: 'Balance for month', value: money(balance), Icon: Clock3 },
+          { label: 'Open balances', value: unpaid.toLocaleString(), Icon: Users },
         ]}
       />,
     )
   }
   mount(
     box,
-    rows.length
+    entries.length
       ? tableWrap(
-          ['Student', 'Course & batch', monthLabel || 'Period', 'Stage', 'Paid so far', 'Actions'],
-          rows.map((ledger) => {
-            const info = stageInfo(ledger, ledger.courseId, ledger.totalPaid)
-            const stageLabel = info?.label || ledger.currentStageLabel || '—'
-            const stageDue = info && info.due !== null ? info.due : ledger.currentStageDue
-            const month = monthEntry(ledger)
-            const tone =
-              month?.status === 'Paid' ? 'success' : month?.status === 'Upcoming' ? 'neutral' : 'warning'
-            return (
-              <tr key={ledger.enrollmentId}>
-                <td>
-                  <RecordIdentity
-                    name={ledger.studentName || '—'}
-                    detail={[ledger.studentCode, ledger.studentPhone].filter(Boolean).join(' · ')}
-                  />
-                </td>
-                <td>
-                  <strong>{shortCourseLabel(ledger.courseName) || '—'}</strong>
-                  <small className="record-detail">
-                    {[
-                      ledger.moduleName,
-                      ledger.intakeName,
-                      ledger.primarySectionLabel || ledger.classTimeLabel,
-                      ledger.branchName,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </small>
-                </td>
-                <td>
-                  {month ? badge(month.status, tone) : '—'}
-                  {month && (
-                    <small className="record-detail">
-                      {[
-                        month.label,
-                        num(month.paid) > 0 && `${money(month.paid)} paid`,
-                        num(month.balance) > 0 && `${money(month.balance)} due`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </small>
-                  )}
-                </td>
-                <td>
-                  <strong>{stageLabel}</strong>
-                  <small className="record-detail">
-                    {money(stageDue)} due
-                    {info?.totalStages ? ` · ${num(info.paidStages)}/${num(info.totalStages)} paid` : ''}
-                  </small>
-                </td>
-                <td>
-                  <strong className="ledger-amount">{money(ledger.totalPaid)}</strong>
-                  <small className="record-detail">{statusBadge(ledger.paymentStatus)}</small>
-                  {missingChips(ledger.missingMonths)}
-                </td>
-                <td>
-                  {!ledger.allStagesPaid && ledger.enrollmentId
-                    ? btn('Pay', () => openPaymentForm({ enrollmentId: num(ledger.enrollmentId) }))
-                    : null}
-                </td>
-              </tr>
-            )
-          }),
+          ['Student', 'Course & batch', 'Fee', 'Applied', 'Balance', 'Status', 'Actions'],
+          entries.map(({ ledger, month }) => (
+            <tr key={ledger.enrollmentId}>
+              <td>
+                <RecordIdentity name={ledger.studentName || '—'} detail={ledger.studentCode} />
+              </td>
+              <td>
+                <strong>{shortCourseLabel(ledger.courseName) || '—'}</strong>
+                <small className="record-detail">
+                  {[month.label, ledger.intakeName, ledger.branchName].filter(Boolean).join(' · ')}
+                </small>
+              </td>
+              <td>{money(month.expected)}</td>
+              <td>{money(month.paid)}</td>
+              <td>
+                <strong>{money(month.balance)}</strong>
+              </td>
+              <td>
+                <FeeMonthStatus status={month.status} />
+              </td>
+              <td>
+                {!ledger.allStagesPaid && ledger.enrollmentId
+                  ? btn('Record', () => openPaymentForm({ enrollmentId: num(ledger.enrollmentId) }))
+                  : null}
+              </td>
+            </tr>
+          )),
           { className: 'financial-table' },
         )
       : emptyState('fa-wallet', 'No payment records match', 'Clear a filter or choose another month.'),
   )
 }
 function renderPayments() {
-  if (!ui.monthlyMonth) ui.monthlyMonth = todayInput().slice(0, 7)
+  if (!ui.monthlyMonth) ui.monthlyMonth = collegeFeeMonth()
   // Ledger rows are the current server page, already filtered
   // server-side; summary numbers are server aggregates over all
   // branch-scoped payments (due now still from enrollments).
@@ -309,16 +252,21 @@ function renderPayments() {
                 )}
               </div>
               <div style={{ minWidth: '170px' }}>
-                {comboInput('monthlyMonthFilter', monthFilterOptions('All months'), ui.monthlyMonth, {
-                  placeholder: 'Month',
-                  onChange: (event) => {
-                    ui.monthlyMonth = event.currentTarget.value
-                    renderCurrentView()
+                {comboInput(
+                  'monthlyMonthFilter',
+                  monthFilterOptions().filter((month) => month.value),
+                  ui.monthlyMonth,
+                  {
+                    placeholder: 'Month',
+                    onChange: (event) => {
+                      ui.monthlyMonth = event.currentTarget.value
+                      renderCurrentView()
+                    },
                   },
-                })}
+                )}
               </div>
               {switchInput('monthlyMissingOnly', ui.monthlyMissingOnly, {
-                label: 'Missing only',
+                label: 'Due only',
                 onChange: (event) => {
                   ui.monthlyMissingOnly = event.currentTarget.value === 'true'
                   loadMonthlyLedgers()
@@ -326,6 +274,9 @@ function renderPayments() {
               })}
             </Filters>{' '}
           </div>
+          <p className="record-detail mb-3">
+            Fees − applied payments = balance. Payments cover the oldest fees first.
+          </p>
           <div id="monthly-results">{skeletonRows(4)}</div>
         </div>
       </div>

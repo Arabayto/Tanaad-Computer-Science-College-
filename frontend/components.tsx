@@ -14,11 +14,6 @@ type Student = {
   schedule: string
   branch: string
   noTime: boolean
-  paid: string
-  progress: number
-  stage: string
-  due: string
-  overdue: boolean
   status: string
   payment: string
   enrollment?: number
@@ -26,6 +21,7 @@ type Student = {
 }
 type Actions = {
   view(id: number): void
+  fees(id: number): void
   edit(id: number): void
   transfer(id: number): void
   remove?: (id: number) => void
@@ -33,9 +29,9 @@ type Actions = {
 }
 
 function Status({ text }: { text: string }) {
-  const tone = /^(Paid|Active)$/.test(text)
+  const tone = /^(Paid|Active|Up to date)$/.test(text)
     ? 'positive'
-    : /^(Unpaid|Overdue|Inactive)$/.test(text)
+    : /^(Unpaid|Overdue|Inactive|Fees due)$/.test(text)
       ? 'negative'
       : /^(Suspended|Partial)$/.test(text)
         ? 'pending'
@@ -77,19 +73,19 @@ function StudentRow({ s, actions }: { s: Student; actions: Actions }) {
         <small>{s.branch}</small>
         {s.noTime && <span className="tag pending">No class time</span>}
       </div>
-      <div className="fees">
-        <strong>{s.paid} paid</strong>
-        {s.stage && (
-          <>
-            <progress max="100" value={s.progress} aria-label="Stages paid" />
-            <small>{s.stage}</small>
-          </>
-        )}
-        <small className={s.overdue ? 'due' : ''}>{s.due}</small>
-      </div>
       <div className="statuses">
         <Status text={s.status} />
+      </div>
+      <div className="student-fee-link">
         <Status text={s.payment} />
+        <button
+          type="button"
+          className="record-title"
+          aria-label={`Monthly fees for ${s.name}`}
+          onClick={() => actions.fees(s.id)}
+        >
+          Monthly fees
+        </button>
       </div>
       <div className="directory-tools">
         <button
@@ -132,8 +128,8 @@ export function studentDirectory(rows: Student[], actions: Actions) {
         <div className="directory-head">
           <span>Student</span>
           <span>Course & schedule</span>
-          <span>Fees</span>
           <span>Status</span>
+          <span>Fees</span>
           <span>Actions</span>
         </div>
         {rows.map((s) => (

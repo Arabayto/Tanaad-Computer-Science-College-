@@ -499,3 +499,66 @@
     justify-content: flex-end;
   }
 }
+
+.student-fee-link {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.student-fee-link button {
+  color: var(--brand-700);
+  min-height: 28px;
+}
+.profile-fee-months {
+  margin-bottom: 24px;
+}
+.profile-fee-months h3,
+.profile-fee-course h4 {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 750;
+}
+.profile-fee-course {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.fee-calculation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  padding: 10px;
+  margin: 10px 0;
+  background: var(--brand-50);
+  border-radius: 8px;
+}
+.fee-calculation small,
+.fee-calculation strong {
+  display: block;
+}
+.fee-calculation small {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.fee-calculation strong {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.fee-calculation-due strong {
+  color: var(--danger);
+}
+@container (max-width: 710px) {
+  .students-workspace .student-fee-link {
+    grid-column: 1;
+  }
+  .students-workspace .statuses {
+    grid-row: 3;
+  }
+  .students-workspace .student-fee-link {
+    grid-row: 3;
+  }
+}
