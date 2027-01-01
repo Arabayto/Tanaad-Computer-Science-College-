@@ -75,7 +75,7 @@ function StudentRow({ s, actions }: { s: Student; actions: Actions }) {
         <strong>{s.course}</strong>
         <small>{s.schedule}</small>
         <small>{s.branch}</small>
-        {s.noTime && <span className="tag pending">No time assigned</span>}
+        {s.noTime && <span className="tag pending">No class time</span>}
       </div>
       <div className="fees">
         <strong>{s.paid} paid</strong>

@@ -1,4 +1,4 @@
-import { num, money, fmtDate, initials, badge } from './format'
+import { num, money, fmtDate, initials, badge, shortCourseLabel } from './format'
 import { state } from './store'
 import { feeStructureFor } from './registration'
 import { formatFeeMonth, branchNameById } from './session'
@@ -80,9 +80,10 @@ function courseFeeLabel(c) {
 function courseComboOptions(courses, withFee = false) {
   return (courses || []).map((c) => ({
     value: c.id,
-    label: c.name,
+    label: shortCourseLabel(c.name),
+    allowDuplicateLabel: true,
     sub: [c.code, c.categoryName, withFee ? courseFeeLabel(c) : ''].filter(Boolean).join(' · '),
-    search: `${c.code || ''} ${c.categoryName || ''}`,
+    search: `${c.name} ${c.code || ''} ${c.categoryName || ''}`,
   }))
 }
 function batchComboOptions(intakes) {
@@ -125,17 +126,18 @@ function courseComponentFilterOptions(allLabel = 'All courses') {
       .sort((a, b) => num(a.sequenceOrder) - num(b.sequenceOrder))
     options.push({
       value: `course:${c.id}`,
-      label: c.name,
-      group: c.name,
-      sub: modules.length ? 'Whole course — all components' : c.categoryName || '',
-      search: `${c.code || ''} ${c.categoryName || ''}`,
+      label: shortCourseLabel(c.name),
+      allowDuplicateLabel: true,
+      group: shortCourseLabel(c.name),
+      sub: modules.length ? 'All modules' : c.categoryName || '',
+      search: `${c.name} ${c.code || ''} ${c.categoryName || ''}`,
     })
     for (const m of modules) {
       options.push({
         value: `module:${m.id}`,
         label: `↳ ${m.name}`,
-        group: c.name,
-        sub: c.name,
+        group: shortCourseLabel(c.name),
+        sub: shortCourseLabel(c.name),
         search: `${c.name} ${m.name}`,
         allowDuplicateLabel: true,
       })
@@ -152,10 +154,10 @@ function courseComponentFilterLabel(value) {
   if (moduleId) {
     for (const c of state.courses || []) {
       const m = (c.modules || []).find((x) => num(x.id) === moduleId)
-      if (m) return `${c.name} · ${m.name}`
+      if (m) return `${shortCourseLabel(c.name)} · ${m.name}`
     }
   }
-  if (courseId) return (state.courses || []).find((c) => num(c.id) === courseId)?.name || ''
+  if (courseId) return shortCourseLabel((state.courses || []).find((c) => num(c.id) === courseId)?.name)
   return ''
 }
 function matchesCourseComponentFilter(value, courseId, moduleId) {
@@ -215,7 +217,12 @@ function studentComboOptions(students) {
     value: s.id,
     label: s.fullName || studentComboLabel(s),
     avatar: initials(s.fullName),
-    sub: [s.studentId || s.studentCode || s.id, s.phone || 'no phone', s.latestCourse, s.latestIntake]
+    sub: [
+      s.studentId || s.studentCode || s.id,
+      s.phone || 'no phone',
+      shortCourseLabel(s.latestCourse),
+      s.latestIntake,
+    ]
       .filter(Boolean)
       .join(' · '),
     search: `${s.fullName || ''} ${s.studentId || ''} ${s.phone || ''}`,
@@ -276,7 +283,7 @@ function sectionDisplayParts(sec) {
   return {
     time: timeLabelForSection(sec),
     component: sec.moduleName || '',
-    course: sec.courseName || '',
+    course: shortCourseLabel(sec.courseName),
     batch: sec.intakeName || '',
     branch: sec.branchName || branchNameById(sec.branchId),
     room: sec.roomName || firstSchedule.roomName || firstSchedule.room || '',
@@ -371,7 +378,7 @@ function enrollmentComboOptions(list) {
       sub: [
         e.studentCode || student?.studentId,
         e.studentPhone || student?.phone || 'no phone',
-        e.courseName,
+        shortCourseLabel(e.courseName),
         e.moduleName,
         e.intakeName,
         num(e.dueNowAmount) > 0

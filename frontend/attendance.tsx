@@ -1,6 +1,6 @@
 import { num, todayInput, fmtDate, titleCase, emptyState, plural } from './format'
 import { ui, state } from './store'
-import { sectionTimeSortKey, sectionDisplayLabel, sectionComboOption } from './options'
+import { sectionTimeSortKey, sectionDisplayLabel, sectionDisplayParts, sectionComboOption } from './options'
 import { scopedIntakeName, currentView, navigate } from './navigation'
 import { mount } from './runtime'
 import { dateInput } from './dates'
@@ -306,7 +306,7 @@ function renderAttendanceToolbar() {
               })),
               ui.attendanceSectionId,
               {
-                placeholder: 'Find a class by time, course or branch',
+                placeholder: 'Find a class',
                 ariaLabel: 'Class section',
                 forceCombo: true,
                 onChange: (event) => attendancePickSection(event.currentTarget.value),
@@ -636,6 +636,10 @@ function attTotalsContent(student) {
     </td>
   )
 }
+function attendanceClassTitle(section) {
+  const { time, component, course } = sectionDisplayParts(section)
+  return [time, component || course].filter(Boolean).join(' · ') || section.sectionName || 'Class'
+}
 function renderAttendanceSheet() {
   const box = document.getElementById('attendance-grid')
   if (!box || !attModel) return
@@ -656,9 +660,7 @@ function renderAttendanceSheet() {
     <>
       <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
         <div className="min-w-0">
-          <h4 className="font-semibold text-slate-900">
-            {sectionDisplayLabel(section, true) || section.sectionName || 'Class'}
-          </h4>
+          <h4 className="font-semibold text-slate-900">{attendanceClassTitle(section)}</h4>
           <p id="attendance-summary" className="text-sm text-slate-500 mt-1"></p>
         </div>
         <div className="flex flex-wrap gap-2 att-sheet-actions">
@@ -820,7 +822,7 @@ function renderAttendanceRoster(section, students) {
     <section className="card att-roster-card">
       <div className="att-roster-head">
         <div className="min-w-0">
-          <h2>{sectionDisplayLabel(section, true) || 'Class'}</h2>
+          <h2>{attendanceClassTitle(section)}</h2>
           <p className="record-detail">
             {plural(students.length, 'student')} · {friendlyDate(date)}
           </p>
@@ -834,9 +836,7 @@ function renderAttendanceRoster(section, students) {
           'fa-check-double',
         )}
       </div>
-      <p className="att-roster-hint">
-        Unmarked students will be saved as Present. Mark any exceptions before saving.
-      </p>
+      <p className="att-roster-hint">Unmarked students save as Present. Mark exceptions first.</p>
       <div className="att-roster-list">
         {students.map((student) => {
           const status = rosterStatus(student.studentId, date)

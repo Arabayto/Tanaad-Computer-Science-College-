@@ -53,9 +53,16 @@ for (const width of [320, 390, 768, 1024, 1280, 1366, 1600]) {
     }
     await page.locator('.directory-toolbar .filters-toggle').click()
     if (process.env.CAPTURE_RECORDS && (width === 390 || width === 1280))
-      await page.screenshot({ path: `/workspace/scratch/tanaad-students-${width}.png`, animations: 'disabled' })
+      await page.screenshot({
+        path: `/workspace/scratch/tanaad-students-${width}.png`,
+        animations: 'disabled',
+      })
   })
 }
+test('long course names use compact labels in the directory', async ({ page }) => {
+  await expect(page.locator('.directory-row .program strong').first()).toHaveText('Diploma in ICT')
+})
+
 test('bulk selection, keyboard cancellation and dashboard navigation', async ({ page }) => {
   await page.getByLabel('Select Hodan Ali').check()
   await expect(page.locator('#selection-summary')).toContainText('1 selected')
@@ -417,7 +424,7 @@ test('payments keeps receipts and monthly balances usable at phone and laptop wi
     studentName: 'Hodan Ali',
     studentCode: 'STU-2026-0001',
     receiptNumber: 'REC-2027-0142',
-    courseName: 'Diploma in ICT',
+    courseName: 'Diploma of Information & Communications Technology',
     moduleName: 'A+ Month 1',
     intakeName: 'January 2027 Batch',
     branchName: 'Main campus',
@@ -490,6 +497,9 @@ test('payments keeps receipts and monthly balances usable at phone and laptop wi
   await page.goto('/#payments')
   const receiptLink = page.getByRole('button', { name: payment.receiptNumber, exact: true })
   await expect(receiptLink).toBeVisible()
+  await expect(
+    page.locator('.financial-table').getByText('Diploma in ICT · A+ Month 1').first(),
+  ).toBeVisible()
   for (const width of [320, 390, 1024, 1280]) {
     await page.setViewportSize({ width, height: 850 })
     await expect(receiptLink).toBeVisible()
@@ -498,11 +508,15 @@ test('payments keeps receipts and monthly balances usable at phone and laptop wi
     ).toBe(0)
     if (width === 1280) expect(await page.locator('.financial-table thead').isVisible()).toBe(true)
     if (process.env.CAPTURE_RECORDS && (width === 390 || width === 1280))
-      await page.screenshot({ path: `/workspace/scratch/tanaad-payments-${width}.png`, animations: 'disabled' })
+      await page.screenshot({
+        path: `/workspace/scratch/tanaad-payments-${width}.png`,
+        animations: 'disabled',
+      })
   }
   await receiptLink.click()
   await expect(page.locator('#receipt-modal')).toBeVisible()
   await expect(page.locator('#rcpt-num')).toHaveText(payment.receiptNumber)
+  await expect(page.locator('#rcpt-course')).toHaveText(payment.courseName)
   await page.locator('#receipt-modal').getByRole('button', { name: 'Close' }).click()
   await expect(receiptLink).toBeFocused()
   await expect(page.getByRole('button', { name: 'Actions for REC-2027-0139' })).toHaveCount(0)

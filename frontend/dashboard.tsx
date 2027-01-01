@@ -9,7 +9,7 @@ import {
   ReceiptText,
 } from 'lucide-react'
 import { state } from './store'
-import { num, money, fmtDate, statusBadge, initials } from './format'
+import { num, money, fmtDate, statusBadge, initials, shortCourseLabel } from './format'
 import { CollectionsChart } from './CollectionsChart'
 import { ActionMenu, primaryBtn, btn } from './actions'
 import { openStudentForm, deleteStudent } from './registration'
@@ -186,7 +186,7 @@ export function renderDashboard() {
                     <CalendarClock size={17} aria-hidden="true" />
                   </span>
                   <div>
-                    <strong>{meeting.moduleName || meeting.courseName}</strong>
+                    <strong>{meeting.moduleName || shortCourseLabel(meeting.courseName)}</strong>
                     <small>
                       {[meeting.timeSlot, meeting.room, meeting.instructor].filter(Boolean).join(' · ')}
                     </small>
@@ -222,7 +222,11 @@ export function renderDashboard() {
                   <div>
                     <strong>{payment.studentName}</strong>
                     <small>
-                      {[payment.courseName, payment.paymentMethod, fmtDate(payment.paymentDate)]
+                      {[
+                        shortCourseLabel(payment.courseName),
+                        payment.paymentMethod,
+                        fmtDate(payment.paymentDate),
+                      ]
                         .filter(Boolean)
                         .join(' · ')}
                     </small>

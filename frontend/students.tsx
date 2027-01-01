@@ -1,6 +1,16 @@
 import { Filters } from './filters'
 import { state, ui } from './store'
-import { todayInput, num, titleCase, money, plural, skeletonRows, errorState, emptyState } from './format'
+import {
+  todayInput,
+  num,
+  titleCase,
+  shortCourseLabel,
+  money,
+  plural,
+  skeletonRows,
+  errorState,
+  emptyState,
+} from './format'
 import { refreshStudents, onStudentSearch, serverPager, goStudentPage } from './pagination'
 import {
   studentHasTime,
@@ -57,7 +67,7 @@ function directoryStudent(s) {
     name: titleCase(s.fullName),
     identity: [s.studentId, s.gender].filter(Boolean).join(' · '),
     phone: s.phone || '—',
-    course: [titleCase(courseName), moduleName].filter(Boolean).join(' · ') || '—',
+    course: [shortCourseLabel(courseName), moduleName].filter(Boolean).join(' · ') || '—',
     schedule: [titleCase(s.latestIntake || e?.intakeName), timeSection].filter(Boolean).join(' · '),
     branch: titleCase(s.branchName || branchNameById(s.branchId) || '—'),
     noTime: !!e && !hasTime,
@@ -130,10 +140,10 @@ function renderStudents() {
             <div className="fk-toolbar-control" style={{ minWidth: '220px' }}>
               {comboInput(
                 'studentCourseFilter',
-                courseComponentFilterOptions('All courses & components'),
+                courseComponentFilterOptions('All courses'),
                 ui.studentCourse,
                 {
-                  placeholder: 'Course / component',
+                  placeholder: 'Course / module',
                   forceCombo: true,
                   onChange: (event) => {
                     ui.studentCourse = event.currentTarget.value
@@ -269,7 +279,7 @@ function renderStudents() {
             </label>
             <div className="flex-1" style={{ minWidth: '200px' }}>
               {field(
-                'Move selected to batch',
+                'Move to batch',
                 comboInput('bulkTargetIntake', batchComboOptions(state.intakes), ui.bulkTargetIntake, {
                   placeholder: 'Select target batch',
                   onChange: (event) => {
@@ -298,7 +308,7 @@ function renderStudents() {
           <div className="flex flex-wrap items-end gap-3 mt-4">
             <div className="flex-1" style={{ minWidth: '200px' }}>
               {field(
-                'Assign class time to selected',
+                'Class time',
                 comboInput('bulkAssignTimeSlotId', timeSlotComboOptions(), ui.bulkAssignTimeSlotId, {
                   placeholder: 'Select class time',
                   onChange: (event) => {
@@ -326,8 +336,7 @@ function renderStudents() {
               : ''}
           </div>
           <p className="text-xs mt-3" style={{ color: 'var(--text-3)' }}>
-            Payment history, stage balances and unpaid months move with each student. Students with no time
-            assigned do not appear in Attendance.
+            Payment history moves with the student. Attendance requires a class time.
           </p>
         </details>
         {!state.studentPage.loaded && !rows.length

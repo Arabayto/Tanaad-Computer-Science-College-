@@ -37,7 +37,7 @@ function groupClassSections(sections) {
     const parts = sectionDisplayParts(sec)
     const key = [
       parts.time || `unscheduled:${sec.id}`,
-      parts.component || parts.course,
+      parts.component || sec.courseName || '',
       parts.batch,
       parts.branch,
       parts.room,

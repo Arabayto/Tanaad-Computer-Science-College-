@@ -26,6 +26,7 @@ import {
   fmtDate,
   errorState,
   titleCase,
+  shortCourseLabel,
   fmtDateTime,
 } from './format'
 import { mount } from './runtime'
@@ -164,7 +165,7 @@ function renderMonthlyResults() {
                   />
                 </td>
                 <td>
-                  <strong>{ledger.courseName || '—'}</strong>
+                  <strong>{shortCourseLabel(ledger.courseName) || '—'}</strong>
                   <small className="record-detail">
                     {[
                       ledger.moduleName,
@@ -285,19 +286,14 @@ function renderPayments() {
               }
             >
               <div style={{ minWidth: '230px' }}>
-                {comboInput(
-                  'monthlyCourse',
-                  courseComponentFilterOptions('All courses & components'),
-                  ui.monthlyCourse,
-                  {
-                    placeholder: 'Course / component',
-                    forceCombo: true,
-                    onChange: (event) => {
-                      ui.monthlyCourse = event.currentTarget.value
-                      loadMonthlyLedgers()
-                    },
+                {comboInput('monthlyCourse', courseComponentFilterOptions('All courses'), ui.monthlyCourse, {
+                  placeholder: 'Course / module',
+                  forceCombo: true,
+                  onChange: (event) => {
+                    ui.monthlyCourse = event.currentTarget.value
+                    loadMonthlyLedgers()
                   },
-                )}
+                })}
               </div>
               <div style={{ minWidth: '200px' }}>
                 {comboInput(
@@ -365,19 +361,14 @@ function renderPayments() {
             }
           >
             <div style={{ minWidth: '230px' }}>
-              {comboInput(
-                'paymentCourse',
-                courseComponentFilterOptions('All courses & components'),
-                ui.paymentCourse,
-                {
-                  placeholder: 'Course / component',
-                  forceCombo: true,
-                  onChange: (event) => {
-                    ui.paymentCourse = event.currentTarget.value
-                    refreshPayments()
-                  },
+              {comboInput('paymentCourse', courseComponentFilterOptions('All courses'), ui.paymentCourse, {
+                placeholder: 'Course / module',
+                forceCombo: true,
+                onChange: (event) => {
+                  ui.paymentCourse = event.currentTarget.value
+                  refreshPayments()
                 },
-              )}
+              })}
             </div>
             <div style={{ minWidth: '170px' }}>
               {comboInput('paymentMonthFilter', monthFilterOptions('All months'), ui.paymentMonth, {
@@ -530,7 +521,7 @@ function renderPayments() {
                       </td>
                       <td>
                         <strong>
-                          {titleCase(payment.courseName)}
+                          {shortCourseLabel(payment.courseName)}
                           {payment.moduleName ? ` · ${payment.moduleName}` : ''}
                         </strong>
                         <small className="record-detail">

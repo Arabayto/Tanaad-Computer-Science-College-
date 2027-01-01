@@ -13,6 +13,7 @@ export {
   todayInput,
   statusBadge,
   titleCase,
+  shortCourseLabel,
   errorState,
   emptyState,
   PAYMENT_METHODS,
@@ -36,6 +37,14 @@ function titleCase(value: unknown) {
     .toLowerCase()
     .replace(/\b[a-z]/g, (c) => c.toUpperCase())
     .replace(/\b(Ict|A\+|Ms)\b/g, (m) => m.toUpperCase())
+}
+// Compact labels are for staff screens. Keep stored names for forms and documents.
+function shortCourseLabel(value: unknown) {
+  return String(value ?? '')
+    .trim()
+    .replace(/\binformation\s+(?:and|&)\s+communications?\s+technology\b/gi, 'ICT')
+    .replace(/^diploma\s+(?:in|of)\s+ict$/i, 'Diploma in ICT')
+    .replace(/^basic computer application$/i, 'Basic Computer')
 }
 function plural(count: number, singular: string, pluralForm?: string) {
   return `${count} ${num(count) === 1 ? singular : pluralForm || singular + 's'}`
