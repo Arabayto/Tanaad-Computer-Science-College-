@@ -131,7 +131,8 @@ const normalizeBulkName = (value) => String(value || '').trim().replace(/\s+/g, 
 
 function bulkModuleKey(name) {
   const value = String(name || '').trim().toLowerCase()
-  if (value === 'a+' || value === 'hardware (a+)') return 'amonth1'
+  if (['a+', 'a+ month 1', 'hardware (a+)'].includes(value)) return 'a'
+  if (['a+2', 'a+ 2', 'a+ month 2', 'hardware (a+) month 2'].includes(value)) return 'a2'
   if (value === 'web desing') return 'webdesign'
   if (/^(c#|programming|c# programming|programming c#)$/.test(value)) return 'programmingc'
   return bulkNorm(value)
@@ -167,7 +168,7 @@ function resolveBulkCourse(raw) {
       .filter((c) => /diploma/i.test(c.name))
       .flatMap((c) =>
         (c.modules || [])
-          .filter((m) => m.isActive !== false && bulkNorm(m.name) === bulkModuleKey(coursePart))
+          .filter((m) => m.isActive !== false && bulkModuleKey(m.name) === bulkModuleKey(coursePart))
           .map((module) => ({ course: c, module })),
       )
     if (matches.length === 1) return matches[0]
@@ -178,10 +179,11 @@ function resolveBulkCourse(raw) {
   let module = null
   if (modules.length) {
     if (modulePart) {
-      const moduleKey = /diploma/i.test(course.name) ? bulkModuleKey(modulePart) : bulkNorm(modulePart)
+      const keyForModule = /diploma/i.test(course.name) ? bulkModuleKey : bulkNorm
+      const moduleKey = keyForModule(modulePart)
       module =
-        modules.find((m) => bulkNorm(m.name) === moduleKey) ||
-        (moduleKey.length >= 3 ? modules.find((m) => bulkNorm(m.name).includes(moduleKey)) : null)
+        modules.find((m) => keyForModule(m.name) === moduleKey) ||
+        (moduleKey.length >= 3 ? modules.find((m) => keyForModule(m.name).includes(moduleKey)) : null)
     }
     if (!module)
       return {
@@ -388,7 +390,7 @@ function downloadBulkTemplate() {
     'tanaad-students-template.csv',
     'ID,Name,Phone,Time,Course,Amount,Balance,Date\r\n' +
       '26-101,Amina Ali,0634222001,08:00 AM,A+,$15,$0,2027-01-02\r\n' +
-      '26-102,Bilal Omar,0634222002,10:00 AM,Web Design,$15,$0,2027-01-02\r\n',
+      '26-102,Bilal Omar,0634222002,10:00 AM,A+2,$15,$0,2027-01-02\r\n',
   )
 }
 function openBulkUpload() {

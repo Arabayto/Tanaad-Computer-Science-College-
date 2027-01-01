@@ -349,7 +349,7 @@ namespace TanaadCollege.Api.Controllers
         }
 
         /// <summary>
-        /// "A+ Month 1 · 8:00 AM" (component or course + slot start),
+        /// "A+ · 8:00 AM" (component or course + slot start),
         /// suffixed " (2)", " (3)", ... when that name is already taken
         /// in the same course/intake/module/branch, capped at 80 chars.
         /// </summary>

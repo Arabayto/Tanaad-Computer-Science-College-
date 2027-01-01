@@ -350,7 +350,7 @@ test('dashboard uses scoped daily totals and adapts to phone and laptop widths',
             status: 'Active',
           },
         ],
-        todaysClasses: [{ id: 1, moduleName: 'A+ Month 1', timeSlot: '6:30 PM–7:30 PM', room: 'Lab 1' }],
+        todaysClasses: [{ id: 1, moduleName: 'A+', timeSlot: '6:30 PM–7:30 PM', room: 'Lab 1' }],
         recentPayments: [
           {
             id: 1,
@@ -425,7 +425,7 @@ test('payments keeps receipts and monthly balances usable at phone and laptop wi
     studentCode: 'STU-2026-0001',
     receiptNumber: 'REC-2027-0142',
     courseName: 'Diploma of Information & Communications Technology',
-    moduleName: 'A+ Month 1',
+    moduleName: 'A+',
     intakeName: 'January 2027 Batch',
     branchName: 'Main campus',
     feeMonth: '2027-01',
@@ -487,9 +487,9 @@ test('payments keeps receipts and monthly balances usable at phone and laptop wi
           enrollmentId: 1,
           totalPaid: 15,
           paymentStatus: 'Partial',
-          currentStageLabel: 'A+ Month 2',
+          currentStageLabel: 'A+2',
           currentStageDue: 15,
-          months: [{ month: '2027-01', label: 'A+ Month 1', status: 'Paid', paid: 15, balance: 0 }],
+          months: [{ month: '2027-01', label: 'A+', status: 'Paid', paid: 15, balance: 0 }],
         },
       ],
     }),
@@ -498,7 +498,7 @@ test('payments keeps receipts and monthly balances usable at phone and laptop wi
   const receiptLink = page.getByRole('button', { name: payment.receiptNumber, exact: true })
   await expect(receiptLink).toBeVisible()
   await expect(
-    page.locator('.financial-table').getByText('Diploma in ICT · A+ Month 1').first(),
+    page.locator('.financial-table').getByText('Diploma in ICT · A+').first(),
   ).toBeVisible()
   for (const width of [320, 390, 1024, 1280]) {
     await page.setViewportSize({ width, height: 850 })
@@ -536,7 +536,7 @@ test('attendance roster saves exceptions and the sheet shows the same marks', as
     sectionName: 'Evening A',
     classTimeLabel: '6:30 PM–7:30 PM',
     courseName: 'Diploma in ICT',
-    moduleName: 'A+ Month 1',
+    moduleName: 'A+',
     intakeName: 'January 2027 Batch',
     branchName: 'Main campus',
     studentCount: 2,
@@ -657,8 +657,8 @@ test('monthly student fees separate paid months from current and future balances
 test('staff can record a voucher for January without applying it to December', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2027-01-12T12:00:00Z'))
   const months = [
-    { month: '2026-12', label: 'A+ Month 1', expected: 15, paid: 0, balance: 15, status: 'Missing' },
-    { month: '2027-01', label: 'A+ Month 2', expected: 15, paid: 0, balance: 15, status: 'Missing' },
+    { month: '2026-12', label: 'A+', expected: 15, paid: 0, balance: 15, status: 'Missing' },
+    { month: '2027-01', label: 'A+2', expected: 15, paid: 0, balance: 15, status: 'Missing' },
   ]
   await page.route('**/api/payments/monthly?**', (route) =>
     route.fulfill({
@@ -711,8 +711,8 @@ test('bulk upload accepts the sheet columns and short diploma module names', asy
         id: 1,
         name: 'Diploma in ICT',
         modules: [
-          { id: 11, name: 'A+ Month 1' },
-          { id: 12, name: 'A+ Month 2' },
+          { id: 11, name: 'A+' },
+          { id: 12, name: 'A+2' },
           { id: 14, name: 'Web Design' },
           { id: 16, name: 'Networking' },
           { id: 17, name: 'Database' },
@@ -748,18 +748,22 @@ test('bulk upload accepts the sheet columns and short diploma module names', asy
       '26-102,Fatima Test Omar,0634000010,10:00 AM,Web Desing,$15,$10,2027-01-01',
       '26-103,Bilal Test Jama,0634000020,02:00 PM,Networking,$15,$30,2027-01-02',
       '26-104,Amina Test Nur,0634000030,04:00 PM,Database,$15,$0,2027-01-02',
+      '26-105,Omar Test Aden,0634000040,08:00 AM,A+2,$15,$0,2027-01-02',
+      '26-106,Ibrahim Test Ali,0634000050,08:00 AM,A+ Month 1,$15,$0,2027-01-02',
+      '26-107,Maryan Test Aden,0634000060,10:00 AM,A+ Month 2,$15,$0,2027-01-02',
     ].join('\n')),
   })
   await expect(page.getByText('26-103', { exact: true })).toBeVisible()
   await expect(page.getByText('$30', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Import 4 students' }).click()
+  await page.getByRole('button', { name: 'Import 7 students' }).click()
   await expect(page.getByRole('heading', { name: 'Bulk upload result' })).toBeVisible()
-  expect(requests.map((request) => request.moduleId)).toEqual([11, 14, 16, 17])
+  expect(requests.map((request) => request.moduleId)).toEqual([11, 14, 16, 17, 12, 12])
+  expect(requests[0].rows.map((row) => row.rowIndex)).toEqual([2, 7])
   expect(requests[0]).toMatchObject({
     matchByName: true,
     startDate: '2027-01-02',
-    rows: [{ gender: '', firstPayment: 15, paymentDate: '2027-01-01' }],
   })
+  expect(requests[0].rows[0]).toMatchObject({ gender: '', firstPayment: 15, paymentDate: '2027-01-01' })
   expect(requests[2].timeSlotId).toBe(3)
   expect(requests[2].rows[0]).not.toHaveProperty('sheetBalance')
 })

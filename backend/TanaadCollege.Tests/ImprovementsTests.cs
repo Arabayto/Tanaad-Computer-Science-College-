@@ -66,7 +66,7 @@ namespace TanaadCollege.Tests
                 .OrderBy(m => m.SequenceOrder).Select(m => m.Name).ToList();
             Assert.Equal(new[]
             {
-                "A+ Month 1", "A+ Month 2", "Multimedia", "Web Design",
+                "A+", "A+2", "Multimedia", "Web Design",
                 "Web Development (JavaScript)", "Networking", "Database", "Programming (C#)"
             }, names);
 

@@ -56,8 +56,8 @@ namespace TanaadCollege.Tests
             Assert.Equal(8, modules.Count);
             var exams = new ExamGradingService(_db);
 
-            // A+ Month 1 + Month 2 = one "A+" exam, title auto-derived.
-            var aplus = modules.Where(m => m.Name.StartsWith("A+ Month")).ToList();
+            // A+ and A+2 = one "A+" exam, title auto-derived.
+            var aplus = modules.Where(m => m.Name is "A+" or "A+2").ToList();
             var aplusExam = await exams.CreateExamAsync(diploma.Id, aplus[0].Id, intake.Id,
                 "", DateTime.UtcNow, 100m, 50m, "", aplus.Select(m => m.Id).ToList());
             Assert.Equal("A+", aplusExam.ComponentName);
@@ -159,7 +159,7 @@ namespace TanaadCollege.Tests
             var diploma = await _db.Courses.FirstAsync(c => c.Code == "DIP-ICT");
             var intake = await _db.Intakes.OrderBy(i => i.StartDate).FirstAsync();
             var modules = await DiplomaModulesAsync();
-            var aplus = modules.Where(m => m.Name.StartsWith("A+ Month"))
+            var aplus = modules.Where(m => m.Name is "A+" or "A+2")
                 .Select(m => m.Id).ToList();
             var multimedia = modules.First(m => m.Name == "Multimedia");
             var student = new Student

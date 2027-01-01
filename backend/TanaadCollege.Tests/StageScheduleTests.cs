@@ -98,7 +98,7 @@ namespace TanaadCollege.Tests
             var items = structure.Items.OrderBy(i => i.SequenceOrder).ToList();
             Assert.Equal(new[]
             {
-                "A+ Month 1", "A+ Month 2", "Multimedia", "Web Design",
+                "A+", "A+2", "Multimedia", "Web Design",
                 "Web Development (JavaScript)", "Networking", "Database",
                 "Programming (C#) Month 1", "Programming (C#) Month 2", "Certificate Fee"
             }, items.Select(i => i.ItemName).ToArray());
@@ -112,6 +112,10 @@ namespace TanaadCollege.Tests
             // Admin edits the certificate amount and the course fee is
             // back at the legacy $180: restart reconciles $180 -> $15
             // but preserves the edited certificate amount.
+            var firstModule = await _db.CurriculumModules.SingleAsync(m => m.CourseId == diploma.Id && m.Name == "A+");
+            var secondModule = await _db.CurriculumModules.SingleAsync(m => m.CourseId == diploma.Id && m.Name == "A+2");
+            firstModule.Name = items[0].ItemName = "A+ Month 1";
+            secondModule.Name = items[1].ItemName = "A+ Month 2";
             items[^1].Amount = 75m;
             diploma.DefaultFee = 180m;
             await _db.SaveChangesAsync();
@@ -120,6 +124,10 @@ namespace TanaadCollege.Tests
             var reloaded = await _db.Courses.AsNoTracking()
                 .FirstAsync(c => c.Code == "DIP-ICT");
             Assert.Equal(15m, reloaded.DefaultFee);
+            Assert.Equal("A+", (await _db.CurriculumModules.AsNoTracking().SingleAsync(m => m.Id == firstModule.Id)).Name);
+            Assert.Equal("A+2", (await _db.CurriculumModules.AsNoTracking().SingleAsync(m => m.Id == secondModule.Id)).Name);
+            Assert.Equal("A+", (await _db.FeeStructureItems.AsNoTracking().SingleAsync(i => i.Id == items[0].Id)).ItemName);
+            Assert.Equal("A+2", (await _db.FeeStructureItems.AsNoTracking().SingleAsync(i => i.Id == items[1].Id)).ItemName);
             var certificate = await _db.FeeStructureItems.AsNoTracking()
                 .FirstAsync(i => i.ItemName == "Certificate Fee"
                                  && i.FeeStructure!.CourseId == diploma.Id);
@@ -132,7 +140,7 @@ namespace TanaadCollege.Tests
             var diploma = await DiplomaAsync();
             var intake = await IntakeAsync();
             var module = await _db.CurriculumModules
-                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+");
             var slot8 = await _db.TimeSlots
                 .FirstAsync(t => t.StartTime == new TimeSpan(8, 0, 0));
             var student = await SeedStudentAsync();
@@ -160,7 +168,7 @@ namespace TanaadCollege.Tests
             var section = await _db.ClassSections.AsNoTracking()
                 .Include(cs => cs.Schedules)
                 .FirstAsync(cs => cs.Id == enrollment.PrimarySectionId);
-            Assert.Equal("A+ Month 1 · 8:00 AM", section.SectionName);
+            Assert.Equal("A+ · 8:00 AM", section.SectionName);
             Assert.Equal(module.Id, section.ModuleId);
             Assert.Equal(
                 new[] { "Monday", "Saturday", "Sunday", "Tuesday", "Wednesday" },
@@ -172,7 +180,7 @@ namespace TanaadCollege.Tests
             Assert.Equal(10, ledger!.Months.Count);
             Assert.Equal(new[] { 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 65m },
                 ledger.Months.Select(m => m.Expected).ToArray());
-            Assert.Equal("A+ Month 1", ledger.Months[0].Label);
+            Assert.Equal("A+", ledger.Months[0].Label);
             Assert.Equal("Programming (C#) Month 1", ledger.Months[7].Label);
             Assert.Equal("Programming (C#) Month 2", ledger.Months[8].Label);
             Assert.Equal("Certificate Fee", ledger.Months[9].Label);
@@ -180,7 +188,7 @@ namespace TanaadCollege.Tests
             Assert.All(ledger.Months.Take(9), m => Assert.False(m.IsCertificate));
             Assert.Equal(10, ledger.TotalStages);
             Assert.Equal(0, ledger.PaidStages);
-            Assert.Equal("A+ Month 1", ledger.CurrentStageLabel);
+            Assert.Equal("A+", ledger.CurrentStageLabel);
             Assert.Equal(15m, ledger.CurrentStageDue);
 
             // $30 pays stages 1-2 exactly; next stage is Multimedia.
@@ -244,7 +252,7 @@ namespace TanaadCollege.Tests
             var diploma = await DiplomaAsync();
             var intake = await IntakeAsync();
             var module = await _db.CurriculumModules
-                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+");
             var slot8 = await _db.TimeSlots
                 .FirstAsync(t => t.StartTime == new TimeSpan(8, 0, 0));
             var slot9 = await _db.TimeSlots
@@ -285,7 +293,7 @@ namespace TanaadCollege.Tests
                 .OrderBy(cs => cs.Id)
                 .Select(cs => cs.SectionName)
                 .ToListAsync();
-            Assert.Equal(new[] { "A+ Month 1 · 8:00 AM", "A+ Month 1 · 9:00 AM" }, names);
+            Assert.Equal(new[] { "A+ · 8:00 AM", "A+ · 9:00 AM" }, names);
 
             // Enrollment DTO carries the contract labels.
             var list = Assert.IsType<OkObjectResult>(
@@ -293,11 +301,11 @@ namespace TanaadCollege.Tests
             var rows = ((IEnumerable)list.Value!).Cast<object>().ToList();
             var row8 = rows.First(r =>
                 (int)r.GetType().GetProperty("Id")!.GetValue(r)! == at8.Id);
-            Assert.Equal("A+ Month 1 · 8:00 AM",
+            Assert.Equal("A+ · 8:00 AM",
                 row8.GetType().GetProperty("PrimarySectionLabel")!.GetValue(row8));
             Assert.Equal("8:00 AM–9:00 AM",
                 row8.GetType().GetProperty("ClassTimeLabel")!.GetValue(row8));
-            Assert.Equal("A+ Month 1",
+            Assert.Equal("A+",
                 row8.GetType().GetProperty("ModuleName")!.GetValue(row8));
         }
 
@@ -307,7 +315,7 @@ namespace TanaadCollege.Tests
             var diploma = await DiplomaAsync();
             var intake = await IntakeAsync();
             var module = await _db.CurriculumModules
-                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+");
             var slot8 = await _db.TimeSlots
                 .FirstAsync(t => t.StartTime == new TimeSpan(8, 0, 0));
             var branches = await _db.Branches.OrderBy(b => b.Id).ToListAsync();
@@ -351,7 +359,7 @@ namespace TanaadCollege.Tests
             var diploma = await DiplomaAsync();
             var intake = await IntakeAsync();
             var module = await _db.CurriculumModules
-                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+");
             var slot8 = await _db.TimeSlots
                 .FirstAsync(t => t.StartTime == new TimeSpan(8, 0, 0));
             var controller = await EnrollmentsAsync();
@@ -390,7 +398,7 @@ namespace TanaadCollege.Tests
             Assert.Equal("8:00 AM–9:00 AM",
                 row.GetType().GetProperty("ClassTimeLabel")!.GetValue(row));
             var label = (string)row.GetType().GetProperty("Label")!.GetValue(row)!;
-            Assert.StartsWith("8:00 AM–9:00 AM · A+ Month 1 · ", label);
+            Assert.StartsWith("8:00 AM–9:00 AM · A+ · ", label);
             Assert.Contains(intake.Name, label);
         }
 
@@ -488,7 +496,7 @@ namespace TanaadCollege.Tests
             var diploma = await DiplomaAsync();
             var intake = await IntakeAsync();
             var module = await _db.CurriculumModules
-                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+ Month 1");
+                .FirstAsync(m => m.CourseId == diploma.Id && m.Name == "A+");
             var slot9 = await _db.TimeSlots
                 .FirstAsync(t => t.StartTime == new TimeSpan(9, 0, 0));
             var controller = await EnrollmentsAsync();

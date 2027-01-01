@@ -367,10 +367,9 @@ namespace TanaadCollege.Api.Services
                 .Select(v => int.TryParse(v, out var n) ? n : 0)
                 .Where(n => n > 0).ToHashSet();
             if (ids.Count == 0 && exam.ModuleId.HasValue) ids.Add(exam.ModuleId.Value);
-            if (ids.SetEquals(wanted)) return true;
             // Legacy single-module exam inside a combined group (e.g. an
-            // old A+ Month 1 exam) still belongs to that group's transcript.
-            if (ids.Count > 0 && ids.IsSubsetOf(wanted)) return true;
+            // old A+ exam) still belongs to that group's transcript.
+            if (ids.Count > 0) return ids.IsSubsetOf(wanted);
             return !string.IsNullOrWhiteSpace(label) &&
                    string.Equals(exam.ComponentName?.Trim(), label,
                        StringComparison.OrdinalIgnoreCase);
@@ -393,8 +392,8 @@ namespace TanaadCollege.Api.Services
                 : basis + " Exam";
         }
 
-        // Diploma ICT exam groupings (Mubarik 2026-12-19): A+ Month 1 +
-        // A+ Month 2 are ONE exam, Web Design + Web Development are ONE
+        // Diploma ICT exam groupings (Mubarik 2026-12-19): A+ and
+        // A+2 share one exam, Web Design and Web Development share one
         // exam; Multimedia, Networking, Database and Programming are one
         // exam each (6 Diploma exams). Basic pairings are already single
         // merged modules. The label is derived server-side from the
@@ -429,7 +428,7 @@ namespace TanaadCollege.Api.Services
             if (components.Count == 0) return string.Empty;
             var names = components.Select(m => m.Name.Trim()).ToList();
             var set = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
-            if (set.SetEquals(new[] { "A+ Month 1", "A+ Month 2" })) return "A+";
+            if (set.SetEquals(new[] { "A+", "A+2" })) return "A+";
             if (set.SetEquals(new[] { "Web Design", "Web Development (JavaScript)" }))
                 return "Web Design & Web Development";
             return string.Join(" & ", names);

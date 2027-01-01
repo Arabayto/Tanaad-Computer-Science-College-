@@ -10,7 +10,7 @@ namespace TanaadCollege.Api.Services
     /// Display labels for a class section (name / class time / component)
     /// plus parsing of a category's DefaultDays text into schedule days.
     /// Shared by the enrollment and student DTOs so every screen shows
-    /// the same "A+ Month 1 · 8:00 AM" style labels.
+    /// the same "A+ · 8:00 AM" style labels.
     /// </summary>
     public static class SectionLabels
     {
@@ -69,7 +69,7 @@ namespace TanaadCollege.Api.Services
 
         /// <summary>
         /// Clear one-line section label:
-        /// "8:00 AM–9:00 AM · A+ Month 1 · December 2026 Batch ·
+        /// "8:00 AM–9:00 AM · A+ · December 2026 Batch ·
         /// Tanaad Campus One" (time · component · batch · branch).
         /// Empty parts are skipped; component falls back to course name.
         /// </summary>

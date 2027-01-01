@@ -367,7 +367,7 @@ namespace TanaadCollege.Api.Models
         public Course? Course { get; set; }
         public int? ModuleId { get; set; }
         public CurriculumModule? Module { get; set; }
-        // Combined-component exams (Diploma A+ Month 1+2, Web Design +
+        // Combined-component exams (Diploma A+ and A+2, Web Design +
         // Web Development) cover more than one module: ModuleId keeps the
         // first for compatibility, these carry the full grouping.
         [MaxLength(200)]

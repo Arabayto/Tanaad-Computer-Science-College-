@@ -15,7 +15,7 @@ export { renderExams }
 // Exams & Grading is STUDENT-first (Mubarik 2026-12-19): no Create exam,
 // no Edit exam, no exam cards. Two sections — Diploma in ICT and Basic
 // Computer Application. Every student already has his full exam list
-// (Diploma 6: A+ Month 1+2 combined, Multimedia, Web Design & Web
+// (Diploma 6: A+ and A+2 combined, Multimedia, Web Design & Web
 // Development combined, Networking, Database, Programming; Basic 6:
 // Windows 11, MS Word, MS Excel, Access & PowerPoint, Publisher &
 // Outlook, Ethics & Internet). Entering a mark find-or-creates the exam
@@ -27,7 +27,7 @@ function examComponentGroups(course) {
   const isDiploma = /diploma/i.test(course?.name || '') || course?.code === 'DIP-ICT'
   const pairs = isDiploma
     ? [
-        { label: 'A+', names: ['A+ Month 1', 'A+ Month 2'] },
+        { label: 'A+', names: ['A+', 'A+2'] },
         { label: 'Web Design & Web Development', names: ['Web Design', 'Web Development (JavaScript)'] },
       ]
     : []

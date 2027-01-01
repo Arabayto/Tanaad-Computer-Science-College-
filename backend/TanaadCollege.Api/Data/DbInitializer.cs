@@ -143,9 +143,9 @@ namespace TanaadCollege.Api.Data
         }
 
 
-        // Diploma in ICT is exactly these 8 one-month components, in order.
+        // Diploma in ICT has eight components over nine months.
         // Existing modules are renamed/repurposed in place so exam and
-        // section links survive (Hardware (A+) becomes A+ Month 1, the
+        // section links survive (Hardware (A+) becomes A+, the
         // old two-month Web Design becomes month 4 and Web Development
         // (JavaScript) is added as month 5, and so on). Missing components
         // are created; Basic Computer Application is untouched.
@@ -153,8 +153,8 @@ namespace TanaadCollege.Api.Data
         {
             var desired = new[]
             {
-                ("A+ Month 1", "Computer architecture, assembly, repair & troubleshooting", 1),
-                ("A+ Month 2", "Operating systems, diagnostics, maintenance & support", 2),
+                ("A+", "Computer architecture, assembly, repair & troubleshooting", 1),
+                ("A+2", "Operating systems, diagnostics, maintenance & support", 2),
                 ("Multimedia", "Digital audio, video, graphics & content production", 3),
                 ("Web Design", "HTML5, CSS3 and responsive UI design", 4),
                 ("Web Development (JavaScript)", "JavaScript programming for interactive web applications", 5),
@@ -164,8 +164,8 @@ namespace TanaadCollege.Api.Data
             };
             var aliases = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
             {
-                ["A+ Month 1"] = new[] { "Hardware (A+)", "Hardware", "A+" },
-                ["A+ Month 2"] = new[] { "Hardware (A+) Month 2", "A+ 2" },
+                ["A+"] = new[] { "A+ Month 1", "Hardware (A+)", "Hardware" },
+                ["A+2"] = new[] { "A+ Month 2", "Hardware (A+) Month 2", "A+ 2" },
                 ["Web Development (JavaScript)"] = new[] { "Web Development", "JavaScript" },
                 ["Programming (C#)"] = new[] { "Programming", "C#", "Programming C#", "C# Programming" }
             };
@@ -251,6 +251,22 @@ namespace TanaadCollege.Api.Data
                             section.ModuleId = target.Id;
                     }
                     context.CurriculumModules.Remove(extra);
+                }
+            }
+
+            foreach (var (oldName, name) in new[] { ("A+ Month 1", "A+"), ("A+ Month 2", "A+2") })
+            {
+                var prefix = oldName + " · ";
+                foreach (var section in context.ClassSections.Where(s =>
+                    s.CourseId == course.Id && s.SectionName.StartsWith(prefix)))
+                    section.SectionName = name + section.SectionName[oldName.Length..];
+
+                var oldTitle = oldName + " Exam";
+                foreach (var exam in context.Exams.Where(e =>
+                    e.CourseId == course.Id && (e.ComponentName == oldName || e.Title == oldTitle)))
+                {
+                    if (exam.ComponentName == oldName) exam.ComponentName = name;
+                    if (exam.Title == oldTitle) exam.Title = name + " Exam";
                 }
             }
 
@@ -680,7 +696,7 @@ namespace TanaadCollege.Api.Data
         {
             var components = new[]
             {
-                "A+ Month 1", "A+ Month 2", "Multimedia", "Web Design",
+                "A+", "A+2", "Multimedia", "Web Design",
                 "Web Development (JavaScript)", "Networking", "Database", ProgrammingMonth1Fee, ProgrammingMonth2Fee
             };
             var structure = context.FeeStructures
@@ -696,6 +712,12 @@ namespace TanaadCollege.Api.Data
                     Name = DiplomaStageScheduleName
                 };
                 context.FeeStructures.Add(structure);
+            }
+
+            foreach (var item in structure.Items)
+            {
+                if (item.ItemName == "A+ Month 1") item.ItemName = components[0];
+                if (item.ItemName == "A+ Month 2") item.ItemName = components[1];
             }
 
             var desiredNames = components.Concat(new[] { "Certificate Fee" }).ToList();
