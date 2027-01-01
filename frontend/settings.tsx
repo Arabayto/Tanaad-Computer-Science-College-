@@ -188,7 +188,7 @@ function renderSettings() {
                     </div>
                     {isDiplomaCourse(f.courseName || state.courses.find((c) => c.id === f.courseId)?.name) ? (
                       <p className="text-xs text-slate-500 mt-3 bg-slate-50 rounded-xl px-3 py-2">
-                        Diploma is paid stage by stage: $15 per component, then the{' '}
+                        Diploma is paid stage by stage: $15 per teaching month, then the{' '}
                         <strong>Certificate Fee</strong>
                         ($65). Edit this fee structure to change the Certificate Fee if it ever changes.
                         {(f.items || []).some(

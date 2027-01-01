@@ -11,7 +11,7 @@ namespace TanaadCollege.Api.Services
     /// <summary>
     /// Stage/month fee schedule derived server-side from the course fee
     /// structure. Money in Tanaad is stage-based (Diploma $15 per
-    /// component + $65 certificate stage; Basic $10 / $7 / $25 per
+    /// month + $65 certificate stage; Basic $10 / $7 / $25 per
     /// month): there is no student-facing grand total of all months.
     /// The tuition/certificate split below is internal stage math only
     /// (it feeds Enrollment.TotalExpectedAmount, which is never
@@ -31,6 +31,27 @@ namespace TanaadCollege.Api.Services
         public static bool IsCertificateItem(string? itemName) =>
             (itemName ?? string.Empty).IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0;
 
+        internal static IEnumerable<FeeStructureItem> ItemsFor(FeeStructure structure, bool usesNineMonthDiplomaPlan)
+        {
+            var hasExtendedPlan = structure.IntakeId == null &&
+                structure.Name == DbInitializer.DiplomaStageScheduleName &&
+                structure.Items.Any(item => item.ItemName == DbInitializer.ProgrammingMonth2Fee);
+            if (usesNineMonthDiplomaPlan || !hasExtendedPlan)
+                return structure.Items;
+
+            // Preserve the original month and amount of each stage for
+            // enrollments created before the curriculum was extended.
+            return structure.Items.Where(item => item.ItemName != DbInitializer.ProgrammingMonth2Fee)
+                .Select(item => new FeeStructureItem
+                {
+                    Id = item.Id,
+                    ItemName = item.ItemName == DbInitializer.ProgrammingMonth1Fee ? "Programming" : item.ItemName,
+                    Amount = item.Amount,
+                    SequenceOrder = IsCertificateItem(item.ItemName) ? 9 : item.SequenceOrder,
+                    DueMonth = IsCertificateItem(item.ItemName) ? 9 : item.DueMonth
+                });
+        }
+
         /// <summary>
         /// Internal (tuition stages, certificate stage) for a new
         /// enrollment. An intake-specific fee structure wins over the
@@ -40,7 +61,7 @@ namespace TanaadCollege.Api.Services
         /// default fee with no certificate stage.
         /// </summary>
         public static async Task<(decimal Tuition, decimal CertificateFee)> ResolveAsync(
-            TanaadDbContext db, Course course, int? intakeId = null)
+            TanaadDbContext db, Course course, int? intakeId = null, bool usesNineMonthDiplomaPlan = true)
         {
             var structures = await db.FeeStructures
                 .AsNoTracking()
@@ -56,15 +77,16 @@ namespace TanaadCollege.Api.Services
                 .FirstOrDefault();
             if (structure != null)
             {
-                decimal tuition = Money(structure.Items
+                var items = ItemsFor(structure, usesNineMonthDiplomaPlan);
+                decimal tuition = Money(items
                     .Where(i => !IsCertificateItem(i.ItemName)).Sum(i => i.Amount));
-                decimal certificate = Money(structure.Items
+                decimal certificate = Money(items
                     .Where(i => IsCertificateItem(i.ItemName)).Sum(i => i.Amount));
                 if (tuition + certificate > 0m)
                     return (tuition, certificate);
             }
 
-            if (IsDiploma(course)) return (120m, 65m);   // 8 x $15 stages + certificate stage
+            if (IsDiploma(course)) return (usesNineMonthDiplomaPlan ? 135m : 120m, 65m);
             if (IsBasic(course)) return (17m, 25m);      // Month 1 $10 + Month 2 $7, Month 3 certificate $25
             return (Money(course.DefaultFee), 0m);
         }
@@ -95,7 +117,7 @@ namespace TanaadCollege.Api.Services
                     continue;
 
                 var (tuition, certificate) = ResolveAsync(
-                    context, course, enrollment.IntakeId).GetAwaiter().GetResult();
+                    context, course, enrollment.IntakeId, enrollment.UsesNineMonthDiplomaPlan).GetAwaiter().GetResult();
                 if (tuition + certificate <= 0m) continue;
 
                 // First stage amount from the same structure the

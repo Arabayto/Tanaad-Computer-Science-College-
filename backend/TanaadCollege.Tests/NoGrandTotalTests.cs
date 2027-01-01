@@ -130,7 +130,7 @@ namespace TanaadCollege.Tests
             Assert.IsType<OkObjectResult>(created);
             var registerEnrollment = await _db.Enrollments.AsNoTracking()
                 .FirstAsync(e => e.StudentId == student.Id);
-            Assert.Equal(120m, registerEnrollment.TuitionFee);
+            Assert.Equal(135m, registerEnrollment.TuitionFee);
             Assert.Equal(65m, registerEnrollment.CertificateFee);
 
             // Bulk path for the same course.

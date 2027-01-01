@@ -1,3 +1,4 @@
+import { dateInput } from './dates'
 import { state, reload } from './store'
 import { num, money, todayInput } from './format'
 import { mount } from './runtime'
@@ -303,8 +304,8 @@ function openStudentForm(studentId: number | null = null, preset: Record<string,
                 branchId,
                 primarySectionId: null, // backend finds or creates the section from course/component/batch/branch/time
                 scheduleType: course?.defaultScheduleType === 'Weekend' ? 'Weekend' : 'Normal',
-                startDate: todayInput(),
-                expectedEndDate: todayInput(),
+                startDate: fd.get('startDate'),
+                expectedEndDate: fd.get('startDate'),
                 // No tuition/certificate sent: backend derives the stage
                 // schedule server-side (Diploma $15 stages, Basic months).
                 discount: num(fd.get('discount')),
@@ -423,6 +424,11 @@ function openStudentForm(studentId: number | null = null, preset: Record<string,
               }),
               '',
               { prefilled: !!preset.intakeId },
+            )}
+            {field(
+              'Start date *',
+              dateInput('startDate', todayInput(), { required: true }, { ariaLabel: 'Start date' }),
+              'First day of study. This sets the first fee month.',
             )}
             {studentTimeField()}
             {formSection('Payment')}

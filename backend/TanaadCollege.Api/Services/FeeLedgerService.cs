@@ -40,6 +40,7 @@ namespace TanaadCollege.Api.Services
         public DateTime? VoidedAt { get; set; }
         public string VoidedBy { get; set; } = string.Empty;
         public string FeeMonth { get; set; } = string.Empty;
+        public bool ApplyToFeeMonth { get; set; }
         public int? BranchId { get; set; }
         public string? BranchName { get; set; }
         public string StudentPhone { get; set; } = string.Empty;
@@ -84,7 +85,7 @@ namespace TanaadCollege.Api.Services
     {
         Task<PaymentReceiptDto> RecordPaymentAsync(int studentId, int enrollmentId, decimal amount, string paymentMethod, string recordedBy, string notes);
         Task<PaymentReceiptDto> RecordPaymentAsync(int studentId, int enrollmentId, decimal amount, string paymentMethod, string recordedBy, string notes, string? idempotencyKey);
-        Task<PaymentReceiptDto> RecordPaymentAsync(int studentId, int enrollmentId, decimal amount, string paymentMethod, string recordedBy, string notes, string? idempotencyKey, string? feeMonth);
+        Task<PaymentReceiptDto> RecordPaymentAsync(int studentId, int enrollmentId, decimal amount, string paymentMethod, string recordedBy, string notes, string? idempotencyKey, string? feeMonth, bool applyToFeeMonth = false);
         Task<EnrollmentBalanceDto> GetEnrollmentBalanceAsync(int enrollmentId);
         Task<List<PaymentReceiptDto>> GetStudentPaymentHistoryAsync(int studentId);
         Task<PaymentReceiptDto?> GetReceiptByNumberAsync(string receiptNumber);
@@ -123,7 +124,8 @@ namespace TanaadCollege.Api.Services
             string recordedBy,
             string notes,
             string? idempotencyKey,
-            string? feeMonth)
+            string? feeMonth,
+            bool applyToFeeMonth = false)
         {
             if (amount <= 0)
                 throw new InvalidOperationException("Payment amount must be greater than zero.");
@@ -137,13 +139,27 @@ namespace TanaadCollege.Api.Services
             if (key != null && key.Length > 80)
                 throw new InvalidOperationException("IdempotencyKey must be at most 80 characters.");
 
+            if ((applyToFeeMonth || !string.IsNullOrWhiteSpace(feeMonth)) &&
+                !MonthlyLedgerService.IsValidFeeMonth(feeMonth))
+                throw new InvalidOperationException("Select a valid fee month.");
+
+            feeMonth = string.IsNullOrWhiteSpace(feeMonth) ? null : feeMonth.Trim();
+
+            using var transaction = _db.Database.IsRelational()
+                ? await _db.Database.BeginTransactionAsync()
+                : null;
+            // Serialize balance checks and inserts for the same enrollment.
+            if (_db.Database.IsNpgsql())
+                await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM \"Enrollments\" WHERE \"Id\" = {enrollmentId} FOR UPDATE");
+
             // Idempotent replay: return the original receipt instead of
             // recording the payment twice (double-click / network retry).
             if (key != null)
             {
                 var existing = await FindByIdempotencyKeyAsync(key);
                 if (existing != null)
-                    return await ReceiptForExistingAsync(existing, studentId, enrollmentId, amount);
+                    return await ReceiptForExistingAsync(existing, studentId, enrollmentId, amount, applyToFeeMonth, feeMonth);
             }
 
             var student = await _db.Students.FindAsync(studentId);
@@ -190,22 +206,20 @@ namespace TanaadCollege.Api.Services
 
             var now = DateTime.UtcNow;
 
-            // Fee month: the supplied valid yyyy-MM wins; otherwise the
-            // earliest month still carrying a balance; otherwise the
-            // payment month itself.
-            string resolvedFeeMonth;
-            if (MonthlyLedgerService.IsValidFeeMonth(feeMonth))
+            var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollmentId);
+            if (applyToFeeMonth)
             {
-                resolvedFeeMonth = feeMonth!.Trim();
+                var selectedMonth = ledger?.Months.FirstOrDefault(month => month.Month == feeMonth);
+                if (selectedMonth == null)
+                    throw new InvalidOperationException("That month is not on this enrollment’s fee schedule.");
+                if (amount > selectedMonth.Balance)
+                    throw new InvalidOperationException(
+                        $"The remaining balance for {selectedMonth.MonthLabel} is ${selectedMonth.Balance.ToString("0.00", CultureInfo.InvariantCulture)}.");
             }
-            else
-            {
-                if (!string.IsNullOrWhiteSpace(feeMonth))
-                    throw new InvalidOperationException("FeeMonth must be in yyyy-MM format.");
-                var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollmentId);
-                resolvedFeeMonth = ledger?.Months.FirstOrDefault(m => m.Balance > 0m)?.Month
-                    ?? now.AddHours(3).ToString("yyyy-MM", CultureInfo.InvariantCulture);
-            }
+
+            var resolvedFeeMonth = feeMonth
+                ?? ledger?.Months.FirstOrDefault(month => month.Balance > 0m)?.Month
+                ?? now.AddHours(3).ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
             var payment = new Payment
             {
@@ -224,12 +238,10 @@ namespace TanaadCollege.Api.Services
                 IdempotencyKey = key,
                 BranchId = student.BranchId ?? enrollment.BranchId,
                 FeeMonth = resolvedFeeMonth,
+                ApplyToFeeMonth = applyToFeeMonth,
                 CreatedAt = now
             };
 
-            using var transaction = _db.Database.IsRelational()
-                ? await _db.Database.BeginTransactionAsync()
-                : null;
             try
             {
                 _db.Payments.Add(payment);
@@ -248,7 +260,7 @@ namespace TanaadCollege.Api.Services
                 _db.ChangeTracker.Clear();
                 var existing = await FindByIdempotencyKeyAsync(key);
                 if (existing == null) throw;
-                return await ReceiptForExistingAsync(existing, studentId, enrollmentId, amount);
+                return await ReceiptForExistingAsync(existing, studentId, enrollmentId, amount, applyToFeeMonth, feeMonth);
             }
 
             var ledgerAfter = await new MonthlyLedgerService(_db).BuildAsync(enrollmentId);
@@ -376,15 +388,17 @@ namespace TanaadCollege.Api.Services
         }
 
         private async Task<PaymentReceiptDto> ReceiptForExistingAsync(
-            Payment existing, int studentId, int enrollmentId, decimal amount)
+            Payment existing, int studentId, int enrollmentId, decimal amount, bool applyToFeeMonth, string? feeMonth)
         {
             if (existing.StudentId != studentId ||
                 existing.EnrollmentId != enrollmentId ||
-                existing.Amount != amount)
+                existing.Amount != amount ||
+                existing.ApplyToFeeMonth != applyToFeeMonth ||
+                (applyToFeeMonth && existing.FeeMonth != feeMonth))
             {
                 throw new InvalidOperationException(
                     "This IdempotencyKey was already used for a different payment " +
-                    "(student, enrollment or amount does not match). Use a new key for a new payment.");
+                    "(student, enrollment, amount or fee allocation does not match). Use a new key for a new payment.");
             }
 
             var receipt = await GetReceiptByNumberAsync(existing.ReceiptNumber);
@@ -433,6 +447,7 @@ namespace TanaadCollege.Api.Services
                 VoidedAt = payment.VoidedAt,
                 VoidedBy = payment.VoidedBy,
                 FeeMonth = payment.FeeMonth ?? string.Empty,
+                ApplyToFeeMonth = payment.ApplyToFeeMonth,
                 BranchId = payment.BranchId ?? student.BranchId,
                 BranchName = payment.Branch?.Name
                     ?? _db.Branches.AsNoTracking()

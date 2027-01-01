@@ -13,6 +13,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using TanaadCollege.Api.Controllers;
 using TanaadCollege.Api.Data;
+using TanaadCollege.Api.DTOs;
 using TanaadCollege.Api.Models;
 using TanaadCollege.Api.Services;
 using Xunit;
@@ -309,6 +310,55 @@ namespace TanaadCollege.Tests
             _db.Enrollments.Add(enrollment);
             await _db.SaveChangesAsync();
             return (student, enrollment);
+        }
+
+        [Fact]
+        public async Task Directed_Fee_Payment_Leaves_Older_Fee_Unpaid_And_Void_Restores_Selected_Month()
+        {
+            var branch = await _db.Branches.OrderBy(b => b.Id).FirstAsync();
+            var (student, enrollment) = await SeedEnrollmentAsync(branch.Id);
+            var localNow = DateTime.UtcNow.AddHours(3);
+            var currentMonth = new DateTime(localNow.Year, localNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+            enrollment.StartDate = currentMonth.AddMonths(-1);
+            await _db.SaveChangesAsync();
+            string month = currentMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            var controller = await PaymentsAsAsync("manager");
+            var request = new RecordPaymentRequest
+            {
+                StudentId = student.Id, EnrollmentId = enrollment.Id, Amount = 8m,
+                PaymentMethod = "Cash", FeeMonth = month, ApplyToFeeMonth = true,
+                Notes = "Voucher 042", IdempotencyKey = "direct-month-test"
+            };
+
+            Assert.IsType<BadRequestObjectResult>(await controller.RecordPayment(request));
+            Assert.False(await _db.Payments.AnyAsync());
+            request.Amount = 7m;
+            var created = Assert.IsType<CreatedAtActionResult>(await controller.RecordPayment(request));
+            var receipt = Assert.IsType<PaymentReceiptDto>(Prop(created.Value!, "receipt"));
+            Assert.True(receipt.ApplyToFeeMonth);
+            Assert.Equal(month, receipt.FeeMonth);
+            Assert.Equal("Voucher 042", receipt.Notes);
+            Assert.Equal(10m, receipt.DueNowAmount);
+            Assert.IsType<CreatedAtActionResult>(await controller.RecordPayment(request));
+            Assert.Equal(1, await _db.Payments.CountAsync());
+            request.ApplyToFeeMonth = false;
+            Assert.IsType<BadRequestObjectResult>(await controller.RecordPayment(request));
+
+            var ledgerService = new MonthlyLedgerService(_db);
+            var ledger = (await ledgerService.BuildAsync(enrollment.Id))!;
+            Assert.Equal("Missing", ledger.Months[0].Status);
+            Assert.Equal("Paid", ledger.Months[1].Status);
+
+            await new FeeLedgerService(_db).RecordPaymentAsync(student.Id, enrollment.Id,
+                10m, "Cash", "Manager", "", null, month);
+            ledger = (await ledgerService.BuildAsync(enrollment.Id))!;
+            Assert.Equal(0m, ledger.DueNowAmount);
+            Assert.IsType<OkObjectResult>(await controller.VoidPayment(receipt.PaymentId,
+                new VoidPaymentRequest { Reason = "Voucher cancelled" }));
+            ledger = (await ledgerService.BuildAsync(enrollment.Id))!;
+            Assert.Equal("Paid", ledger.Months[0].Status);
+            Assert.Equal("Missing", ledger.Months[1].Status);
+            Assert.Equal(7m, ledger.DueNowAmount);
         }
 
         [Fact]

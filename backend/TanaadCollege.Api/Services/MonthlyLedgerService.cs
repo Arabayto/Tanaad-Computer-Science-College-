@@ -47,6 +47,7 @@ namespace TanaadCollege.Api.Services
         // toward a grand total (there is no grand-total field here).
         public decimal TotalPaid { get; set; }
         public decimal PaidSoFar { get; set; }
+        public decimal UnappliedCredit { get; set; }
         // Money owed NOW: unpaid stages/months already due (missing
         // months). Future stages are never counted here.
         public decimal DueNowAmount { get; set; }
@@ -88,8 +89,9 @@ namespace TanaadCollege.Api.Services
     /// Diploma $15 components are never distorted; only a discount
     /// larger than the certificate stage walks backwards. Without a fee
     /// structure the total is split evenly over the course duration.
-    /// Non-voided payments are allocated FIFO across the months, so the
-    /// earliest unpaid month is always the missing one.
+    /// Non-voided payments are replayed in receipt order. Automatic
+    /// payments cover the oldest balance first; directed payments only
+    /// cover their selected month.
     /// </summary>
     public class MonthlyLedgerService : IMonthlyLedgerService
     {
@@ -155,41 +157,55 @@ namespace TanaadCollege.Api.Services
             DateTime currentMonth)
         {
             decimal totalExpected = Money(enrollment.TotalExpectedAmount);
-            decimal totalPaid = Money(enrollment.Payments.Where(p => !p.IsVoided).Sum(p => p.Amount));
+            var payments = enrollment.Payments.Where(p => !p.IsVoided)
+                .OrderBy(p => p.PaymentDate).ThenBy(p => p.Id).ToList();
+            decimal totalPaid = Money(payments.Sum(p => p.Amount));
 
             var schedule = BuildSchedule(enrollment, structures, totalExpected);
             var startMonth = new DateTime(enrollment.StartDate.Year, enrollment.StartDate.Month, 1);
 
-            var months = new List<MonthlyLedgerMonthDto>();
-            decimal unallocated = totalPaid;
-            foreach (var stage in schedule)
+            var months = schedule.Select(stage =>
             {
-                decimal paid = Math.Min(stage.Expected, Math.Max(0m, unallocated));
-                unallocated -= paid;
-                decimal balance = Money(stage.Expected - paid);
-                var dueMonth = startMonth.AddMonths(stage.Sequence - 1);
-                bool isDue = dueMonth <= currentMonth;
-                bool isCurrent = dueMonth == currentMonth;
-
-                string status;
-                if (balance <= 0m) status = "Paid";
-                else if (!isDue) status = "Upcoming";
-                else if (paid > 0m) status = "Partial";
-                else status = "Missing";
-
-                months.Add(new MonthlyLedgerMonthDto
+                var date = startMonth.AddMonths(stage.Sequence - 1);
+                return new MonthlyLedgerMonthDto
                 {
                     Sequence = stage.Sequence,
                     Label = stage.Label,
-                    Month = dueMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture),
-                    MonthLabel = dueMonth.ToString("MMMM yyyy", CultureInfo.InvariantCulture),
+                    Month = date.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                    MonthLabel = date.ToString("MMMM yyyy", CultureInfo.InvariantCulture),
                     Expected = stage.Expected,
-                    Paid = Money(paid),
-                    Balance = balance,
-                    Status = status,
-                    IsCurrentMonth = isCurrent,
+                    Balance = stage.Expected,
+                    IsCurrentMonth = date == currentMonth,
                     IsCertificate = stage.IsCertificate
-                });
+                };
+            }).ToList();
+            var byMonth = months.ToDictionary(month => month.Month);
+            int oldest = 0;
+            foreach (var payment in payments)
+            {
+                if (payment.ApplyToFeeMonth)
+                {
+                    if (byMonth.TryGetValue(payment.FeeMonth, out var selected))
+                        ApplyPayment(selected, Money(payment.Amount));
+                }
+                else
+                {
+                    decimal remaining = Money(payment.Amount);
+                    while (remaining > 0m && oldest < months.Count)
+                    {
+                        var month = months[oldest];
+                        remaining -= ApplyPayment(month, remaining);
+                        if (month.Balance == 0m) oldest++;
+                    }
+                }
+            }
+
+            foreach (var month in months)
+            {
+                var dueMonth = startMonth.AddMonths(month.Sequence - 1);
+                month.Status = month.Balance == 0m ? "Paid"
+                    : dueMonth > currentMonth ? "Upcoming"
+                    : month.Paid > 0m ? "Partial" : "Missing";
             }
 
             // Current stage: first due stage still owing money; if none
@@ -223,6 +239,7 @@ namespace TanaadCollege.Api.Services
                     : null,
                 TotalPaid = totalPaid,
                 PaidSoFar = totalPaid,
+                UnappliedCredit = Money(totalPaid - months.Sum(m => m.Paid)),
                 DueNowAmount = dueNow,
                 MissingMonthsDue = dueNow,
                 UpToDate = dueNow <= 0m,
@@ -237,6 +254,14 @@ namespace TanaadCollege.Api.Services
                 MissingMonths = missing,
                 Months = months
             };
+        }
+
+        private static decimal ApplyPayment(MonthlyLedgerMonthDto month, decimal amount)
+        {
+            var applied = Math.Min(month.Balance, amount);
+            month.Paid = Money(month.Paid + applied);
+            month.Balance = Money(month.Balance - applied);
+            return applied;
         }
 
         private sealed class ScheduleStage
@@ -274,7 +299,7 @@ namespace TanaadCollege.Api.Services
 
             if (structure != null)
             {
-                var grouped = structure.Items
+                var grouped = StageFeeSchedule.ItemsFor(structure, enrollment.UsesNineMonthDiplomaPlan)
                     .GroupBy(i => Math.Max(1, i.DueMonth))
                     .OrderBy(g => g.Key)
                     .Select(g => new ScheduleStage

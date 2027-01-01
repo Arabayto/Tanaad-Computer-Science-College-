@@ -103,7 +103,14 @@ function moduleComboOptions(course) {
   return (course?.modules || []).map((m) => ({
     value: m.id,
     label: m.name,
-    sub: [m.sequenceOrder ? `Component ${num(m.sequenceOrder)}` : '', m.examRequired ? 'Has exam' : '']
+    sub: [
+      m.durationMonths > 1
+        ? `Months ${m.startMonth}–${m.endMonth}`
+        : m.sequenceOrder
+          ? `Component ${num(m.sequenceOrder)}`
+          : '',
+      m.examRequired ? 'Has exam' : '',
+    ]
       .filter(Boolean)
       .join(' · '),
   }))

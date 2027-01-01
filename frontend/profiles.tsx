@@ -106,7 +106,8 @@ async function viewStudent(studentId, showFees = false) {
             Monthly fees
           </h3>
           <p className="record-detail">
-            Payments cover the oldest fees first. Upcoming balances are excluded from due now.
+            Payments can cover a selected month or the oldest balance. Upcoming fees are excluded from due
+            now.
           </p>
           {enrollments.length ? (
             enrollments.map((enrollment) => (
@@ -116,6 +117,12 @@ async function viewStudent(studentId, showFees = false) {
                 </h4>
                 {enrollment.intakeName && <p className="record-detail">{enrollment.intakeName}</p>}
                 <EnrollmentFeeMonths months={enrollment.monthlyLedger?.months || []} />
+                {num(enrollment.monthlyLedger?.unappliedCredit) > 0 && (
+                  <p className="record-detail">
+                    Unapplied credit: {money(enrollment.monthlyLedger.unappliedCredit)}. Review this
+                    enrollment’s receipts.
+                  </p>
+                )}
               </section>
             ))
           ) : (
@@ -256,7 +263,10 @@ async function viewStudent(studentId, showFees = false) {
               <tr className={p.isVoided ? 'opacity-50 line-through' : ''}>
                 <td className="px-4 py-3 font-mono text-xs">{p.receiptNumber}</td>
                 <td className="px-4 py-3">{p.courseName}</td>
-                <td className="px-4 py-3">{formatFeeMonth(p.feeMonth)}</td>
+                <td className="px-4 py-3">
+                  {formatFeeMonth(p.feeMonth)}
+                  {p.applyToFeeMonth ? ' · Applied' : ''}
+                </td>
                 <td className="px-4 py-3">{fmtDate(p.paymentDate)}</td>
                 <td className="px-4 py-3">
                   {p.paymentMethod}

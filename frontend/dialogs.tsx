@@ -13,7 +13,7 @@ let modalTouched = false
 function modalControlValues() {
   const container = document.getElementById('modal-container')
   if (!container) return ''
-  return [...container.querySelectorAll('input, select, textarea')]
+  return [...container.querySelectorAll('input, select:not([data-async-default]), textarea')]
     .map(
       (el) =>
         `${(el as HTMLInputElement).name || el.id || el.className}=${(el as HTMLInputElement).type === 'checkbox' ? (el as HTMLInputElement).checked : (el as HTMLInputElement).value}`,

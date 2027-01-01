@@ -562,3 +562,7 @@
     grid-row: 3;
   }
 }
+
+.payment-month-picker .fk-quick-chip {
+  margin-top: 9px;
+}

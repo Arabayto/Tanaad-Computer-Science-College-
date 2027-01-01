@@ -1,5 +1,6 @@
+import { dateInput } from './dates'
 import { currentUser, apiJson } from './session'
-import { PAYMENT_METHODS, num, titleCase, money, badge, plural } from './format'
+import { PAYMENT_METHODS, num, titleCase, money, badge, plural, todayInput, shortCourseLabel } from './format'
 import { state, reload, ui } from './store'
 import { sortedSlots, slotLabel, fmtTime } from './options'
 import { openModal, modalShell, closeModal, captureModal } from './dialogs'
@@ -145,7 +146,8 @@ function resolveBulkCourse(raw) {
     basiccomputer: 'basic',
     basiccomputerapplication: 'basic',
   }
-  const key = aliases[bulkNorm(coursePart)] || bulkNorm(coursePart)
+  const normalizedCourse = bulkNorm(shortCourseLabel(coursePart))
+  const key = aliases[normalizedCourse] || normalizedCourse
   const course = (state.courses || [])
     .filter((c) => c.isActive !== false)
     .find(
@@ -159,10 +161,15 @@ function resolveBulkCourse(raw) {
   const modules = (course.modules || []).filter((m) => m.isActive !== false)
   let module = null
   if (modules.length) {
-    if (modulePart)
-      module = modules.find(
-        (m) => bulkNorm(m.name) === bulkNorm(modulePart) || bulkNorm(m.name).includes(bulkNorm(modulePart)),
-      )
+    if (modulePart) {
+      const moduleKey =
+        key === 'diploma' && /^(c#|programming|c# programming|programming c#)$/i.test(modulePart)
+          ? bulkNorm('Programming (C#)')
+          : bulkNorm(modulePart)
+      module =
+        modules.find((m) => bulkNorm(m.name) === moduleKey) ||
+        (moduleKey.length >= 3 ? modules.find((m) => bulkNorm(m.name).includes(moduleKey)) : null)
+    }
     if (!module)
       return {
         course,
@@ -377,11 +384,21 @@ function openBulkUpload() {
         <div className="fk-span-2 fk-info-row">
           <i className="fa-solid fa-circle-info" aria-hidden="true"></i>
           <span>
-            No selections. The file carries everything — columns:
+            CSV columns:
             <strong>FullName, Phone, Gender, Course, ClassTime, FirstPayment</strong>. Students go to{' '}
             {branch?.name || 'your branch'} · {intake?.name || 'current batch'}.
           </span>
         </div>
+        {field(
+          'Start date *',
+          dateInput(
+            'startDate',
+            intake?.startDate || todayInput(),
+            { required: true },
+            { ariaLabel: 'Start date' },
+          ),
+          'First day of study for this file.',
+        )}
         <div className="fk-span-2">
           {field(
             'Student file (CSV) *',
@@ -558,6 +575,7 @@ async function runBulkImport(form) {
   if (!fkValidateForm(form)) return
   const intake = bulkDefaultIntake(),
     branch = bulkDefaultBranch()
+  const startDate = new FormData(form).get('startDate')
   const valid = bulkImport.rows.filter((r) => r.status === 'valid')
   if (!valid.length) {
     showToast('No ready rows to import.', 'error')
@@ -617,6 +635,7 @@ async function runBulkImport(form) {
           courseId: num(first.courseId),
           moduleId: first.moduleId ? num(first.moduleId) : null,
           intakeId: num(intake.id),
+          startDate,
           timeSlotId: num(first.timeSlotId),
           rows: chunk.map((r) => ({
             rowIndex: r.rowIndex,

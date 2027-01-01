@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { CalendarCheck, CircleOff, Clock3, ReceiptText, Users, Wallet } from 'lucide-react'
 import { FeatureHead, FeatureStats, RecordActions, RecordIdentity } from './records'
 import { collegeFeeMonth, feeMonthTotals, FeeMonthStatus, type FeeMonth } from './feeMonths'
@@ -12,7 +13,7 @@ import {
   courseComponentFilterLabel,
   enrollmentComboOptions,
 } from './options'
-import { api, formatFeeMonth, missingChips, isManager, apiJson } from './session'
+import { api, formatFeeMonth, isManager, apiJson } from './session'
 import { currentView, renderCurrentView, setIntakeScope } from './navigation'
 import {
   num,
@@ -30,10 +31,9 @@ import {
 } from './format'
 import { mount } from './runtime'
 import { tableWrap } from './tables'
-import { stageInfo } from './fees'
 import { primaryBtn, searchBox, filterControl, filterChips, btn } from './actions'
 import { comboInput } from './combobox'
-import { switchInput, field, numberInput, paymentMethodTiles, textareaInput } from './fields'
+import { switchInput, field, numberInput, paymentMethodTiles, textareaInput, inputCls } from './fields'
 import { onPaymentSearch, refreshPayments, serverPager, goPaymentPage } from './pagination'
 import { dateInput } from './dates'
 import { openModal, modalShell, closeModal } from './dialogs'
@@ -148,8 +148,13 @@ function renderMonthlyResults() {
                 <FeeMonthStatus status={month.status} />
               </td>
               <td>
-                {!ledger.allStagesPaid && ledger.enrollmentId
-                  ? btn('Record', () => openPaymentForm({ enrollmentId: num(ledger.enrollmentId) }))
+                {month.balance > 0 && ledger.enrollmentId
+                  ? btn('Record', () =>
+                      openPaymentForm({
+                        enrollmentId: num(ledger.enrollmentId),
+                        feeMonth: month.month,
+                      }),
+                    )
                   : null}
               </td>
             </tr>
@@ -275,7 +280,7 @@ function renderPayments() {
             </Filters>{' '}
           </div>
           <p className="record-detail mb-3">
-            Fees − applied payments = balance. Payments cover the oldest fees first.
+            Fees − applied payments = balance. Choose a month when recording a payment.
           </p>
           <div id="monthly-results">{skeletonRows(4)}</div>
         </div>
@@ -577,12 +582,18 @@ function openPaymentForm(preset: Record<string, any> = {}) {
           submitForm(event, async (fd) => {
             const enrollment = state.enrollments.find((e) => e.id === num(fd.get('enrollmentId')))
             const amount = num(fd.get('amount'))
+            const allocation = fd.get('paymentFeeMonth')
+            if (!allocation)
+              throw new Error('Select a fee month before recording this payment.')
+            const feeMonth = allocation && allocation !== 'auto' ? allocation : null
             // No client-side grand-total cap: the server rejects payments
             // above the unpaid stage schedule without printing that total.
             const result = await apiJson('/api/payments', 'POST', {
               studentId: enrollment.studentId,
               enrollmentId: enrollment.id,
               amount,
+              feeMonth,
+              applyToFeeMonth: Boolean(feeMonth),
               paymentMethod: fd.get('paymentMethod'),
               notes: fd.get('notes').trim(),
               idempotencyKey,
@@ -595,7 +606,7 @@ function openPaymentForm(preset: Record<string, any> = {}) {
           })
         }
         id="payment-form"
-        style={{ display: 'grid', rowGap: '20px' }}
+        className="fk-form-grid"
       >
         {field(
           'Student *',
@@ -604,135 +615,122 @@ function openPaymentForm(preset: Record<string, any> = {}) {
             required: true,
             forceCombo: true,
             onChange: (event) => {
-              refreshPaymentBalance(event.currentTarget.form)
+              void refreshPaymentBalance(event.currentTarget.form)
             },
           }),
           '',
           { prefilled: !!selected },
         )}
-        <div id="payment-balance" className="card" style={{ display: 'none' }}></div>
+        <div id="payment-balance"></div>
         <div>
           {field(
             'Amount *',
             numberInput('amount', '', { required: true, min: '0.01', step: '0.01' }, { prefix: '$' }),
           )}
-          <div id="payment-quick-fill" style={{ marginTop: '8px' }}></div>
         </div>
-        {field('Method *', paymentMethodTiles('paymentMethod', PAYMENT_METHODS, 'Cash'))}
-        {field('Notes', textareaInput('notes', '', { maxLength: 2000 }))}
+        {field(
+          'Voucher or notes',
+          textareaInput('notes', '', { rows: 2, maxLength: 2000, placeholder: 'Paper voucher number, if any' }),
+        )}
+        {field('Method *', paymentMethodTiles('paymentMethod', PAYMENT_METHODS, 'Cash'), '', { span2: true })}
         {formButtons('Record Payment')}
       </form>,
     ),
   )
-  const form = document.getElementById('payment-form')
-  refreshPaymentBalance(form)
+  const form = document.querySelector<HTMLFormElement>('#payment-form')
+  if (form) {
+    if (selected) form.querySelector<HTMLInputElement>('[name="amount"]')?.focus({ preventScroll: true })
+    void refreshPaymentBalance(form, preset.feeMonth)
+  }
 }
-function refreshPaymentBalance(form) {
-  const enrollment = state.enrollments.find(
-    (e) => e.id === num(form.querySelector('[name="enrollmentId"]')?.value),
-  )
-  const box = document.getElementById('payment-balance')
-  const quickFill = document.getElementById('payment-quick-fill')
+
+let paymentBalanceVersion = 0
+async function refreshPaymentBalance(form: HTMLFormElement | null, preferredMonth?: string) {
+  if (!form) return
+  const version = ++paymentBalanceVersion
+  const id = num(new FormData(form).get('enrollmentId'))
+  const box = form.querySelector('#payment-balance')
   if (!box) return
-  if (!enrollment) {
-    box.style.display = 'none'
+  if (!id) {
     mount(box, '')
-    if (quickFill) mount(quickFill, '')
     return
   }
-  box.style.display = ''
-  const ledger = (state.monthlyLedgers || []).find((l) => num(l.enrollmentId) === num(enrollment.id))
-  const info =
-    stageInfo(ledger || enrollment, enrollment.courseId, enrollment.totalPaid) ||
-    stageInfo(enrollment, enrollment.courseId, enrollment.totalPaid)
-  const dueNow = num(ledger?.dueNowAmount ?? enrollment.dueNowAmount)
-  const due =
-    dueNow > 0 ? dueNow : info && info.due !== null ? num(info.due) : num(enrollment.currentStageDue)
-  const stageLine =
-    info && (info.label || info.due !== null) ? (
-      <span className="block mt-2">
-        Current stage <strong>{info.label || '—'}</strong> ·{' '}
-        {dueNow > 0 ? (
-          <>
-            due now <strong style={{ color: 'var(--danger)' }}>{money(dueNow)}</strong>
-          </>
-        ) : (
-          <strong style={{ color: 'var(--success)' }}>up to date</strong>
-        )}
-      </span>
-    ) : (
-      ''
-    )
-  const progress = info?.totalStages ? (
-    <span className="block mt-3">
-      <span className="progress block">
-        <span
-          style={{
-            display: 'block',
-            height: '100%',
-            width: `${Math.min(100, Math.round((num(info.paidStages) / num(info.totalStages)) * 100))}%`,
-            background: 'var(--brand)',
-          }}
-        ></span>
-      </span>
-      <span className="block text-xs mt-1" style={{ color: 'var(--text-2)' }}>
-        {num(info.paidStages)} of {num(info.totalStages)} stages paid
-      </span>
-    </span>
-  ) : (
-    ''
-  )
+
   mount(
     box,
-    <>
-      {
-        <>
-          {
-            <>
-              {
-                <span className="block text-sm">
-                  Paid so far{' '}
-                  <strong style={{ color: 'var(--success)' }}>{money(enrollment.totalPaid)}</strong>
-                </span>
-              }
-              {stageLine}
-            </>
-          }
-          {progress}
-        </>
-      }
-      {ledger && (ledger.missingMonths || []).length ? (
-        <span className="flex flex-wrap items-center gap-2 mt-2">
-          <span className="text-xs font-bold" style={{ color: 'var(--danger)' }}>
-            Missing:
-          </span>
-          {missingChips(ledger.missingMonths)}
-        </span>
-      ) : (
-        ''
-      )}
-    </>,
+    <p className="record-detail" role="status">
+      Loading fee months…
+    </p>,
   )
-  const amount = form.querySelector('[name="amount"]')
-  amount.removeAttribute('max')
-  if (quickFill) {
+  try {
+    const balance = await api(`/api/payments/enrollment/${id}/balance`)
+    if (version !== paymentBalanceVersion || !form.isConnected) return
+    mount(box, <PaymentMonthPicker ledger={balance.monthlyLedger} preferredMonth={preferredMonth} />)
+  } catch {
+    if (version !== paymentBalanceVersion || !form.isConnected) return
     mount(
-      quickFill,
-      due > 0 ? (
+      box,
+      <p className="record-detail" role="alert">
+        Could not load fee months. Re-select the student to retry.
+      </p>,
+    )
+  }
+}
+
+function PaymentMonthPicker({
+  ledger,
+  preferredMonth,
+}: {
+  ledger?: { months: FeeMonth[]; dueNowAmount: number }
+  preferredMonth?: string
+}) {
+  const available = (ledger?.months || []).filter((month) => month.balance > 0)
+  const [selection, setSelection] = useState(
+    preferredMonth
+      ? available.some((month) => month.month === preferredMonth)
+        ? preferredMonth
+        : ''
+      : 'auto',
+  )
+  const month = available.find((entry) => entry.month === selection)
+  const amount = month?.balance ?? (selection === 'auto' ? (ledger?.dueNowAmount ?? 0) : 0)
+  return (
+    <div className="card payment-month-picker">
+      {field(
+        'Pay for month *',
+        <select
+          name="paymentFeeMonth"
+          data-async-default
+          className={inputCls}
+          value={selection}
+          required
+          onChange={(event) => setSelection(event.currentTarget.value)}
+        >
+          <option value="" disabled>
+            Choose a fee month
+          </option>
+          <option value="auto">Oldest unpaid first</option>
+          {available.map((entry) => (
+            <option key={entry.month} value={entry.month}>
+              {formatFeeMonth(entry.month)} · {money(entry.balance)} left
+            </option>
+          ))}
+        </select>,
+        month
+          ? 'This payment only covers the selected month.'
+          : 'Choose a month to leave earlier balances open.',
+      )}
+      {amount > 0 && (
         <button
           type="button"
           className="fk-quick-chip"
-          onClick={(event) => {
-            fkFillAmount(event.currentTarget, due)
-          }}
+          onClick={(event) => fkFillAmount(event.currentTarget, amount)}
         >
-          Pay due {money(due)}
+          {month ? 'Pay month balance' : 'Pay due now'} {money(amount)}
         </button>
-      ) : (
-        ''
-      ),
-    )
-  }
+      )}
+    </div>
+  )
 }
 function fkFillAmount(button, amount) {
   const input = button.closest('form')?.querySelector('[name="amount"]')
@@ -775,6 +773,8 @@ async function showReceiptModal(receiptNumber) {
   set('rcpt-course', r.courseName)
   set('rcpt-intake', r.intakeName)
   set('rcpt-method', r.paymentMethod + (r.isVoided ? ' (VOIDED)' : ''))
+  document.getElementById('rcpt-fee-month-row')?.classList.toggle('hidden', !r.applyToFeeMonth)
+  set('rcpt-fee-month', formatFeeMonth(r.feeMonth))
   set('rcpt-paid-so-far', money(r.paidSoFar ?? r.totalPaid))
   set('rcpt-amount', money(r.amount ?? r.amountPaid))
   set(
@@ -819,6 +819,7 @@ function printReceipt() {
           ['Program / Course', r.courseName],
           ['Intake Cohort', r.intakeName],
           ['Payment Method', r.paymentMethod],
+          ...(r.applyToFeeMonth ? [['Applied to', formatFeeMonth(r.feeMonth)]] : []),
           ['Paid So Far', money(r.paidSoFar ?? r.totalPaid)],
           ['AMOUNT PAID', money(r.amount ?? r.amountPaid)],
           [

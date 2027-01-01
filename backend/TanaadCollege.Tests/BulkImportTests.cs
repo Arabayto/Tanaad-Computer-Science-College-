@@ -419,16 +419,19 @@ namespace TanaadCollege.Tests
             {
                 Row(1, "Amina Ali", "0634222001", "Female", 15m, "Cash")
             };
-            var third = Rows2(await controller.BulkImportStudents(
-                await BulkRequestAsync("DIP-ICT", diplomaRows, "test-import-2c", slotSkip: 1)));
+            var diplomaRequest = await BulkRequestAsync("DIP-ICT", diplomaRows, "test-import-2c", slotSkip: 1);
+            diplomaRequest.StartDate = new DateTime(2027, 1, 2);
+            var third = Rows2(await controller.BulkImportStudents(diplomaRequest));
             Assert.Equal(1, third.Created);
             Assert.Equal(1, await _db.Students.CountAsync(s => s.Phone == "0634222001"));
             var diploma = await _db.Courses.FirstAsync(c => c.Code == "DIP-ICT");
             var enrollment = await _db.Enrollments
                 .FirstAsync(e => e.CourseId == diploma.Id);
-            Assert.Equal(120m, enrollment.TuitionFee);       // 8 x $15 stages
+            Assert.Equal(new DateTime(2027, 1, 2), enrollment.StartDate);
+            Assert.Equal(new DateTime(2027, 10, 2), enrollment.ExpectedEndDate);
+            Assert.Equal(135m, enrollment.TuitionFee);       // 9 x $15 months
             Assert.Equal(65m, enrollment.CertificateFee);    // certificate stage
-            Assert.Equal(185m, enrollment.TotalExpectedAmount);
+            Assert.Equal(200m, enrollment.TotalExpectedAmount);
         }
 
         [Fact]

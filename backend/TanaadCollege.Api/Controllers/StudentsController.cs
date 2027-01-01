@@ -463,6 +463,7 @@ namespace TanaadCollege.Api.Controllers
                                 p.VoidedBy,
                                 CourseName = courseNameByEnrollment.TryGetValue(e.Id, out var cn) ? cn : "",
                                 FeeMonth = p.FeeMonth ?? "",
+                                p.ApplyToFeeMonth,
                                 BranchId = p.BranchId ?? student.BranchId,
                                 BranchName = BranchNameOf(p.BranchId ?? student.BranchId)
                             })
@@ -822,7 +823,7 @@ namespace TanaadCollege.Api.Controllers
             var scheduleType = string.Equals(
                 (course.DefaultScheduleType ?? "").Trim(), "Weekend",
                 StringComparison.OrdinalIgnoreCase) ? "Weekend" : "Normal";
-            var startDate = DateTime.UtcNow.Date;
+            var startDate = DateTime.SpecifyKind((request.StartDate ?? DateTime.UtcNow).Date, DateTimeKind.Utc);
             var expectedEndDate = startDate.AddMonths(Math.Max(1, course.DurationMonths));
             var recordedBy = CurrentUserName();
             if (string.IsNullOrWhiteSpace(recordedBy)) recordedBy = "Bulk import";
@@ -1111,6 +1112,7 @@ namespace TanaadCollege.Api.Controllers
                         ScheduleType = scheduleType,
                         StartDate = startDate,
                         ExpectedEndDate = expectedEndDate,
+                        UsesNineMonthDiplomaPlan = StageFeeSchedule.IsDiploma(course),
                         TuitionFee = tuition,
                         Discount = plan.Discount,
                         CertificateFee = certificateFee,

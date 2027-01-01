@@ -263,6 +263,7 @@ namespace TanaadCollege.Api.Models
         public string ScheduleType { get; set; } = "Normal"; // Normal, Weekend
         public DateTime StartDate { get; set; }
         public DateTime ExpectedEndDate { get; set; }
+        public bool UsesNineMonthDiplomaPlan { get; set; }
         [Column(TypeName = "decimal(10,2)")]
         public decimal TuitionFee { get; set; }
         [Column(TypeName = "decimal(10,2)")]
@@ -329,6 +330,7 @@ namespace TanaadCollege.Api.Models
         // Fee month this payment covers, yyyy-MM; "" for legacy rows.
         [MaxLength(7)]
         public string FeeMonth { get; set; } = string.Empty;
+        public bool ApplyToFeeMonth { get; set; }
     }
 
     public class FeeStructure

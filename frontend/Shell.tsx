@@ -258,6 +258,15 @@ function Shell() {
                 Cash
               </span>
             </div>
+            <div
+              id="rcpt-fee-month-row"
+              className="hidden flex justify-between py-1 border-b border-dashed border-slate-200"
+            >
+              <span className="text-slate-500 font-medium">Applied to</span>
+              <span id="rcpt-fee-month" className="font-semibold text-slate-800">
+                —
+              </span>
+            </div>
             <div className="flex justify-between py-1 border-b border-dashed border-slate-200">
               <span className="text-slate-500 font-medium">Paid So Far:</span>
               <span id="rcpt-paid-so-far" className="font-semibold text-slate-700">

@@ -25,7 +25,7 @@ test.beforeEach(async ({ page }) => {
       '/api/auth/me': { role: 'Manager', fullName: 'Test Manager', id: 1 },
       '/api/students': { data: students, total: 4, page: 1, totalPages: 1, limit: 25 },
       '/api/dashboard': { totalStudents: 4, activeStudents: 4, recentRegistrations: students },
-      '/api/enrollments': [{ studentId: 1, id: 9, status: 'Active', totalPaid: 120 }],
+      '/api/enrollments': [{ studentId: 1, id: 9, studentName: 'Hodan Ali', status: 'Active', totalPaid: 120 }],
     }
     return route.fulfill({ json: responses[path] || [] })
   })
@@ -651,5 +651,55 @@ test('monthly student fees separate paid months from current and future balances
     await page.screenshot({
       path: '/workspace/scratch/tanaad-student-monthly-fees.png',
       animations: 'disabled',
+    })
+})
+
+test('staff can record a voucher for January without applying it to December', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2027-01-12T12:00:00Z'))
+  const months = [
+    { month: '2026-12', label: 'A+ Month 1', expected: 15, paid: 0, balance: 15, status: 'Missing' },
+    { month: '2027-01', label: 'A+ Month 2', expected: 15, paid: 0, balance: 15, status: 'Missing' },
+  ]
+  await page.route('**/api/payments/monthly?**', (route) =>
+    route.fulfill({
+      json: [{ enrollmentId: 9, studentName: 'Hodan Ali', courseName: 'Diploma in ICT', months }],
+    }),
+  )
+  await page.route('**/api/payments/enrollment/9/balance', (route) =>
+    route.fulfill({
+      json: { monthlyLedger: { dueNowAmount: 30, months } },
+    }),
+  )
+  let request
+  await page.route('**/api/payments', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    request = route.request().postDataJSON()
+    return route.fulfill({ status: 201, json: { message: 'Recorded' } })
+  })
+  await page.goto('/#payments')
+  await page.getByRole('tab', { name: 'Monthly tracking' }).click()
+  const record = page.getByRole('button', { name: 'Record', exact: true })
+  await record.click()
+  const form = page.locator('#payment-form')
+  await expect(form.getByLabel('Pay for month')).toHaveValue('2027-01')
+  await expect(form.getByRole('combobox', { name: 'Student' })).toHaveValue('Hodan Ali')
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await expect(form).toBeHidden()
+  await page.setViewportSize({ width: 390, height: 850 })
+  await record.click()
+  await expect(form.getByLabel('Pay for month')).toHaveValue('2027-01')
+  expect(
+    await page.locator('.fk-modal-body').evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBe(0)
+  await form.getByRole('button', { name: 'Pay month balance $15.00' }).click()
+  await form.locator('[name="notes"]').fill('Voucher 042')
+  await form.getByRole('button', { name: 'Record Payment' }).click()
+  await expect
+    .poll(() => request)
+    .toMatchObject({
+      feeMonth: '2027-01',
+      applyToFeeMonth: true,
+      amount: 15,
+      notes: 'Voucher 042',
     })
 })

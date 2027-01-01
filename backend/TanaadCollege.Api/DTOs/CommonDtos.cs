@@ -209,8 +209,9 @@ namespace TanaadCollege.Api.DTOs
         [StringLength(100)] public string RecordedBy { get; set; } = string.Empty;
         [StringLength(2000)] public string Notes { get; set; } = string.Empty;
         [StringLength(80)] public string? IdempotencyKey { get; set; }
-        // Optional fee month covered, yyyy-MM.
+        // A month tag unless ApplyToFeeMonth is explicitly requested.
         [StringLength(7)] public string? FeeMonth { get; set; }
+        public bool ApplyToFeeMonth { get; set; }
     }
     public class BulkMoveBatchRequest
     {
@@ -317,6 +318,7 @@ namespace TanaadCollege.Api.DTOs
         public int? ModuleId { get; set; }
         [Range(1, int.MaxValue)] public int IntakeId { get; set; }
         [Range(1, int.MaxValue)] public int TimeSlotId { get; set; }
+        public DateTime? StartDate { get; set; }
         [Required] public List<BulkImportStudentRow> Rows { get; set; } = new List<BulkImportStudentRow>();
     }
     public class BulkImportStudentRow

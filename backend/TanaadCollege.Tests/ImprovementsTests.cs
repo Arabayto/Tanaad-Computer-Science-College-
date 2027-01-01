@@ -67,8 +67,14 @@ namespace TanaadCollege.Tests
             Assert.Equal(new[]
             {
                 "A+ Month 1", "A+ Month 2", "Multimedia", "Web Design",
-                "Web Development (JavaScript)", "Networking", "Database", "Programming"
+                "Web Development (JavaScript)", "Networking", "Database", "Programming (C#)"
             }, names);
+
+            Assert.Equal(9, diploma.DurationMonths);
+            var programming = Assert.Single(diploma.Modules, m => m.Name == "Programming (C#)");
+            Assert.Equal(2, programming.DurationMonths);
+            Assert.Equal(8, programming.StartMonth);
+            Assert.Equal(9, programming.EndMonth);
 
             var basic = await _db.Courses.Include(c => c.Modules).FirstAsync(c => c.Code == "BCA-01");
             Assert.Contains(basic.Modules, m => m.Name == "MS Access & MS PowerPoint");

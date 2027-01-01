@@ -74,8 +74,10 @@ namespace TanaadCollege.Api.Data
             // The old $180 whole-course default is reconciled to $15 so
             // no screen displays $180 as the fee; any other value an
             // manager set deliberately is left alone.
-            var courseDiploma = EnsureCourse(context, "Diploma in ICT", "DIP-ICT", catDiploma.Id, 8, 15.00m,
-                true, "Normal", "8-Month Professional Information and Communications Technology Diploma");
+            var courseDiploma = EnsureCourse(context, "Diploma in ICT", "DIP-ICT", catDiploma.Id, 9, 15.00m,
+                true, "Normal", "9-Month Diploma in ICT");
+            if (courseDiploma.Description == "8-Month Professional Information and Communications Technology Diploma")
+                courseDiploma.Description = "9-Month Diploma in ICT";
             if (courseDiploma.DefaultFee == 180.00m)
                 courseDiploma.DefaultFee = 15.00m;
             context.SaveChanges();
@@ -158,13 +160,14 @@ namespace TanaadCollege.Api.Data
                 ("Web Development (JavaScript)", "JavaScript programming for interactive web applications", 5),
                 ("Networking", "TCP/IP, routing, switching, LAN configuration & network security", 6),
                 ("Database", "Relational database design, SQL querying, and administration", 7),
-                ("Programming", "Foundations of modern programming, algorithms & logic", 8)
+                ("Programming (C#)", "C# programming, algorithms and logic", 8)
             };
             var aliases = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
             {
                 ["A+ Month 1"] = new[] { "Hardware (A+)", "Hardware", "A+" },
                 ["A+ Month 2"] = new[] { "Hardware (A+) Month 2", "A+ 2" },
-                ["Web Development (JavaScript)"] = new[] { "Web Development", "JavaScript" }
+                ["Web Development (JavaScript)"] = new[] { "Web Development", "JavaScript" },
+                ["Programming (C#)"] = new[] { "Programming", "C#", "Programming C#", "C# Programming" }
             };
 
             var modules = context.CurriculumModules
@@ -189,10 +192,10 @@ namespace TanaadCollege.Api.Data
                 claimed.Add(module.Id);
                 module.Name = name;
                 module.Description = description;
-                module.DurationMonths = 1;
+                module.DurationMonths = month == 8 ? 2 : 1;
                 module.SequenceOrder = month;
                 module.StartMonth = month;
-                module.EndMonth = month;
+                module.EndMonth = month + module.DurationMonths - 1;
                 module.ExamRequired = true;
                 module.IsActive = true;
             }
@@ -210,16 +213,17 @@ namespace TanaadCollege.Api.Data
                     claimed.Add(reuse.Id);
                     reuse.Name = name;
                     reuse.Description = description;
-                    reuse.DurationMonths = 1;
+                    reuse.DurationMonths = month == 8 ? 2 : 1;
                     reuse.SequenceOrder = month;
                     reuse.StartMonth = month;
-                    reuse.EndMonth = month;
+                    reuse.EndMonth = month + reuse.DurationMonths - 1;
                     reuse.ExamRequired = true;
                     reuse.IsActive = true;
                 }
                 else
                 {
-                    EnsureModule(context, course.Id, name, description, 1, month, month, month);
+                    var duration = month == 8 ? 2 : 1;
+                    EnsureModule(context, course.Id, name, description, duration, month, month, month + duration - 1);
                 }
             }
 
@@ -250,7 +254,7 @@ namespace TanaadCollege.Api.Data
                 }
             }
 
-            course.DurationMonths = 8;
+            course.DurationMonths = 9;
             context.SaveChanges();
         }
 
@@ -667,21 +671,17 @@ namespace TanaadCollege.Api.Data
             }
         }
 
-        // Diploma in ICT stage schedule: the 8 components at $15 each
-        // (DueMonth/Sequence 1-8) plus a Certificate Fee stage
-        // (DueMonth/Sequence 9, default $65). Component stages are
-        // reconciled to $15 on every start; a certificate amount an
-        // manager already edited in this structure is preserved and the
-        // $65 default is only created when the item is absent.
-        // Existing enrollments are never touched.
+        // Nine teaching months at $15 per month, then the certificate fee.
         public const string DiplomaStageScheduleName = "Diploma in ICT Stage Schedule";
+        public const string ProgrammingMonth1Fee = "Programming (C#) Month 1";
+        public const string ProgrammingMonth2Fee = "Programming (C#) Month 2";
 
         private static void EnsureDiplomaFeeStructure(TanaadDbContext context, int diplomaCourseId)
         {
             var components = new[]
             {
                 "A+ Month 1", "A+ Month 2", "Multimedia", "Web Design",
-                "Web Development (JavaScript)", "Networking", "Database", "Programming"
+                "Web Development (JavaScript)", "Networking", "Database", ProgrammingMonth1Fee, ProgrammingMonth2Fee
             };
             var structure = context.FeeStructures
                 .Include(f => f.Items)
@@ -740,8 +740,8 @@ namespace TanaadCollege.Api.Data
             // Amount deliberately not reset: an manager-edited certificate
             // fee survives restarts.
             certificate.ItemName = "Certificate Fee";
-            certificate.SequenceOrder = 9;
-            certificate.DueMonth = 9;
+            certificate.SequenceOrder = components.Length + 1;
+            certificate.DueMonth = components.Length + 1;
         }
 
         private static void EnsureFeeStructure(TanaadDbContext context, int basicCourseId)
@@ -837,8 +837,10 @@ namespace TanaadCollege.Api.Data
                 "ALTER TABLE \"Intakes\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
                 "ALTER TABLE \"ClassSections\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
                 "ALTER TABLE \"Enrollments\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
+                "ALTER TABLE \"Enrollments\" ADD COLUMN IF NOT EXISTS \"UsesNineMonthDiplomaPlan\" boolean NOT NULL DEFAULT false",
                 "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"BranchId\" integer NULL",
                 "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"FeeMonth\" character varying(7) NOT NULL DEFAULT ''",
+                "ALTER TABLE \"Payments\" ADD COLUMN IF NOT EXISTS \"ApplyToFeeMonth\" boolean NOT NULL DEFAULT false",
                 "ALTER TABLE \"ExamResults\" ADD COLUMN IF NOT EXISTS \"IsAbsent\" boolean NOT NULL DEFAULT false",
                 "ALTER TABLE \"Exams\" ADD COLUMN IF NOT EXISTS \"ComponentName\" character varying(200) NOT NULL DEFAULT ''",
                 "ALTER TABLE \"Exams\" ADD COLUMN IF NOT EXISTS \"ComponentModuleIds\" character varying(200) NOT NULL DEFAULT ''",

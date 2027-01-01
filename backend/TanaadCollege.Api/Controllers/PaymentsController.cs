@@ -299,7 +299,8 @@ namespace TanaadCollege.Api.Controllers
                     CurrentUserName(),
                     request.Notes,
                     request.IdempotencyKey,
-                    request.FeeMonth);
+                    request.FeeMonth,
+                    request.ApplyToFeeMonth);
 
                 return CreatedAtAction(nameof(GetPayment), new { id = receipt.PaymentId }, new
                 {
@@ -434,6 +435,7 @@ namespace TanaadCollege.Api.Controllers
                 ? branchName
                 : null,
             FeeMonth = p.FeeMonth ?? string.Empty,
+            p.ApplyToFeeMonth,
             p.EnrollmentId,
             CourseId = p.Enrollment?.CourseId ?? 0,
             CourseName = p.Enrollment?.Course?.Name ?? string.Empty,

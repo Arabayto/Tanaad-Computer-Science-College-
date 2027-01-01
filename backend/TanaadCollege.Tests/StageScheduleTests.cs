@@ -20,7 +20,7 @@ using Xunit;
 
 namespace TanaadCollege.Tests
 {
-    // Diploma in ICT stage fees ($15 x 8 components + $65 certificate)
+    // Diploma in ICT stage fees ($15 x 9 teaching months + $65 certificate)
     // and find-or-create class sections by time slot + component.
     public class StageScheduleTests : IDisposable
     {
@@ -100,13 +100,13 @@ namespace TanaadCollege.Tests
             {
                 "A+ Month 1", "A+ Month 2", "Multimedia", "Web Design",
                 "Web Development (JavaScript)", "Networking", "Database",
-                "Programming", "Certificate Fee"
+                "Programming (C#) Month 1", "Programming (C#) Month 2", "Certificate Fee"
             }, items.Select(i => i.ItemName).ToArray());
-            Assert.Equal(new[] { 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 65m },
+            Assert.Equal(new[] { 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 65m },
                 items.Select(i => i.Amount).ToArray());
-            Assert.Equal(Enumerable.Range(1, 9).ToArray(),
+            Assert.Equal(Enumerable.Range(1, 10).ToArray(),
                 items.Select(i => i.DueMonth).ToArray());
-            Assert.Equal(Enumerable.Range(1, 9).ToArray(),
+            Assert.Equal(Enumerable.Range(1, 10).ToArray(),
                 items.Select(i => i.SequenceOrder).ToArray());
 
             // Admin edits the certificate amount and the course fee is
@@ -152,9 +152,9 @@ namespace TanaadCollege.Tests
 
             var enrollment = await _db.Enrollments.AsNoTracking()
                 .FirstAsync(e => e.StudentId == student.Id);
-            Assert.Equal(120m, enrollment.TuitionFee);
+            Assert.Equal(135m, enrollment.TuitionFee);
             Assert.Equal(65m, enrollment.CertificateFee);
-            Assert.Equal(185m, enrollment.TotalExpectedAmount);
+            Assert.Equal(200m, enrollment.TotalExpectedAmount);
             Assert.NotNull(enrollment.PrimarySectionId);
 
             var section = await _db.ClassSections.AsNoTracking()
@@ -169,15 +169,16 @@ namespace TanaadCollege.Tests
 
             var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
             Assert.NotNull(ledger);
-            Assert.Equal(9, ledger!.Months.Count);
-            Assert.Equal(new[] { 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 65m },
+            Assert.Equal(10, ledger!.Months.Count);
+            Assert.Equal(new[] { 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 15m, 65m },
                 ledger.Months.Select(m => m.Expected).ToArray());
             Assert.Equal("A+ Month 1", ledger.Months[0].Label);
-            Assert.Equal("Programming", ledger.Months[7].Label);
-            Assert.Equal("Certificate Fee", ledger.Months[8].Label);
-            Assert.True(ledger.Months[8].IsCertificate);
-            Assert.All(ledger.Months.Take(8), m => Assert.False(m.IsCertificate));
-            Assert.Equal(9, ledger.TotalStages);
+            Assert.Equal("Programming (C#) Month 1", ledger.Months[7].Label);
+            Assert.Equal("Programming (C#) Month 2", ledger.Months[8].Label);
+            Assert.Equal("Certificate Fee", ledger.Months[9].Label);
+            Assert.True(ledger.Months[9].IsCertificate);
+            Assert.All(ledger.Months.Take(9), m => Assert.False(m.IsCertificate));
+            Assert.Equal(10, ledger.TotalStages);
             Assert.Equal(0, ledger.PaidStages);
             Assert.Equal("A+ Month 1", ledger.CurrentStageLabel);
             Assert.Equal(15m, ledger.CurrentStageDue);
@@ -194,11 +195,11 @@ namespace TanaadCollege.Tests
             Assert.Equal(0m, ledger.DueNowAmount); // future stages are not due
             Assert.True(ledger.UpToDate);
 
-            // Paying the remaining $90 of tuition leaves only the
+            // Paying the remaining $105 of tuition leaves only the
             // $65 certificate stage.
-            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 90m, "Cash", "Manager", "");
+            await fees.RecordPaymentAsync(student.Id, enrollment.Id, 105m, "Cash", "Manager", "");
             ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
-            Assert.Equal(8, ledger!.PaidStages);
+            Assert.Equal(9, ledger!.PaidStages);
             Assert.Equal("Certificate Fee", ledger.CurrentStageLabel);
             Assert.Equal(65m, ledger.CurrentStageDue);
             Assert.Equal(0m, ledger.DueNowAmount); // certificate stage not due yet
@@ -367,7 +368,7 @@ namespace TanaadCollege.Tests
             var updated = await _db.Enrollments.AsNoTracking()
                 .FirstAsync(e => e.Id == enrollment.Id);
             Assert.NotNull(updated.PrimarySectionId);
-            Assert.Equal(185m, updated.TotalExpectedAmount);
+            Assert.Equal(200m, updated.TotalExpectedAmount);
             Assert.Equal(1, await _db.Payments.CountAsync(
                 p => p.EnrollmentId == enrollment.Id && !p.IsVoided));
             Assert.Equal(1, await _db.EnrollmentSections.CountAsync(

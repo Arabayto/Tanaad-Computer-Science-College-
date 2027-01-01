@@ -74,7 +74,7 @@ namespace TanaadCollege.Tests
 
             // The other Diploma components are one exam each:
             // Multimedia, Networking, Database, Programming (6 total).
-            foreach (var name in new[] { "Multimedia", "Networking", "Database", "Programming" })
+            foreach (var name in new[] { "Multimedia", "Networking", "Database", "Programming (C#)" })
             {
                 var module = modules.First(m => m.Name == name);
                 var exam = await exams.CreateExamAsync(diploma.Id, module.Id, intake.Id,

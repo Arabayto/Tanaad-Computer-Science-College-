@@ -694,6 +694,7 @@ namespace TanaadCollege.Api.Controllers
                 ScheduleType = scheduleType,
                 StartDate = startDate,
                 ExpectedEndDate = expectedEndDate,
+                UsesNineMonthDiplomaPlan = StageFeeSchedule.IsDiploma(course),
                 TuitionFee = fees.Tuition,
                 Discount = fees.Discount,
                 CertificateFee = fees.CertificateFee,
@@ -789,7 +790,7 @@ namespace TanaadCollege.Api.Controllers
             // also repairs a one-stage stored schedule). The internal
             // total can never drop below what has already been paid.
             var (stageTuition, stageCertificate) = await StageFeeSchedule.ResolveAsync(
-                _db, course, enrollment.IntakeId);
+                _db, course, enrollment.IntakeId, enrollment.UsesNineMonthDiplomaPlan);
             var fees = ValidateFees(stageTuition, request.Discount, stageCertificate);
             if (fees.Error != null) return fees.Error;
 
