@@ -703,3 +703,63 @@ test('staff can record a voucher for January without applying it to December', a
       notes: 'Voucher 042',
     })
 })
+
+test('bulk upload accepts the sheet columns and short diploma module names', async ({ page }) => {
+  await page.route('**/api/courses?includeInactive=true', (route) =>
+    route.fulfill({
+      json: [{
+        id: 1,
+        name: 'Diploma in ICT',
+        modules: [
+          { id: 11, name: 'A+ Month 1' },
+          { id: 12, name: 'A+ Month 2' },
+          { id: 14, name: 'Web Design' },
+          { id: 16, name: 'Networking' },
+          { id: 17, name: 'Database' },
+        ],
+      }],
+    }),
+  )
+  await page.route('**/api/intakes', (route) =>
+    route.fulfill({ json: [{ id: 3, name: 'January Batch', startDate: '2027-01-02', registrationOpen: true }] }),
+  )
+  await page.route('**/api/branches', (route) =>
+    route.fulfill({ json: [{ id: 4, name: 'Tanaad Campus One' }] }),
+  )
+  await page.route('**/api/timetable/slots', (route) =>
+    route.fulfill({
+      json: ['08:00', '10:00', '14:00', '16:00'].map((startTime, index) => ({ id: index + 1, startTime })),
+    }),
+  )
+  const requests = []
+  await page.route('**/api/students/bulk-import', (route) => {
+    const request = route.request().postDataJSON()
+    requests.push(request)
+    return route.fulfill({ json: { created: request.rows.length, results: [] } })
+  })
+  await page.goto('/#students')
+  await page.getByRole('button', { name: 'Bulk upload', exact: true }).click()
+  await page.getByLabel('CSV file').setInputFiles({
+    name: 'students.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from([
+      'ID,Name,Phone,Time,Course,Amount,Balance,Date',
+      '26-101,Hassan Test Ali,0634000010,08:00 AM,A+,$15,$1,2027-01-01',
+      '26-102,Fatima Test Omar,0634000010,10:00 AM,Web Desing,$15,$10,2027-01-01',
+      '26-103,Bilal Test Jama,0634000020,02:00 PM,Networking,$15,$30,2027-01-02',
+      '26-104,Amina Test Nur,0634000030,04:00 PM,Database,$15,$0,2027-01-02',
+    ].join('\n')),
+  })
+  await expect(page.getByText('26-103', { exact: true })).toBeVisible()
+  await expect(page.getByText('$30', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Import 4 students' }).click()
+  await expect(page.getByRole('heading', { name: 'Bulk upload result' })).toBeVisible()
+  expect(requests.map((request) => request.moduleId)).toEqual([11, 14, 16, 17])
+  expect(requests[0]).toMatchObject({
+    matchByName: true,
+    startDate: '2027-01-02',
+    rows: [{ gender: '', firstPayment: 15, paymentDate: '2027-01-01' }],
+  })
+  expect(requests[2].timeSlotId).toBe(3)
+  expect(requests[2].rows[0]).not.toHaveProperty('sheetBalance')
+})

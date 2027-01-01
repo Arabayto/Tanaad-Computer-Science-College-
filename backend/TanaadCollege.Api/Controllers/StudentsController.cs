@@ -726,23 +726,9 @@ namespace TanaadCollege.Api.Controllers
 
 
         // ------------------------------------------------------------------
-        // Student bulk upload: one chunk of spreadsheet rows for ONE class
-        // (branch + course + component + batch + class time for the whole
-        // file). Mirrors Register & Enroll exactly: student (auto TC code,
-        // Hargeisa, Active) -> enrollment (find-or-create section at the
-        // class time, capacity 30, fee-stage totals) -> optional first
-        // payment (method + discount only, no overpayment, receipt +
-        // fee month = first stage month). Per-row failures never abort
-        // the chunk; duplicates are skipped, never duplicated:
-        //   * same phone already enrolled (Active/Suspended) in this
-        //     course + batch -> skipped
-        //   * same phone repeated inside the file -> skipped
-        //   * same phone in a different course -> existing student is
-        //     reused and enrolled in the new course
-        // Efficient for thousands: existing phones/enrollments/codes are
-        // preloaded once per chunk and inserts are batched (a handful of
-        // SaveChanges per chunk, no per-row lookups).
-        // ------------------------------------------------------------------
+        // One class per chunk. Preload matches once and return a result
+        // for every row. Spreadsheet uploads match names within the
+        // selected branch; existing API callers can still match phones.
         [Authorize(Roles = "Manager,Cashier")]
         [HttpPost("bulk-import")]
         public async Task<IActionResult> BulkImportStudents(
@@ -830,17 +816,39 @@ namespace TanaadCollege.Api.Controllers
             var importId = (request.ImportId ?? "").Trim();
             if (importId.Length > 64) importId = importId.Substring(0, 64);
 
+            await using var transaction = _db.Database.IsRelational()
+                ? await _db.Database.BeginTransactionAsync()
+                : null;
+            // Imports into one branch must finish matching and saving before the next
+            // import in that branch can check for the same student or section.
+            if (_db.Database.IsNpgsql())
+                await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM \"Branches\" WHERE \"Id\" = {branchId} FOR UPDATE");
+
+            string Identity(string? name, string? phone) => request.MatchByName
+                ? BulkImportRules.NormalizeName(name)
+                : BulkImportRules.NormalizePhone(phone);
+            var identityLabel = request.MatchByName ? "Name" : "Phone";
+            var conflictingNames = request.MatchByName
+                ? request.Rows.GroupBy(row => BulkImportRules.NormalizeName(row.FullName))
+                    .Where(group => group.Select(row => BulkImportRules.NormalizePhone(row.Phone))
+                        .Where(phone => phone.Length >= 6).Distinct().Skip(1).Any())
+                    .Select(group => group.Key).ToHashSet()
+                : new HashSet<string>();
+
             // ---- Preload once per chunk (no per-row queries) ----
             var existingStudents = await _db.Students.AsNoTracking()
-                .Where(s => s.Phone != "")
+                .Where(s => request.MatchByName
+                    ? s.BranchId == branchId || s.BranchId == null
+                    : s.Phone != "")
                 .Select(s => new ExistingStudentRow
                 {
                     Id = s.Id, FullName = s.FullName, Phone = s.Phone,
                     Status = s.Status, BranchId = s.BranchId
                 })
                 .ToListAsync();
-            var studentsByPhone = existingStudents
-                .GroupBy(s => BulkImportRules.NormalizePhone(s.Phone))
+            var studentsByIdentity = existingStudents
+                .GroupBy(s => Identity(s.FullName, s.Phone))
                 .Where(g => g.Key.Length > 0)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
@@ -898,7 +906,7 @@ namespace TanaadCollege.Api.Controllers
 
             var results = new List<BulkRowResult>();
             var planned = new List<PlannedBulkRow>();
-            var seenPhones = new Dictionary<string, int>();
+            var seenIdentities = new Dictionary<string, int>();
             var newSections = new List<ClassSection>();
 
             ClassSection AssignSection()
@@ -975,7 +983,7 @@ namespace TanaadCollege.Api.Controllers
                 if (normalizedPhone.Length < 6) { Fail("Phone number looks too short."); continue; }
 
                 var gender = BulkImportRules.CanonicalGender(row.Gender);
-                if (gender == null) { Fail("Gender must be Male or Female."); continue; }
+                if (gender == null) { Fail("Gender must be Male or Female when provided."); continue; }
 
                 var discount = Money(row.Discount ?? 0m);
                 var firstPayment = Money(row.FirstPayment ?? 0m);
@@ -999,21 +1007,36 @@ namespace TanaadCollege.Api.Controllers
                 if (idempotencyKey != null && idempotencyKeys.Contains(idempotencyKey))
                 { Skip("Already imported from this file."); continue; }
 
-                if (seenPhones.TryGetValue(normalizedPhone, out var firstRow))
-                { Skip($"Duplicate phone in file (first on row {firstRow})."); continue; }
-                seenPhones[normalizedPhone] = row.RowIndex;
+                var identity = Identity(name, result.Phone);
+                if (conflictingNames.Contains(identity))
+                { Fail("This name appears with different phone numbers. Review these rows."); continue; }
+                if (seenIdentities.TryGetValue(identity, out var firstRow))
+                { Skip($"Duplicate {identityLabel.ToLowerInvariant()} in file (first on row {firstRow})."); continue; }
+                seenIdentities[identity] = row.RowIndex;
 
-                if (enrolledPhones.Contains(normalizedPhone))
+                if (!request.MatchByName && enrolledPhones.Contains(normalizedPhone))
                 { Skip($"Phone already enrolled in {course.Name} for {intake.Name}."); continue; }
 
                 ExistingStudentRow? existing = null;
-                if (studentsByPhone.TryGetValue(normalizedPhone, out var matches))
+                if (studentsByIdentity.TryGetValue(identity, out var matches))
                 {
-                    existing = matches.FirstOrDefault(m =>
-                        string.Equals(m.FullName.Trim(), name, StringComparison.OrdinalIgnoreCase))
-                        ?? (matches.Count == 1 ? matches[0] : null);
-                    if (existing == null)
-                    { Fail($"Phone matches {matches.Count} existing students. Register this student manually."); continue; }
+                    if (request.MatchByName)
+                    {
+                        if (matches.Count != 1)
+                        { Fail("This name matches multiple students in this branch. Review the student records."); continue; }
+                        existing = matches[0];
+                        var savedPhone = BulkImportRules.NormalizePhone(existing.Phone);
+                        if (savedPhone.Length > 0 && savedPhone != normalizedPhone)
+                        { Fail("This name already exists with a different phone. Review the student record."); continue; }
+                    }
+                    else
+                    {
+                        existing = matches.FirstOrDefault(m =>
+                            string.Equals(m.FullName.Trim(), name, StringComparison.OrdinalIgnoreCase))
+                            ?? (matches.Count == 1 ? matches[0] : null);
+                        if (existing == null)
+                        { Fail($"Phone matches {matches.Count} existing students. Register this student manually."); continue; }
+                    }
                     if (enrolledStudentIds.Contains(existing.Id))
                     { Skip($"Already enrolled in {course.Name} for {intake.Name}."); continue; }
                     if (existing.BranchId.HasValue && existing.BranchId.Value != branchId)
@@ -1031,6 +1054,7 @@ namespace TanaadCollege.Api.Controllers
                     Gender = gender,
                     Discount = discount,
                     FirstPayment = firstPayment,
+                    PaymentDate = row.PaymentDate,
                     Method = method,
                     InternalStageTotal = totalExpected,
                     IdempotencyKey = idempotencyKey,
@@ -1040,9 +1064,6 @@ namespace TanaadCollege.Api.Controllers
             }
 
             // ---- Persist: sections, conflict checks, batched inserts ----
-            await using var transaction = _db.Database.IsRelational()
-                ? await _db.Database.BeginTransactionAsync()
-                : null;
             try
             {
                 if (newSections.Count > 0)
@@ -1143,7 +1164,7 @@ namespace TanaadCollege.Api.Controllers
                             StudentId = plan.Enrollment.StudentId,
                             EnrollmentId = plan.Enrollment.Id,
                             Amount = plan.FirstPayment,
-                            PaymentDate = now,
+                            PaymentDate = plan.PaymentDate?.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc) ?? now,
                             PaymentMethod = plan.Method,
                             RecordedBy = recordedBy,
                             Notes = "Bulk upload first payment",
@@ -1268,6 +1289,7 @@ namespace TanaadCollege.Api.Controllers
             public string Gender { get; set; } = "";
             public decimal Discount { get; set; }
             public decimal FirstPayment { get; set; }
+            public DateOnly? PaymentDate { get; set; }
             public string Method { get; set; } = "Cash";
             public decimal InternalStageTotal { get; set; } // internal stage math only, never returned
             public string? IdempotencyKey { get; set; }

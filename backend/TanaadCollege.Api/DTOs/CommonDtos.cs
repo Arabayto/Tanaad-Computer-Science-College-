@@ -319,6 +319,7 @@ namespace TanaadCollege.Api.DTOs
         [Range(1, int.MaxValue)] public int IntakeId { get; set; }
         [Range(1, int.MaxValue)] public int TimeSlotId { get; set; }
         public DateTime? StartDate { get; set; }
+        public bool MatchByName { get; set; }
         [Required] public List<BulkImportStudentRow> Rows { get; set; } = new List<BulkImportStudentRow>();
     }
     public class BulkImportStudentRow
@@ -330,6 +331,7 @@ namespace TanaadCollege.Api.DTOs
         [StringLength(50)] public string Phone { get; set; } = string.Empty;
         [StringLength(20)] public string Gender { get; set; } = string.Empty;
         public decimal? FirstPayment { get; set; }
+        public DateOnly? PaymentDate { get; set; }
         [StringLength(50)] public string PaymentMethod { get; set; } = string.Empty;
         public decimal? Discount { get; set; }
     }

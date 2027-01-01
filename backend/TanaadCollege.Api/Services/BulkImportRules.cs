@@ -27,10 +27,15 @@ namespace TanaadCollege.Api.Services
             return digits.TrimStart('0');
         }
 
-        /// <summary>Male/Female from Male, Female, M, F (any case); else null.</summary>
+        public static string NormalizeName(string? name) =>
+            string.Join(" ", (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+                .ToUpperInvariant();
+
+        /// <summary>Blank when omitted, or Male/Female from Male, Female, M, F. Null when invalid.</summary>
         public static string? CanonicalGender(string? gender)
         {
             var value = (gender ?? string.Empty).Trim();
+            if (value.Length == 0) return string.Empty;
             if (value.Equals("Male", StringComparison.OrdinalIgnoreCase) ||
                 value.Equals("M", StringComparison.OrdinalIgnoreCase))
                 return "Male";

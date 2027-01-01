@@ -357,7 +357,7 @@ namespace TanaadCollege.Tests
                 Row(1, "Amina Ali", "0634222001", "Female", 10m, "Zaad"),
                 Row(2, "Bilal Omar", "+252 63 422 2002", "M", null, "", 2m),
                 Row(3, "Amina Again", "634222001", "Female", 10m, "Cash"), // dup phone in file
-                Row(4, "Bad Gender", "0634222004", "", 10m, "Cash"),
+                Row(4, "Bad Gender", "0634222004", "invalid", 10m, "Cash"),
                 Row(5, "No Phone", "", "Male", 10m, "Cash"),
                 Row(6, "Over Payer", "0634222006", "Male", 100m, "Cash"),
                 Row(7, "Bad Method", "0634222007", "Male", 10m, "Bitcoin"),
@@ -432,6 +432,39 @@ namespace TanaadCollege.Tests
             Assert.Equal(135m, enrollment.TuitionFee);       // 9 x $15 months
             Assert.Equal(65m, enrollment.CertificateFee);    // certificate stage
             Assert.Equal(200m, enrollment.TotalExpectedAmount);
+        }
+
+        [Fact]
+        public async Task Spreadsheet_Import_Matches_Names_And_Keeps_Voucher_Date()
+        {
+            var controller = await StudentsAsAdminAsync();
+            var firstRow = Row(2, "Hassan Test Ali", "0634000010", "", 15m);
+            firstRow.PaymentDate = new DateOnly(2027, 1, 1);
+            var request = await BulkRequestAsync("DIP-ICT", new List<BulkImportStudentRow>
+            {
+                firstRow,
+                Row(3, "  HASSAN  Test Ali ", "+252 63 4000010", "", 15m),
+                Row(4, "Fatima Test Omar", "0634000010", "", 15m),
+                Row(5, "Bilal Test Jama", "0634000020", "", 15m),
+                Row(6, "Bilal Test Jama", "0634000030", "", 15m)
+            }, "spreadsheet-names");
+            request.MatchByName = true;
+            request.StartDate = new DateTime(2027, 1, 2);
+            var result = Rows2(await controller.BulkImportStudents(request));
+            Assert.Equal((2, 1, 2), (result.Created, result.Skipped, result.Failed));
+
+            var student = await _db.Students.SingleAsync(s => s.FullName == "Hassan Test Ali");
+            Assert.Equal("", student.Gender);
+            Assert.Equal(2, await _db.Students.CountAsync(s => s.Phone == "0634000010"));
+            var payment = await _db.Payments.SingleAsync(p => p.StudentId == student.Id);
+            Assert.Equal(new DateTime(2027, 1, 1), payment.PaymentDate.Date);
+            Assert.Equal("2027-01", payment.FeeMonth);
+
+            request.ImportId = "spreadsheet-repeat";
+            request.Rows = new List<BulkImportStudentRow> { firstRow };
+            var repeated = Rows2(await controller.BulkImportStudents(request));
+            Assert.Equal((0, 1, 0), (repeated.Created, repeated.Skipped, repeated.Failed));
+            Assert.Equal(1, await _db.Payments.CountAsync(p => p.StudentId == student.Id));
         }
 
         [Fact]

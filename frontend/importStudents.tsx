@@ -14,13 +14,6 @@ import { showToast } from './notifications'
 import { renderCurrentView, navigate } from './navigation'
 export { bulkImporting, canBulkUpload, openBulkUpload }
 
-// Thousands of students from one CSV file, for ONE class: branch +
-// course + component + batch + class time are chosen once for the whole
-// file. Preview first (nothing imports until Import is clicked), then
-// valid rows go to POST /api/students/bulk-import in chunks of 500 with
-// a progress bar. Duplicate phone in the same course + batch is
-// skipped, never duplicated; the same phone in another course reuses
-// the existing student.
 let bulkImport = null
 let bulkImporting = false
 function canBulkUpload() {
@@ -60,7 +53,7 @@ function parseBulkAmount(value) {
   const amount = Number(cleaned)
   if (!Number.isFinite(amount)) return { value: null, error: `"${value}" is not an amount.` }
   if (amount < 0) return { value: null, error: 'Amounts cannot be negative.' }
-  if (Math.round(amount * 100) !== amount * 100)
+  if (amount !== Number(amount.toFixed(2)))
     return { value: null, error: 'Amounts must have at most two decimal places.' }
   return { value: amount, error: '' }
 }
@@ -101,6 +94,9 @@ function parseCsvRows(text) {
   return rows
 }
 const BULK_HEADER_ALIASES = {
+  id: 'sheetId',
+  balance: 'sheetBalance',
+  date: 'paymentDate',
   fullname: 'fullName',
   name: 'fullName',
   studentname: 'fullName',
@@ -131,6 +127,16 @@ const bulkNorm = (v) =>
   String(v || '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
+const normalizeBulkName = (value) => String(value || '').trim().replace(/\s+/g, ' ').toUpperCase()
+
+function bulkModuleKey(name) {
+  const value = String(name || '').trim().toLowerCase()
+  if (value === 'a+' || value === 'hardware (a+)') return 'amonth1'
+  if (value === 'web desing') return 'webdesign'
+  if (/^(c#|programming|c# programming|programming c#)$/.test(value)) return 'programmingc'
+  return bulkNorm(value)
+}
+
 function resolveBulkCourse(raw) {
   const parts = String(raw || '')
     .split(/\s[-–—/]\s/)
@@ -148,24 +154,31 @@ function resolveBulkCourse(raw) {
   }
   const normalizedCourse = bulkNorm(shortCourseLabel(coursePart))
   const key = aliases[normalizedCourse] || normalizedCourse
-  const course = (state.courses || [])
-    .filter((c) => c.isActive !== false)
-    .find(
-      (c) =>
-        bulkNorm(c.name) === bulkNorm(coursePart) ||
-        bulkNorm(c.code) === bulkNorm(coursePart) ||
-        (key === 'diploma' && /diploma/i.test(c.name)) ||
-        (key === 'basic' && /^basic/i.test(c.name)),
-    )
+  const activeCourses = (state.courses || []).filter((c) => c.isActive !== false)
+  const course = activeCourses.find(
+    (c) =>
+      bulkNorm(c.name) === bulkNorm(coursePart) ||
+      bulkNorm(c.code) === bulkNorm(coursePart) ||
+      (key === 'diploma' && /diploma/i.test(c.name)) ||
+      (key === 'basic' && /^basic/i.test(c.name)),
+  )
+  if (!course && !modulePart) {
+    const matches = activeCourses
+      .filter((c) => /diploma/i.test(c.name))
+      .flatMap((c) =>
+        (c.modules || [])
+          .filter((m) => m.isActive !== false && bulkNorm(m.name) === bulkModuleKey(coursePart))
+          .map((module) => ({ course: c, module })),
+      )
+    if (matches.length === 1) return matches[0]
+    if (matches.length > 1) return { error: `"${raw}" matches multiple courses. Include the course name.` }
+  }
   if (!course) return { error: `Course "${raw}" not found. Use the exact course name.` }
   const modules = (course.modules || []).filter((m) => m.isActive !== false)
   let module = null
   if (modules.length) {
     if (modulePart) {
-      const moduleKey =
-        key === 'diploma' && /^(c#|programming|c# programming|programming c#)$/i.test(modulePart)
-          ? bulkNorm('Programming (C#)')
-          : bulkNorm(modulePart)
+      const moduleKey = /diploma/i.test(course.name) ? bulkModuleKey(modulePart) : bulkNorm(modulePart)
       module =
         modules.find((m) => bulkNorm(m.name) === moduleKey) ||
         (moduleKey.length >= 3 ? modules.find((m) => bulkNorm(m.name).includes(moduleKey)) : null)
@@ -205,10 +218,7 @@ function bulkDefaultBranch() {
   if (u.branchId) return (state.branches || []).find((b) => b.id === num(u.branchId)) || { id: u.branchId }
   return (state.branches || []).find((b) => /campus one/i.test(b.name)) || (state.branches || [])[0] || null
 }
-// Parses + validates file rows. existingPhones = normalized phones
-// already enrolled in the chosen course + batch (may be empty before a
-// course/batch is chosen). Row numbers are spreadsheet rows (header=1).
-function parseBulkCsv(text, existingPhones = new Set()) {
+function parseBulkCsv(text) {
   const rows = parseCsvRows(text)
   const headerAt = rows.findIndex((r) => r.some((c) => String(c).trim() !== ''))
   if (headerAt < 0) return { error: 'The file is empty.', rows: [] }
@@ -228,19 +238,21 @@ function parseBulkCsv(text, existingPhones = new Set()) {
   ) {
     return {
       error:
-        'The file needs FullName, Phone, Course and ClassTime columns. Download the template to see the format.',
+        'The file needs Name, Phone, Course and Time columns. Download the template to see the format.',
       rows: [],
     }
   }
   const cell = (row, fieldName) =>
     columns[fieldName] === undefined ? '' : String(row[columns[fieldName]] ?? '').trim()
   const parsed: any[] = []
-  const seenPhones = new Map()
   rows.forEach((row, index) => {
     if (index <= headerAt) return
     if (!row.some((c) => String(c).trim() !== '')) return // blank row
     const entry = {
       rowIndex: index + 1,
+      sheetId: cell(row, 'sheetId'),
+      sheetBalance: cell(row, 'sheetBalance'),
+      paymentDate: cell(row, 'paymentDate'),
       fullName: cell(row, 'fullName'),
       phone: cell(row, 'phone'),
       gender: canonicalBulkGender(cell(row, 'gender')),
@@ -252,6 +264,7 @@ function parseBulkCsv(text, existingPhones = new Set()) {
       timeSlotId: null,
       courseLabel: '',
       firstPayment: null,
+      firstPaymentRaw: cell(row, 'firstPayment'),
       paymentMethod: 'Cash',
       discount: null,
       status: 'valid',
@@ -261,6 +274,8 @@ function parseBulkCsv(text, existingPhones = new Set()) {
       entry.status = 'error'
       entry.reason = reason
     }
+    const date = entry.paymentDate
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T00:00:00Z') : null
     const payment = parseBulkAmount(cell(row, 'firstPayment'))
     const discount = parseBulkAmount(cell(row, 'discount'))
     entry.firstPayment = payment.value
@@ -271,7 +286,15 @@ function parseBulkCsv(text, existingPhones = new Set()) {
     else if (!entry.phone) fail('Phone is missing.')
     else if (entry.phone.length > 30) fail('Phone must be 30 characters or fewer.')
     else if (normalizeBulkPhone(entry.phone).length < 6) fail('Phone number looks too short.')
-    else if (!entry.gender) fail('Gender must be Male or Female.')
+    else if (entry.genderRaw && !entry.gender) fail('Gender must be Male or Female when provided.')
+    else if (
+      date &&
+      (!parsedDate ||
+        !Number.isFinite(parsedDate.getTime()) ||
+        parsedDate.toISOString().slice(0, 10) !== date ||
+        date.startsWith('0000-'))
+    )
+      fail('Voucher date must be a valid date in YYYY-MM-DD format.')
     else if (payment.error) fail(`First payment: ${payment.error}`)
     else if (discount.error) fail(`Discount: ${discount.error}`)
     else if (!entry.paymentMethod)
@@ -283,26 +306,39 @@ function parseBulkCsv(text, existingPhones = new Set()) {
       const slot = resolveBulkTime(entry.classTimeRaw)
       if (!entry.courseRaw) fail('Course is missing.')
       else if (resolved.error) fail(resolved.error)
-      else if (!entry.classTimeRaw) fail('ClassTime is missing.')
-      else if (!slot) fail(`ClassTime "${entry.classTimeRaw}" not found. Use a class time like 8:00 AM.`)
+      else if (!entry.classTimeRaw) fail('Time is missing.')
+      else if (!slot) fail(`No active slot matches ${entry.classTimeRaw}. Add the slot in Timetable or correct the time.`)
       else {
         entry.courseId = resolved.course.id
         entry.moduleId = resolved.module?.id || null
         entry.courseLabel = resolved.course.name + (resolved.module ? ' - ' + resolved.module.name : '')
         entry.timeSlotId = slot.id
-        const normalized = normalizeBulkPhone(entry.phone) + ':' + entry.courseId
-        if (seenPhones.has(normalized)) {
-          entry.status = 'duplicate'
-          entry.reason = `Duplicate phone in file (first on row ${seenPhones.get(normalized)}).`
-        } else if (existingPhones.has(normalized)) {
-          entry.status = 'duplicate'
-          entry.reason = 'Phone already enrolled in this course and batch.'
-          seenPhones.set(normalized, entry.rowIndex)
-        } else seenPhones.set(normalized, entry.rowIndex)
       }
     }
     parsed.push(entry)
   })
+  const rowsByName = new Map<string, typeof parsed>()
+  for (const row of parsed.filter((r) => r.status === 'valid')) {
+    const name = normalizeBulkName(row.fullName)
+    if (!rowsByName.has(name)) rowsByName.set(name, [])
+    rowsByName.get(name).push(row)
+  }
+  for (const matching of rowsByName.values()) {
+    if (new Set(matching.map((row) => normalizeBulkPhone(row.phone))).size > 1) {
+      for (const row of matching) {
+        row.status = 'error'
+        row.reason = 'This name appears with different phone numbers. Review these rows.'
+      }
+      continue
+    }
+    const firstByCourse = new Map()
+    for (const row of matching) {
+      if (firstByCourse.has(row.courseId)) {
+        row.status = 'duplicate'
+        row.reason = `Name already appears for this course on row ${firstByCourse.get(row.courseId)}.`
+      } else firstByCourse.set(row.courseId, row.rowIndex)
+    }
+  }
   if (!parsed.length) return { error: 'No student rows found under the header.', rows: [] }
   return { error: '', rows: parsed }
 }
@@ -311,17 +347,20 @@ function bulkCsvEscape(value) {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 function bulkRowsToCsv(rows) {
-  const lines = ['Row,FullName,Phone,Gender,Course,ClassTime,FirstPayment,PaymentMethod,Discount,Problem']
+  const lines = ['Row,ID,Name,Phone,Time,Course,Amount,Balance,Date,Gender,PaymentMethod,Discount,Problem']
   rows.forEach((r) =>
     lines.push(
       [
         r.rowIndex,
+        r.sheetId,
         r.fullName,
         r.phone,
-        r.gender || r.genderRaw || '',
-        r.courseRaw || r.courseLabel || '',
         r.classTimeRaw || '',
-        r.firstPayment ?? '',
+        r.courseRaw || r.courseLabel || '',
+        r.firstPaymentRaw ?? r.firstPayment ?? '',
+        r.sheetBalance,
+        r.paymentDate,
+        r.gender || r.genderRaw || '',
         r.paymentMethod || '',
         r.discount ?? '',
         r.reason || '',
@@ -347,23 +386,10 @@ function downloadBulkCsv(filename, csvText) {
 function downloadBulkTemplate() {
   downloadBulkCsv(
     'tanaad-students-template.csv',
-    'FullName,Phone,Gender,Course,ClassTime,FirstPayment\r\n' +
-      'Amina Ali,0634222001,Female,Basic Computer Application,8:00 AM,10\r\n' +
-      'Bilal Omar,0634222002,Male,Basic Computer Application,10:00 AM,10\r\n',
+    'ID,Name,Phone,Time,Course,Amount,Balance,Date\r\n' +
+      '26-101,Amina Ali,0634222001,08:00 AM,A+,$15,$0,2027-01-02\r\n' +
+      '26-102,Bilal Omar,0634222002,10:00 AM,Web Design,$15,$0,2027-01-02\r\n',
   )
-}
-function bulkExistingPhones(intakeId) {
-  const phones = new Set()
-  if (!intakeId) return phones
-  ;(state.enrollments || [])
-    .filter(
-      (e) => String(e.intakeId) === String(intakeId) && (e.status === 'Active' || e.status === 'Suspended'),
-    )
-    .forEach((e) => {
-      const normalized = normalizeBulkPhone(e.studentPhone)
-      if (normalized) phones.add(normalized + ':' + e.courseId)
-    })
-  return phones
 }
 function openBulkUpload() {
   bulkImport = null
@@ -384,8 +410,7 @@ function openBulkUpload() {
         <div className="fk-span-2 fk-info-row">
           <i className="fa-solid fa-circle-info" aria-hidden="true"></i>
           <span>
-            CSV columns:
-            <strong>FullName, Phone, Gender, Course, ClassTime, FirstPayment</strong>. Students go to{' '}
+            <strong>ID, Name, Phone, Time, Course, Amount, Balance, Date</strong>. Students go to{' '}
             {branch?.name || 'your branch'} · {intake?.name || 'current batch'}.
           </span>
         </div>
@@ -413,7 +438,7 @@ function openBulkUpload() {
               },
               { ariaLabel: 'CSV file' },
             ),
-            'In Excel or Google Sheets use Save As / Download as CSV. Course example: Basic Computer Application. ClassTime example: 8:00 AM.',
+            'Date is the voucher date (YYYY-MM-DD). ID and Balance are shown for reference. Tanaad calculates fees from its own ledger.',
           )}
         </div>
         <div className="fk-span-2 flex flex-wrap gap-2">
@@ -469,7 +494,7 @@ function refreshBulkPreview() {
     setSubmit(false, 'Import students')
     return
   }
-  const parsed = parseBulkCsv(bulkImport.text, bulkExistingPhones(bulkDefaultIntake()?.id))
+  const parsed = parseBulkCsv(bulkImport.text)
   bulkImport.rows = parsed.rows
   bulkImport.error = parsed.error
   if (parsed.error) {
@@ -524,16 +549,21 @@ function refreshBulkPreview() {
         ''
       )}
       {tableWrap(
-        ['Row', 'Student', 'Course', 'Class time', 'First payment', 'Result'],
+        ['Row', 'Student', 'Course', 'Class time', 'First payment', 'Sheet balance', 'Result'],
         previewRows.map((r) => (
-          <tr>
+          <tr key={r.rowIndex}>
             <td className="num">{r.rowIndex}</td>
             <td className="nowrap">
               <span className="font-semibold">{titleCase(r.fullName) || '—'}</span>
+              {r.sheetId && <small className="record-detail">{r.sheetId}</small>}
             </td>
             <td>{r.courseLabel || r.courseRaw || '—'}</td>
             <td className="nowrap">{r.classTimeRaw || '—'}</td>
-            <td className="num">{r.firstPayment ? money(r.firstPayment) + ' · ' + r.paymentMethod : '—'}</td>
+            <td className="num">
+              {r.firstPayment == null ? '—' : money(r.firstPayment)}
+              {r.paymentDate && <small className="record-detail">{r.paymentDate}</small>}
+            </td>
+            <td className="num">{r.sheetBalance || '—'}</td>
             <td>
               {r.status === 'valid' ? (
                 badge('Ready', 'success')
@@ -631,6 +661,7 @@ async function runBulkImport(form) {
         const first = chunk[0]
         const response = await apiJson('/api/students/bulk-import', 'POST', {
           importId,
+          matchByName: true,
           branchId: num(branch.id),
           courseId: num(first.courseId),
           moduleId: first.moduleId ? num(first.moduleId) : null,
@@ -643,6 +674,7 @@ async function runBulkImport(form) {
             phone: r.phone,
             gender: r.gender,
             firstPayment: r.firstPayment,
+            paymentDate: r.paymentDate || null,
             paymentMethod: r.paymentMethod,
             discount: r.discount,
           })),
@@ -676,12 +708,13 @@ async function runBulkImport(form) {
     return
   }
   bulkImporting = false
+  const sourceByRow = new Map<number, Record<string, unknown>>(valid.map((row) => [row.rowIndex, row]))
   const problems = [
     ...clientFailed,
     ...clientSkipped,
     ...serverResults
       .filter((r) => r.status !== 'created')
-      .map((r) => ({ ...r, gender: '', firstPayment: null, paymentMethod: '', discount: null })),
+      .map((r) => ({ ...sourceByRow.get(r.rowIndex), ...r })),
   ].sort((a, b) => a.rowIndex - b.rowIndex)
   bulkImport.resultProblems = problems
   bulkImport.resultIntakeId = intake.id
