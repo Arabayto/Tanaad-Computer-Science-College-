@@ -694,6 +694,13 @@ namespace TanaadCollege.Api.Data
 
         private static void EnsureDiplomaFeeStructure(TanaadDbContext context, int diplomaCourseId)
         {
+            // Existing batch-specific schedules also carry their own fee labels.
+            var diplomaItems = context.FeeStructureItems
+                .Where(i => i.FeeStructure!.CourseId == diplomaCourseId)
+                .ToList();
+            foreach (var item in diplomaItems)
+                item.ItemName = StageFeeSchedule.NormalizeDiplomaItemName(item.ItemName);
+
             var components = new[]
             {
                 "A+", "A+2", "Multimedia", "Web Design",
@@ -712,12 +719,6 @@ namespace TanaadCollege.Api.Data
                     Name = DiplomaStageScheduleName
                 };
                 context.FeeStructures.Add(structure);
-            }
-
-            foreach (var item in structure.Items)
-            {
-                if (item.ItemName == "A+ Month 1") item.ItemName = components[0];
-                if (item.ItemName == "A+ Month 2") item.ItemName = components[1];
             }
 
             var desiredNames = components.Concat(new[] { "Certificate Fee" }).ToList();

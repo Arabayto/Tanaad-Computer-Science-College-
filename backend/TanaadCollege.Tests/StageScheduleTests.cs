@@ -135,6 +135,51 @@ namespace TanaadCollege.Tests
         }
 
         [Fact]
+        public async Task Diploma_Batch_Fee_Labels_Rename_In_Place()
+        {
+            var diploma = await DiplomaAsync();
+            var intake = await IntakeAsync();
+            var student = await SeedStudentAsync();
+            var first = new FeeStructureItem { ItemName = "A+ Month 1", Amount = 12m, SequenceOrder = 1, DueMonth = 1 };
+            var second = new FeeStructureItem { ItemName = " a+ month 2 ", Amount = 14m, SequenceOrder = 2, DueMonth = 2 };
+            var custom = new FeeStructureItem { ItemName = "Lab fee", Amount = 5m, SequenceOrder = 3, DueMonth = 3 };
+            var structure = new FeeStructure
+            {
+                CourseId = diploma.Id, IntakeId = intake.Id, Name = "Batch fee override",
+                Items = { first, second, custom }
+            };
+            var enrollment = new Enrollment
+            {
+                CourseId = diploma.Id, IntakeId = intake.Id, StudentId = student.Id,
+                StartDate = intake.StartDate, ExpectedEndDate = intake.StartDate.AddMonths(9),
+                TuitionFee = 31m, TotalExpectedAmount = 31m, UsesNineMonthDiplomaPlan = true
+            };
+            _db.AddRange(structure, enrollment);
+            await _db.SaveChangesAsync();
+
+            DbInitializer.Initialize(_db);
+
+            var items = await _db.FeeStructureItems.AsNoTracking()
+                .Where(i => i.FeeStructureId == structure.Id).OrderBy(i => i.SequenceOrder).ToListAsync();
+            Assert.Equal(new[] { first.Id, second.Id, custom.Id }, items.Select(i => i.Id));
+            Assert.Equal(new[] { "A+", "A+2", "Lab fee" }, items.Select(i => i.ItemName));
+            Assert.Equal(new[] { 12m, 14m, 5m }, items.Select(i => i.Amount));
+            Assert.Equal(new[] { 1, 2, 3 }, items.Select(i => i.DueMonth));
+
+            var settings = new SettingsController(_db, new BranchScopeService(_db))
+                { ControllerContext = await ContextForAsync("manager") };
+            var response = Assert.IsType<OkObjectResult>(await settings.GetFeeStructure(structure.Id));
+            var json = JsonSerializer.SerializeToElement(response.Value);
+            Assert.Equal(new[] { "A+", "A+2", "Lab fee" },
+                json.GetProperty("Items").EnumerateArray().Select(i => i.GetProperty("ItemName").GetString()));
+
+            var ledger = await new MonthlyLedgerService(_db).BuildAsync(enrollment.Id);
+            Assert.NotNull(ledger);
+            Assert.Equal(new[] { "A+", "A+2", "Lab fee" }, ledger.Months.Select(m => m.Label));
+            Assert.Equal(new[] { 12m, 14m, 5m }, ledger.Months.Select(m => m.Expected));
+        }
+
+        [Fact]
         public async Task Diploma_Enrollment_Defaults_To_Stage_Fees_And_Ledger_Allocates()
         {
             var diploma = await DiplomaAsync();

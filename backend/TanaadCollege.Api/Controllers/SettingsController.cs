@@ -214,7 +214,7 @@ namespace TanaadCollege.Api.Controllers
                 Name = request.Name.Trim(),
                 Items = request.Items.Select(i => new FeeStructureItem
                 {
-                    ItemName = i.ItemName.Trim(),
+                    ItemName = FeeItemName(course, i.ItemName),
                     Amount = i.Amount,
                     SequenceOrder = i.SequenceOrder,
                     DueMonth = i.DueMonth
@@ -252,7 +252,7 @@ namespace TanaadCollege.Api.Controllers
             structure.Items = request.Items.Select(i => new FeeStructureItem
             {
                 FeeStructureId = structure.Id,
-                ItemName = i.ItemName.Trim(),
+                ItemName = FeeItemName(course, i.ItemName),
                 Amount = i.Amount,
                 SequenceOrder = i.SequenceOrder,
                 DueMonth = i.DueMonth
@@ -326,6 +326,14 @@ namespace TanaadCollege.Api.Controllers
                 .FirstOrDefaultAsync(f => f.Id == id);
         }
 
+        private static string FeeItemName(Course? course, string itemName)
+        {
+            var name = itemName.Trim();
+            return string.Equals(course?.Code, "DIP-ICT", StringComparison.OrdinalIgnoreCase)
+                ? StageFeeSchedule.NormalizeDiplomaItemName(name)
+                : name;
+        }
+
         private static object FeeStructureDto(FeeStructure f) => new
         {
             f.Id,
@@ -340,7 +348,7 @@ namespace TanaadCollege.Api.Controllers
                 .Select(i => new
                 {
                     i.Id,
-                    i.ItemName,
+                    ItemName = FeeItemName(f.Course, i.ItemName),
                     i.Amount,
                     i.SequenceOrder,
                     i.DueMonth

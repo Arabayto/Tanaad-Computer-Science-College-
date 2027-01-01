@@ -31,6 +31,13 @@ namespace TanaadCollege.Api.Services
         public static bool IsCertificateItem(string? itemName) =>
             (itemName ?? string.Empty).IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0;
 
+        internal static string NormalizeDiplomaItemName(string itemName) => itemName.Trim().ToUpperInvariant() switch
+        {
+            "A+ MONTH 1" => "A+",
+            "A+ MONTH 2" => "A+2",
+            _ => itemName
+        };
+
         internal static IEnumerable<FeeStructureItem> ItemsFor(FeeStructure structure, bool usesNineMonthDiplomaPlan)
         {
             var hasExtendedPlan = structure.IntakeId == null &&
